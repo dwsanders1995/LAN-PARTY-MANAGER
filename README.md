@@ -13,9 +13,12 @@ Game data files are not included; each player uses their own copy. See [dist/REA
 ## Releases
 Publish a release on GitHub (Releases > Draft a new release, new tag like `v1.0.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches `LANPartyLauncher.zip` to the release.
 
+Players outside the LAN can join over the internet: they enter the host's public address on the name screen, and the host forwards UDP 28999 (lobby), UDP 27910 (Quake II) and UDP 27500 (Team Fortress), plus optionally TCP 28080 for browser players. Details are in [dist/README.txt](dist/README.txt).
+
 ## How it works
 - The .exe serves the lobby page on TCP 28080 and opens it in a chromeless Edge/Chrome window.
 - Launchers find each other with UDP broadcast on port 28999 and share players, chat, and "start game" orders.
+- A launcher given a lobby address sends those packets straight to that host, and the host relays them between its LAN and its linked launchers (one hop), so everyone shares one lobby.
 - `launcher.json` (created next to the .exe on first run) holds the game list. `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP.
 
 ## Build

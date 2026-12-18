@@ -17,6 +17,30 @@ They can join the lobby from a web browser. The bottom of the lobby window
 shows the address, something like http://192.168.1.20:28080. Browser players
 can chat and see the lobby; the games themselves run on Windows launcher PCs.
 
+PLAYERS OUTSIDE YOUR NETWORK (over the internet)
+------------------------------------------------
+Remote players need this same folder (launcher plus game files). On the
+name screen they open "Not on the same network as the host?" and type the
+host's public IP address (google "what is my IP" on the host PC to find it).
+They then share the lobby and chat with everyone, and "Start for everyone"
+brings them into the game too.
+
+The host forwards these ports on their router to the host PC's LAN IP:
+  UDP 28999  lobby (required)
+  UDP 27910  Quake II (required for Quake II)
+  UDP 27500  Team Fortress (required for Team Fortress)
+  TCP 28080  lobby web page (optional: only for browser players outside
+             your network; anyone with the address can open the lobby page)
+Remote players don't need to forward anything.
+
+Things to know:
+- The PC with the forwarded ports must be the one that presses "Start for
+  everyone". Remote players can't reach a game hosted by another LAN PC.
+- Give the host PC a fixed LAN IP (a DHCP reservation in the router) so the
+  port forwarding keeps pointing at it.
+- If Windows asked about the firewall, the launcher and games must be
+  allowed on the network type you're using.
+
 SETTING UP THE GAMES (do this once, then copy this whole folder to every PC)
 ---------------------------------------------------------------------------
 The game data files are commercial, so each player needs their own copy
@@ -51,5 +75,6 @@ the start map, max players, ports, or add more games (any game that can be
 started with a "connect to IP" command line works). {name} is replaced with
 the player's name and {host} with the host's IP address.
 
-Ports used: TCP 28080 (lobby page), UDP 28999 (finding other launchers),
-UDP 27910 (Quake II), UDP 27500 (QuakeWorld).
+Ports used: TCP 28080 (lobby page), UDP 28999 (lobby), UDP 27910 (Quake II),
+UDP 27500 (Team Fortress). "lobbyAddress" in launcher.json is the remote lobby
+this PC links to (set from the name screen).

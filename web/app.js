@@ -52,13 +52,23 @@ function showLanding(message = "") {
   const input = $("name-input");
   if (!input.value) input.value = localStorage.getItem("lobbyName") || "";
   input.focus();
+  fetch("/api/info").then((r) => r.json()).then((info) => {
+    if (!info.native) return;
+    $("remote-box").hidden = false;
+    if (info.name && !input.value) input.value = info.name;
+    if (info.address) {
+      $("address-input").value = info.address;
+      $("remote-box").open = true;
+    }
+  }).catch(() => {});
 }
 
 $("join-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = $("name-input").value.trim();
+  const address = $("remote-box").hidden ? "" : $("address-input").value.trim();
   try {
-    const res = await api("/api/join", { name });
+    const res = await api("/api/join", { name, address });
     token = res.token;
     sessionStorage.setItem("lobbyToken", token);
     localStorage.setItem("lobbyName", name);
@@ -100,7 +110,7 @@ function render() {
   const s = state;
   const native = s.me.native;
   $("me-line").textContent = native
-    ? `You are ${s.me.name} on ${s.pc}`
+    ? `You are ${s.me.name} on ${s.pc}` + (s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
 

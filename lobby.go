@@ -25,6 +25,7 @@ type Packet struct {
 	Text    string       `json:"t,omitempty"` // chat text
 	Game    string       `json:"g,omitempty"` // launch: game id
 	MsgID   string       `json:"i,omitempty"` // chat and launch: id used to drop duplicates
+	Origin  string       `json:"a,omitempty"` // set when relayed: the original sender's IP
 }
 
 // PlayerInfo is one person in the lobby: the person at a launcher PC,
@@ -46,6 +47,10 @@ type Peer struct {
 }
 
 // Lobby finds other launchers with UDP broadcast and relays chat and launch orders.
+//
+// Players outside the LAN link to a host's public address. Packets then go
+// directly between the two launchers, and the host relays them between its
+// LAN and its linked launchers, so everyone ends up in one lobby.
 type Lobby struct {
 	ID   string
 	port int
@@ -56,6 +61,8 @@ type Lobby struct {
 	hosting string
 	peers   map[string]*Peer
 	seen    map[string]time.Time
+	remote  *net.UDPAddr         // lobby address this player linked to, if any
+	links   map[string]time.Time // launchers outside the LAN that talk to us, by "ip:port"
 
 	LocalPlayers func() []PlayerInfo // who is in the lobby through this launcher
 
@@ -77,7 +84,7 @@ func NewLobby(name string, port int) (*Lobby, error) {
 	}
 	return &Lobby{
 		ID: newID(), port: port, conn: conn, name: name,
-		peers: map[string]*Peer{}, seen: map[string]time.Time{},
+		peers: map[string]*Peer{}, seen: map[string]time.Time{}, links: map[string]time.Time{},
 	}, nil
 }
 
@@ -95,6 +102,26 @@ func (l *Lobby) Start() {
 func (l *Lobby) Close() {
 	l.send(Packet{Kind: "bye"})
 	l.conn.Close()
+}
+
+// SetRemote links this launcher to a lobby over the internet. address is an
+// IP or host name, optionally with :port. An empty address removes the link.
+func (l *Lobby) SetRemote(address string) error {
+	var addr *net.UDPAddr
+	if address != "" {
+		if _, _, err := net.SplitHostPort(address); err != nil {
+			address = net.JoinHostPort(address, fmt.Sprint(l.port))
+		}
+		var err error
+		if addr, err = net.ResolveUDPAddr("udp4", address); err != nil {
+			return fmt.Errorf("could not find lobby address %q: %w", address, err)
+		}
+	}
+	l.mu.Lock()
+	l.remote = addr
+	l.mu.Unlock()
+	l.sendHello()
+	return nil
 }
 
 // SetHosting records which game this launcher is hosting ("" for none).
@@ -169,9 +196,63 @@ func (l *Lobby) send(p Packet) {
 	if err != nil {
 		return
 	}
+	l.broadcast(data)
+	for _, addr := range l.linkAddrs("") {
+		l.conn.WriteToUDP(data, addr)
+	}
+}
+
+func (l *Lobby) broadcast(data []byte) {
 	for _, addr := range broadcastAddrs() {
 		l.conn.WriteToUDP(data, &net.UDPAddr{IP: addr, Port: l.port})
 	}
+}
+
+// linkAddrs lists the launchers outside the LAN to send to, except skip.
+func (l *Lobby) linkAddrs(skip string) []*net.UDPAddr {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []*net.UDPAddr
+	if l.remote != nil && l.remote.String() != skip {
+		out = append(out, l.remote)
+	}
+	for k := range l.links {
+		if k == skip || (l.remote != nil && k == l.remote.String()) {
+			continue
+		}
+		if a, err := net.ResolveUDPAddr("udp4", k); err == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// relay passes a packet between the LAN and linked launchers, one hop only.
+func (l *Lobby) relay(p Packet, from *net.UDPAddr, fromLink bool) {
+	p.Origin = from.IP.String()
+	data, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
+	if fromLink {
+		l.broadcast(data)
+	}
+	for _, addr := range l.linkAddrs(from.String()) {
+		l.conn.WriteToUDP(data, addr)
+	}
+}
+
+func (l *Lobby) wasSeen(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.seen[id]
+	return ok
+}
+
+func (l *Lobby) hasLinks() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.remote != nil || len(l.links) > 0
 }
 
 // markSeen records a message id and reports whether it was new.
@@ -197,6 +278,19 @@ func (l *Lobby) readLoop() {
 			continue
 		}
 		ip := addr.IP.String()
+		if p.Origin != "" {
+			ip = p.Origin // relayed by a host: use the original sender's address
+		} else {
+			fromLink := !isLocalAddr(addr.IP)
+			if fromLink {
+				l.mu.Lock()
+				l.links[addr.String()] = time.Now()
+				l.mu.Unlock()
+			}
+			if l.hasLinks() && (p.Kind != "chat" && p.Kind != "launch" || !l.wasSeen(p.MsgID)) {
+				l.relay(p, addr, fromLink)
+			}
+		}
 		switch p.Kind {
 		case "hello":
 			l.updatePeer(p, ip)
@@ -252,6 +346,11 @@ func (l *Lobby) expirePeers() {
 			delete(l.seen, id)
 		}
 	}
+	for k, t := range l.links {
+		if time.Since(t) > 15*time.Second {
+			delete(l.links, k)
+		}
+	}
 	l.mu.Unlock()
 	if removed {
 		l.changed()
@@ -262,6 +361,23 @@ func (l *Lobby) changed() {
 	if l.OnChange != nil {
 		l.OnChange()
 	}
+}
+
+// isLocalAddr reports whether ip is this PC or on one of its networks.
+func isLocalAddr(ip net.IP) bool {
+	if ip.IsLoopback() {
+		return true
+	}
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.Contains(ip) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // broadcastAddrs returns the broadcast address of every active IPv4 network,

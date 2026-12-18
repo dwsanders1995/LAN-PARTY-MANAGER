@@ -62,6 +62,7 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.HandleFunc("GET /api/info", a.handleInfo)
 	mux.HandleFunc("POST /api/join", a.handleJoin)
 	mux.HandleFunc("GET /api/state", a.handleState)
 	mux.HandleFunc("POST /api/chat", a.handleChat)
@@ -102,8 +103,20 @@ func (a *App) session(r *http.Request) *session {
 	return s
 }
 
+// handleInfo tells the landing page whether it runs on this PC, and what
+// this PC's player used last time.
+func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
+	info := map[string]any{"native": isLoopback(r)}
+	if isLoopback(r) {
+		a.mu.Lock()
+		info["name"], info["address"] = a.cfg.PlayerName, a.cfg.LobbyAddress
+		a.mu.Unlock()
+	}
+	writeJSON(w, info)
+}
+
 func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name string }
+	var req struct{ Name, Address string }
 	if readJSON(r, &req) != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
@@ -113,12 +126,19 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Please type a name first.", http.StatusBadRequest)
 		return
 	}
+	address := strings.TrimSpace(req.Address)
+	if isLoopback(r) {
+		if err := a.lobby.SetRemote(address); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
 	a.mu.Lock()
 	a.sessions[s.token] = s
 	if s.native {
 		a.lobby.SetName(name)
-		a.cfg.PlayerName = name
+		a.cfg.PlayerName, a.cfg.LobbyAddress = name, address
 		saveConfig(a.cfg)
 	}
 	a.mu.Unlock()
@@ -219,6 +239,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"inGame":  a.inGame,
 		"status":  a.status,
 		"pc":      hostname(),
+		"linked":  a.cfg.LobbyAddress,
 		"urls":    lobbyURLs(a.port),
 	}
 	a.mu.Unlock()
