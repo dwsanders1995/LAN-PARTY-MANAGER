@@ -26,9 +26,9 @@ type Game struct {
 type Config struct {
 	PlayerName   string `json:"playerName"`
 	LobbyAddress string `json:"lobbyAddress"` // host's public address, for players outside the LAN
-	LobbyPort  int    `json:"lobbyPort"` // UDP port launchers use to find each other
-	WebPort    int    `json:"webPort"`   // TCP port of the lobby page
-	Games      []Game `json:"games"`
+	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
+	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
+	Games        []Game `json:"games"`
 }
 
 func defaultConfig() Config {
