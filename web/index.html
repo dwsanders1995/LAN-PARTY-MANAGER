@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAN Party Lobby</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="landing" class="landing" hidden>
+  <form id="join-form" class="card join-card">
+    <div class="logo" aria-hidden="true"></div>
+    <h1>LAN Party</h1>
+    <p class="muted">Type the name everyone will see in the lobby and in game.</p>
+    <label for="name-input" class="sr-only">Your name</label>
+    <input id="name-input" maxlength="15" autocomplete="nickname" placeholder="Your name" required>
+    <button type="submit" class="primary">Enter lobby</button>
+    <p id="join-error" class="error" role="alert"></p>
+  </form>
+</main>
+
+<main id="lobby" class="lobby" hidden>
+  <header class="topbar">
+    <div>
+      <h1>Lobby</h1>
+      <p class="muted" id="me-line"></p>
+    </div>
+    <button id="leave-btn" class="ghost">Leave</button>
+  </header>
+
+  <p id="status" class="status" role="status"></p>
+
+  <section class="card players">
+    <h2>Players <span id="player-count" class="pill"></span></h2>
+    <ul id="player-list"></ul>
+  </section>
+
+  <section class="card chat">
+    <h2>Chat</h2>
+    <ol id="chat-log" aria-live="polite"></ol>
+    <form id="chat-form" class="chat-form">
+      <label for="chat-input" class="sr-only">Message</label>
+      <input id="chat-input" maxlength="300" placeholder="Say something..." autocomplete="off">
+      <button type="submit">Send</button>
+    </form>
+  </section>
+
+  <section class="card games">
+    <h2>Pick a game</h2>
+    <div id="game-list" class="game-list"></div>
+    <div class="start-row">
+      <button id="start-btn" class="primary">Start for everyone</button>
+      <p id="start-note" class="muted"></p>
+    </div>
+    <p id="start-error" class="error" role="alert"></p>
+  </section>
+
+  <footer class="muted" id="share-line"></footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

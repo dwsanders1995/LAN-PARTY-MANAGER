@@ -1,0 +1,63 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"time"
+)
+
+const appTitle = "LAN Party Launcher"
+
+func main() {
+	cfg, err := loadConfig()
+	if err != nil {
+		fatal("Could not read launcher.json:\n" + err.Error())
+	}
+	localURL := fmt.Sprintf("http://127.0.0.1:%d/", cfg.WebPort)
+
+	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", cfg.WebPort))
+	if err != nil {
+		// Most likely the launcher is already running: just show its lobby again.
+		if resp, herr := http.Get(localURL); herr == nil {
+			resp.Body.Close()
+			openWindow(localURL)
+			return
+		}
+		fatal(fmt.Sprintf("Could not open port %d for the lobby page:\n%v", cfg.WebPort, err))
+	}
+
+	lobby, err := NewLobby(cfg.PlayerName, cfg.LobbyPort)
+	if err != nil {
+		fatal(err.Error())
+	}
+	app := NewApp(cfg, lobby, cfg.WebPort)
+	quit := make(chan struct{}, 1)
+	app.onQuit = func() { quit <- struct{}{} }
+
+	go http.Serve(ln, app.Handler())
+	lobby.Start()
+	go func() {
+		for range time.Tick(5 * time.Second) {
+			app.Reap()
+		}
+	}()
+
+	// The launcher runs until its window is closed, or the player presses Leave.
+	if window := openWindow(localURL); window != nil {
+		opened := time.Now()
+		go func() {
+			window.Wait()
+			// An instant exit means the browser handed the window to a copy
+			// already running; then the player quits with the Leave button.
+			if time.Since(opened) > 5*time.Second {
+				quit <- struct{}{}
+			}
+		}()
+	}
+	<-quit
+	lobby.Close()
+	time.Sleep(200 * time.Millisecond) // let the goodbye packet go out
+	os.Exit(0)
+}

@@ -1,0 +1,25 @@
+# LAN Party Launcher
+
+A Windows launcher for LAN parties. Players open the .exe, type a name, and land in a shared lobby with a player list and chat. Anyone on a launcher PC picks a game and presses **Start for everyone**: their PC hosts, and every other launcher PC starts the game and connects to them.
+
+Players on a Mac, Linux, or phone can open the lobby page in a browser (`http://<launcher-pc-ip>:28080`) to join the lobby and chat.
+
+Games included:
+- **Quake II (Deathmatch)** using [Yamagi Quake II](https://www.yamagi.org/quake2/)
+- **Team Fortress: 2fort CTF** (QuakeWorld) using [ezQuake](https://www.ezquake.com/) and [MVDSV](https://github.com/QW-Group/mvdsv), always on 2fort5
+
+Game data files are not included; each player uses their own copy. See [dist/README.txt](dist/README.txt) for player setup.
+
+## How it works
+- The .exe serves the lobby page on TCP 28080 and opens it in a chromeless Edge/Chrome window.
+- Launchers find each other with UDP broadcast on port 28999 and share players, chat, and "start game" orders.
+- `launcher.json` (created next to the .exe on first run) holds the game list. `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP.
+
+## Build
+```
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o build/LANPartyLauncher.exe .
+```
+`rsrc_windows_amd64.syso` holds the icon and manifest. To regenerate it:
+`go run github.com/akavel/rsrc@latest -manifest launcher.manifest -ico icon.ico -arch amd64 -o rsrc_windows_amd64.syso`
+
+For local testing on Linux/macOS, `LAUNCHER_NO_WINDOW=1 go run .` prints the lobby URL instead of opening a window.

@@ -1,0 +1,29 @@
+//go:build !windows
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+)
+
+// openWindow opens the lobby in the default browser.
+func openWindow(url string) *exec.Cmd {
+	if os.Getenv("LAUNCHER_NO_WINDOW") != "" {
+		fmt.Println("Lobby:", url)
+		return nil
+	}
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	exec.Command(opener, url).Start()
+	return nil
+}
+
+func fatal(msg string) {
+	fmt.Fprintln(os.Stderr, msg)
+	os.Exit(1)
+}

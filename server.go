@@ -1,0 +1,490 @@
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web
+var webFiles embed.FS
+
+// session is one lobby page: the PC's own player (opened from this computer)
+// or a browser player on another computer.
+type session struct {
+	token    string
+	name     string
+	native   bool // opened on this PC, so it can start games installed here
+	lastSeen time.Time
+}
+
+type chatLine struct {
+	Seq  int    `json:"seq"`
+	Time string `json:"time"`
+	Text string `json:"text"`
+}
+
+// App holds the launcher's state and serves the lobby page.
+type App struct {
+	cfg   Config
+	lobby *Lobby
+	port  int
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	chat     []chatLine
+	chatSeq  int
+	inGame   bool
+	status   string // what this PC is doing, shown on its lobby page
+	gameName string // game running on this PC, if any
+
+	onQuit func() // called when this PC's player leaves the lobby
+}
+
+func NewApp(cfg Config, lobby *Lobby, port int) *App {
+	a := &App{cfg: cfg, lobby: lobby, port: port, sessions: map[string]*session{},
+		status: "Waiting in the lobby."}
+	lobby.LocalPlayers = a.localPlayers
+	lobby.OnChat = func(line string) { a.addChat(line) }
+	lobby.OnLaunch = a.onLaunch
+	return a
+}
+
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(webFiles, "web")
+	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.HandleFunc("POST /api/join", a.handleJoin)
+	mux.HandleFunc("GET /api/state", a.handleState)
+	mux.HandleFunc("POST /api/chat", a.handleChat)
+	mux.HandleFunc("POST /api/start", a.handleStart)
+	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
+	mux.HandleFunc("POST /api/leave", a.handleLeave)
+	return mux
+}
+
+func isLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(r *http.Request, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(v)
+}
+
+// session looks up the caller by token and marks them as still here.
+func (a *App) session(r *http.Request) *session {
+	token := r.Header.Get("X-Token")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[token]
+	if s != nil {
+		s.lastSeen = time.Now()
+	}
+	return s
+}
+
+func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Name string }
+	if readJSON(r, &req) != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	name := cleanName(req.Name)
+	if name == "" {
+		http.Error(w, "Please type a name first.", http.StatusBadRequest)
+		return
+	}
+	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
+	a.mu.Lock()
+	a.sessions[s.token] = s
+	if s.native {
+		a.lobby.SetName(name)
+		a.cfg.PlayerName = name
+		saveConfig(a.cfg)
+	}
+	a.mu.Unlock()
+	where := "from a browser"
+	if s.native {
+		where = "on " + hostname()
+	}
+	a.announce(fmt.Sprintf("* %s joined the lobby %s", name, where))
+	writeJSON(w, map[string]any{"token": s.token})
+}
+
+func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
+	s := a.session(r)
+	if s == nil {
+		return
+	}
+	a.mu.Lock()
+	delete(a.sessions, s.token)
+	a.mu.Unlock()
+	a.announce("* " + s.name + " left the lobby")
+	if s.native && a.onQuit != nil {
+		go a.onQuit()
+	}
+}
+
+type playerView struct {
+	Name     string `json:"name"`
+	Status   string `json:"status"`
+	Where    string `json:"where"`
+	Web      bool   `json:"web"`
+	You      bool   `json:"you"`
+	HostID   string `json:"hostId,omitempty"` // set on the PC player of a launcher that is hosting
+	HostGame string `json:"hostGame,omitempty"`
+}
+
+type gameView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+}
+
+func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
+	s := a.session(r)
+	if s == nil {
+		http.Error(w, "not in lobby", http.StatusUnauthorized)
+		return
+	}
+	var since int
+	fmt.Sscan(r.URL.Query().Get("since"), &since)
+
+	var players []playerView
+	for _, p := range a.localPlayers() {
+		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname()}
+		if p.Web {
+			v.Where = "browser via " + hostname()
+		}
+		players = append(players, v)
+	}
+	a.mu.Lock()
+	for i := range players { // mark the caller
+		if players[i].Name == s.name && players[i].Web != s.native {
+			players[i].You = true
+			break
+		}
+	}
+	a.mu.Unlock()
+	for _, peer := range a.lobby.Peers() {
+		for i, p := range peer.Players {
+			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP}
+			if p.Web {
+				v.Where = "browser via " + peer.IP
+			}
+			if i == 0 && !p.Web && peer.Hosting != "" {
+				v.HostID, v.HostGame = peer.ID, peer.Hosting
+			}
+			players = append(players, v)
+		}
+	}
+
+	games := make([]gameView, len(a.cfg.Games))
+	for i := range a.cfg.Games {
+		g := &a.cfg.Games[i]
+		games[i] = gameView{ID: g.ID, Name: g.Name, Installed: len(g.MissingFiles(true)) == 0}
+	}
+
+	a.mu.Lock()
+	var chat []chatLine
+	for _, c := range a.chat {
+		if c.Seq > since {
+			chat = append(chat, c)
+		}
+	}
+	state := map[string]any{
+		"me":      map[string]any{"name": s.name, "native": s.native},
+		"players": players,
+		"chat":    chat,
+		"games":   games,
+		"inGame":  a.inGame,
+		"status":  a.status,
+		"pc":      hostname(),
+		"urls":    lobbyURLs(a.port),
+	}
+	a.mu.Unlock()
+	writeJSON(w, state)
+}
+
+func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
+	s := a.session(r)
+	var req struct{ Text string }
+	if s == nil || readJSON(r, &req) != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	text := strings.TrimSpace(req.Text)
+	if len(text) > 300 {
+		text = text[:300]
+	}
+	if text == "" {
+		return
+	}
+	a.lobby.Chat(s.name, text)
+	a.addChat(s.name + ": " + text)
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// apiError replies with a message the lobby page shows to the player.
+func apiError(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func (a *App) nativeSession(w http.ResponseWriter, r *http.Request) *session {
+	s := a.session(r)
+	if s == nil {
+		http.Error(w, "not in lobby", http.StatusUnauthorized)
+		return nil
+	}
+	if !s.native {
+		apiError(w, "Games can only be started from a PC running the launcher. "+
+			"Browser players can chat and watch the lobby.")
+		return nil
+	}
+	return s
+}
+
+func (a *App) missingMessage(g *Game, hosting bool) string {
+	missing := g.MissingFiles(hosting)
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s is not set up on %s. Missing: %s. %s",
+		g.Name, hostname(), strings.Join(missing, ", "), g.SetupHelp)
+}
+
+func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	var req struct{ Game string }
+	if s == nil || readJSON(r, &req) != nil {
+		return
+	}
+	g := a.cfg.game(req.Game)
+	if g == nil {
+		apiError(w, "Unknown game.")
+		return
+	}
+	if msg := a.missingMessage(g, true); msg != "" {
+		apiError(w, msg)
+		return
+	}
+	a.mu.Lock()
+	busy := a.inGame
+	a.mu.Unlock()
+	if busy {
+		apiError(w, "A game is already running on this PC.")
+		return
+	}
+	if err := g.Host(s.name, a.gameEnded); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	a.setInGame(g.Name, "Hosting "+g.Name+". Everyone in the lobby is joining you.")
+	a.lobby.SetHosting(g.ID)
+	a.lobby.Launch(g.ID)
+	a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (a *App) handleJoinGame(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	var req struct{ HostID string }
+	if s == nil || readJSON(r, &req) != nil {
+		return
+	}
+	for _, p := range a.lobby.Peers() {
+		if p.ID != req.HostID || p.Hosting == "" {
+			continue
+		}
+		g := a.cfg.game(p.Hosting)
+		if g == nil {
+			apiError(w, "This launcher doesn't have that game in launcher.json.")
+			return
+		}
+		if msg := a.missingMessage(g, false); msg != "" {
+			apiError(w, msg)
+			return
+		}
+		if err := a.joinGame(g, p.Name, p.IP, 0); err != "" {
+			apiError(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	apiError(w, "That game has ended.")
+}
+
+// onLaunch runs when another launcher starts a game for everyone.
+func (a *App) onLaunch(p Packet, hostIP string) {
+	g := a.cfg.game(p.Game)
+	if g == nil {
+		a.addChat(fmt.Sprintf("* %s started a game this PC doesn't know (%s)", p.Name, p.Game))
+		return
+	}
+	a.addChat(fmt.Sprintf("* %s started %s for everyone", p.Name, g.Name))
+	if !a.hasNativePlayer() {
+		return
+	}
+	if msg := a.missingMessage(g, false); msg != "" {
+		a.addChat("* " + msg)
+		return
+	}
+	if err := a.joinGame(g, p.Name, hostIP, g.JoinDelay); err != "" {
+		a.addChat("* " + err)
+	}
+}
+
+func (a *App) joinGame(g *Game, hostName, hostIP string, delay int) string {
+	a.mu.Lock()
+	if a.inGame {
+		a.mu.Unlock()
+		return "You're already in a game. Quit it, then use Join next to the host's name."
+	}
+	a.inGame, a.gameName = true, g.Name
+	a.status = fmt.Sprintf("Joining %s's %s in %d seconds...", hostName, g.Name, delay)
+	a.mu.Unlock()
+	go func() {
+		time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
+		if err := g.Join(a.lobby.Name(), hostIP, a.gameEnded); err != nil {
+			a.addChat("* Could not start " + g.Name + ": " + err.Error())
+			a.gameEnded(nil)
+			return
+		}
+		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", g.Name, hostName, hostIP))
+	}()
+	return ""
+}
+
+func (a *App) setInGame(game, status string) {
+	a.mu.Lock()
+	a.inGame, a.gameName, a.status = true, game, status
+	a.mu.Unlock()
+	a.lobby.sendHello()
+}
+
+func (a *App) gameEnded(error) {
+	a.mu.Lock()
+	a.inGame, a.gameName, a.status = false, "", "Back in the lobby."
+	a.mu.Unlock()
+	a.lobby.SetHosting("")
+}
+
+func (a *App) hasNativePlayer() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, s := range a.sessions {
+		if s.native {
+			return true
+		}
+	}
+	return false
+}
+
+// localPlayers lists everyone in the lobby through this launcher,
+// the PC's own player first.
+func (a *App) localPlayers() []PlayerInfo {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var native, web []PlayerInfo
+	seen := map[string]bool{}
+	for _, s := range a.sessions {
+		if s.native {
+			if seen[s.name] {
+				continue
+			}
+			seen[s.name] = true
+			status := "In lobby"
+			if a.inGame {
+				status = "Playing " + a.gameName
+			}
+			native = append(native, PlayerInfo{Name: s.name, Status: status})
+		} else {
+			web = append(web, PlayerInfo{Name: s.name, Status: "In lobby (browser)", Web: true})
+		}
+	}
+	sort.Slice(web, func(i, j int) bool { return web[i].Name < web[j].Name })
+	return append(native, web...)
+}
+
+func (a *App) addChat(text string) {
+	a.mu.Lock()
+	a.chatSeq++
+	a.chat = append(a.chat, chatLine{Seq: a.chatSeq, Time: time.Now().Format("15:04"), Text: text})
+	if len(a.chat) > 500 {
+		a.chat = a.chat[len(a.chat)-500:]
+	}
+	a.mu.Unlock()
+}
+
+// announce shows a line here and on every other launcher.
+func (a *App) announce(text string) {
+	a.addChat(text)
+	id := newID()
+	a.lobby.markSeen(id)
+	a.lobby.send(Packet{Kind: "chat", Text: text, MsgID: id})
+}
+
+// Reap drops browser players who closed the page without pressing Leave.
+// Background tabs poll slowly, so the timeout is generous.
+func (a *App) Reap() {
+	var gone []string
+	a.mu.Lock()
+	for t, s := range a.sessions {
+		if !s.native && time.Since(s.lastSeen) > 90*time.Second {
+			delete(a.sessions, t)
+			gone = append(gone, s.name)
+		}
+	}
+	a.mu.Unlock()
+	for _, n := range gone {
+		a.announce("* " + n + " left the lobby")
+	}
+}
+
+func hostname() string {
+	h, _ := os.Hostname()
+	if h == "" {
+		return "this PC"
+	}
+	return h
+}
+
+// lobbyURLs lists the addresses browser players can open to join.
+func lobbyURLs(port int) []string {
+	var urls []string
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, ad := range addrs {
+			if ipn, ok := ad.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLinkLocalUnicast() {
+				urls = append(urls, fmt.Sprintf("http://%s:%d", ipn.IP, port))
+			}
+		}
+	}
+	return urls
+}
