@@ -37,11 +37,14 @@ func defaultConfig() Config {
 		Games: []Game{
 			{
 				ID:        "quake2",
-				Name:      "Quake II (Deathmatch)",
+				Name:      "Quake II: Free-for-all",
 				Dir:       `games\quake2`,
 				ClientExe: "yquake2.exe",
+				// Free-for-all deathmatch only: dmflags 0 turns off the model and
+				// skin team modes, and coop is forced off.
 				HostArgs: []string{"+set", "name", "{name}", "+set", "deathmatch", "1",
-					"+set", "maxclients", "16", "+set", "fraglimit", "25", "+map", "q2dm1"},
+					"+set", "coop", "0", "+set", "dmflags", "0", "+set", "maxclients", "16",
+					"+set", "fraglimit", "25", "+map", "q2dm1"},
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
 				JoinDelay: 4,
 				SetupHelp: "Put Yamagi Quake II (yquake2.exe) in games\\quake2 and copy the baseq2 folder " +

@@ -5,7 +5,7 @@ A Windows launcher for LAN parties. Players open the .exe, type a name, and land
 Players on a Mac, Linux, or phone can open the lobby page in a browser (`http://<launcher-pc-ip>:28080`) to join the lobby and chat.
 
 Games included:
-- **Quake II (Deathmatch)** using [Yamagi Quake II](https://www.yamagi.org/quake2/)
+- **Quake II: Free-for-all** (no teams) using [Yamagi Quake II](https://www.yamagi.org/quake2/)
 - **Team Fortress: 2fort CTF** (QuakeWorld) using [ezQuake](https://www.ezquake.com/) and [MVDSV](https://github.com/QW-Group/mvdsv), always on 2fort5
 
 Game data files are not included; each player uses their own copy. See [dist/README.txt](dist/README.txt) for player setup.

@@ -23,7 +23,7 @@ The game data files are commercial, so each player needs their own copy
 (Quake and Quake II are both cheap on Steam and GOG). The engines below
 are free and open source.
 
-Quake II  ->  games\quake2\
+Quake II: Free-for-all  ->  games\quake2\
   1. Download Yamagi Quake II for Windows (64-bit): https://www.yamagi.org/quake2/
      Unzip it so yquake2.exe sits directly in games\quake2\
   2. Copy the "baseq2" folder from your own Quake II install into games\quake2\
