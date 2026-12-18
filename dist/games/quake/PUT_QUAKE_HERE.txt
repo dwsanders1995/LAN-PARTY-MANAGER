@@ -1,0 +1,1 @@
+Put ezquake.exe, mvdsv.exe, id1 and fortress here. See README.txt.

@@ -1,0 +1,40 @@
+name: Release
+
+# Push a tag like v1.0.0 to build LANPartyLauncher.exe and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build Windows exe
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o build/LANPartyLauncher.exe .
+
+      - name: Package
+        run: |
+          PKG=pkg/LANPartyLauncher
+          mkdir -p "$PKG"
+          cp -r dist/. "$PKG/"
+          cp build/LANPartyLauncher.exe "$PKG/"
+          # Windows line endings so the text files read well in Notepad
+          find "$PKG" -name '*.txt' -exec sed -i 's/$/\r/' {} +
+          (cd pkg && zip -r ../LANPartyLauncher.zip LANPartyLauncher)
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" LANPartyLauncher.zip \
+            --title "LAN Party Launcher $GITHUB_REF_NAME" \
+            --notes "Download **LANPartyLauncher.zip**, unzip it, and follow README.txt to add the game files (Quake II and Team Fortress 2fort CTF). Copy the folder to every Windows PC. Mac and other players join the lobby from a browser at the address shown in the lobby."
