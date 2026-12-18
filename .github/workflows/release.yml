@@ -12,6 +12,11 @@ on:
 permissions:
   contents: write
 
+# Publishing a release on GitHub also creates its tag, so both triggers can fire:
+# run them one at a time for the same version.
+concurrency:
+  group: release-${{ github.ref_name }}
+
 jobs:
   release:
     runs-on: ubuntu-latest
