@@ -21,6 +21,18 @@ type Game struct {
 	ServerArgs []string `json:"serverArgs"` // arguments for ServerExe
 	JoinDelay  int      `json:"joinDelaySeconds"`
 	SetupHelp  string   `json:"setupHelp"` // shown when the game files are missing
+
+	// DataFiles are game data files (relative to Dir) every player needs.
+	DataFiles []string `json:"dataFiles"`
+	// Steam says where to copy the data from when the player owns the game on Steam.
+	Steam *SteamSource `json:"steam,omitempty"`
+}
+
+// SteamSource copies a player's own game data from their Steam library
+// into the game folder, the first time the launcher runs.
+type SteamSource struct {
+	Folder string   `json:"folder"` // folder under steamapps\common, e.g. "Quake 2"
+	Copy   []string `json:"copy"`   // files or folders to copy, relative to Folder and to Dir
 }
 
 type Config struct {
@@ -48,8 +60,11 @@ func defaultConfig() Config {
 					"+set", "fraglimit", "25", "+map", "q2dm1"},
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
 				JoinDelay: 4,
-				SetupHelp: "Put Yamagi Quake II (yquake2.exe) in games\\quake2 and copy the baseq2 folder " +
-					"from your own copy of Quake II (Steam or GOG) next to it.",
+				DataFiles: []string{`baseq2\pak0.pak`},
+				Steam: &SteamSource{Folder: "Quake 2", Copy: []string{
+					`baseq2\pak0.pak`, `baseq2\pak1.pak`, `baseq2\pak2.pak`, `baseq2\players`}},
+				SetupHelp: "Put Yamagi Quake II (yquake2.exe) in games\\quake2. If you own Quake II on Steam, " +
+					"the launcher copies its files automatically; otherwise copy the baseq2 folder from your own copy next to it.",
 			},
 			{
 				ID:        "tf",
@@ -64,8 +79,8 @@ func defaultConfig() Config {
 				HostArgs:  []string{"-game", "fortress", "+name", "{name}", "+connect", "127.0.0.1"},
 				JoinArgs:  []string{"-game", "fortress", "+name", "{name}", "+connect", "{host}"},
 				JoinDelay: 4,
-				SetupHelp: "Put ezquake.exe and mvdsv.exe in games\\quake, copy the id1 folder from your own " +
-					"copy of Quake, and put the Team Fortress mod in games\\quake\\fortress.",
+				SetupHelp: "Put ezquake.exe and mvdsv.exe in games\\quake and the Team Fortress mod in games\\quake\\fortress. " +
+					"If you own Quake on Steam, the launcher copies its id1 files automatically; otherwise copy id1 from your own copy.",
 			},
 		},
 	}

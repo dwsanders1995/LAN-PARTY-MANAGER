@@ -25,7 +25,7 @@ func (g *Game) dir() string {
 	return filepath.Join(exeDir(), g.Dir)
 }
 
-// MissingFiles lists the programs this game needs that are not installed.
+// MissingFiles lists the programs and data files this game needs that are not installed.
 func (g *Game) MissingFiles(hosting bool) []string {
 	var missing []string
 	check := func(exe string) {
@@ -40,6 +40,9 @@ func (g *Game) MissingFiles(hosting bool) []string {
 	check(g.ClientExe)
 	if hosting {
 		check(g.ServerExe)
+	}
+	for _, f := range g.DataFiles {
+		check(f)
 	}
 	return missing
 }

@@ -37,6 +37,7 @@ func main() {
 	app.onQuit = func() { quit <- struct{}{} }
 
 	go http.Serve(ln, app.Handler())
+	go app.ImportSteamData()
 	lobby.Start()
 	go func() {
 		for range time.Tick(5 * time.Second) {

@@ -509,3 +509,21 @@ func lobbyURLs(port int) []string {
 	}
 	return urls
 }
+
+// ImportSteamData copies game data from the player's own Steam library for
+// any game that is missing it, and posts what happened in the chat.
+func (a *App) ImportSteamData() {
+	for i := range a.cfg.Games {
+		g := &a.cfg.Games[i]
+		if g.Steam == nil || !g.missingData() {
+			continue
+		}
+		src, err := g.ImportFromSteam()
+		switch {
+		case err != nil:
+			a.addChat("* Could not copy " + g.Name + " files from Steam: " + err.Error())
+		case src != "":
+			a.addChat("* Copied " + g.Name + " game files from your Steam library (" + src + ")")
+		}
+	}
+}

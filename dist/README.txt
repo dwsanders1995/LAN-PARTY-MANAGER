@@ -50,9 +50,9 @@ are free and open source.
 Quake II: Free-for-all  ->  games\quake2\
   1. Download Yamagi Quake II for Windows (64-bit): https://www.yamagi.org/quake2/
      Unzip it so yquake2.exe sits directly in games\quake2\
-  2. Copy the "baseq2" folder from your own Quake II install into games\quake2\
-     (Steam: ...\steamapps\common\Quake 2\baseq2 - the original game's
-      folder, not the "rerelease" one)
+  2. If you own Quake II on Steam, you're done: the launcher finds it and
+     copies the game files into games\quake2\baseq2 the first time it runs.
+     Otherwise copy the "baseq2" folder from your own copy (GOG, CD) there.
 
 Team Fortress: 2fort CTF  ->  games\quake\
   1. Download the ezQuake client for Windows: https://www.ezquake.com/
@@ -60,7 +60,8 @@ Team Fortress: 2fort CTF  ->  games\quake\
   2. Download the MVDSV server for Windows: https://github.com/QW-Group/mvdsv/releases
      Put mvdsv.exe in games\quake\  (only the host needs it, but it's simplest
      to have it everywhere)
-  3. Copy the "id1" folder (pak0.pak and pak1.pak) from your own Quake install
+  3. If you own Quake on Steam, the launcher copies id1\pak0.pak and pak1.pak
+     from it automatically. Otherwise copy the "id1" folder from your own copy
      into games\quake\
   4. Put the Team Fortress mod in games\quake\fortress\ - it needs
      qwprogs.dat and maps\2fort5.bsp. The server always plays capture the
