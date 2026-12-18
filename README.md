@@ -11,7 +11,7 @@ Games included:
 Game data files are not included; each player uses their own copy. See [dist/README.txt](dist/README.txt) for player setup.
 
 ## Releases
-Pushing a tag like `v1.0.0` runs `.github/workflows/release.yml`, which builds the exe and publishes `LANPartyLauncher.zip` as a GitHub release.
+Publish a release on GitHub (Releases > Draft a new release, new tag like `v1.0.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches `LANPartyLauncher.zip` to the release.
 
 ## How it works
 - The .exe serves the lobby page on TCP 28080 and opens it in a chromeless Edge/Chrome window.

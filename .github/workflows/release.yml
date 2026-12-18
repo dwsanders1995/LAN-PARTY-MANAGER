@@ -1,9 +1,13 @@
 name: Release
 
-# Push a tag like v1.0.0 to build LANPartyLauncher.exe and publish a GitHub release.
+# Builds LANPartyLauncher.exe and attaches LANPartyLauncher.zip to a release.
+# Either publish a release on GitHub (Releases > Draft a new release) and the zip
+# is added to it, or push a tag like v1.0.0 and a release is created for it.
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -35,6 +39,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" LANPartyLauncher.zip --clobber
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" LANPartyLauncher.zip \
             --title "LAN Party Launcher $GITHUB_REF_NAME" \
             --notes "Download **LANPartyLauncher.zip**, unzip it, and follow README.txt to add the game files (Quake II and Team Fortress 2fort CTF). Copy the folder to every Windows PC. Mac and other players join the lobby from a browser at the address shown in the lobby."
