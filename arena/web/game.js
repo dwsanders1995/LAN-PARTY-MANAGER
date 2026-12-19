@@ -217,7 +217,7 @@ function buildLevel() {
     }
   }
   for (const l of level.lights) {
-    const pl = new THREE.PointLight(0x9fd8ff, 120, 45, 1.5);
+    const pl = new THREE.PointLight(0x9fd8ff, 45, 40, 1.6);
     pl.position.set(l.X, l.Y, l.Z);
     levelGroup.add(pl);
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0xcff4ff }));
