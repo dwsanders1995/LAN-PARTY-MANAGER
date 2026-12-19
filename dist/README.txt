@@ -41,8 +41,8 @@ brings them into the game too.
 
 The host forwards these ports on their router to the host PC's LAN IP:
   UDP 28999  lobby (required)
-  UDP 27910  Quake II (required for Quake II)
-  UDP 27500  Team Fortress (required for Team Fortress)
+  UDP 27960  Quake III Arena (required for Quake III)
+  UDP 7777-7778  Unreal Tournament (required for Unreal Tournament)
   TCP 28080  lobby web page (optional: only for browser players outside
              your network; anyone with the address can open the lobby page)
 Remote players don't need to forward anything.
@@ -58,27 +58,32 @@ Things to know:
 SETTING UP THE GAMES (do this once on the host PC; other LAN PCs auto-sync)
 ---------------------------------------------------------------------------
 The game data files are commercial, so each player needs their own copy
-(Quake and Quake II are both cheap on Steam and GOG). The engines below
-are free and open source.
+(Quake III is on Steam and GOG; Unreal Tournament on GOG or the original
+CDs). LAN sync hands these files to every launcher on the network, so only
+use it with friends who own the games too. The engines below are free.
 
-Quake II: Free-for-all  ->  games\quake2\
-  1. Download Yamagi Quake II for Windows (64-bit): https://www.yamagi.org/quake2/
-     Unzip it so yquake2.exe sits directly in games\quake2\
-  2. If you own Quake II on Steam, you're done: the launcher finds it and
-     copies the game files into games\quake2\baseq2 the first time it runs.
-     Otherwise copy the "baseq2" folder from your own copy (GOG, CD) there.
+Quake III Arena: Free-for-all  ->  games\quake3\
+  1. Download ioquake3 for Windows: https://ioquake3.org/get-it/
+     Unzip it so ioquake3.x86_64.exe sits directly in games\quake3\
+  2. Download the Quake III point-release files (pak1-pak8.pk3):
+     https://files.ioquake3.org/quake3-latest-pk3s.zip
+     and put its baseq3 files in games\quake3\baseq3\
+  3. Copy baseq3\pak0.pk3 from your own Quake III (CD, Steam, GOG) into
+     games\quake3\baseq3\. If you own it on Steam, the launcher copies it.
+  The host plays free-for-all on The Longest Yard (q3dm17), first to 25 frags.
 
-Team Fortress: 2fort CTF  ->  games\quake\
-  1. Download the ezQuake client for Windows: https://www.ezquake.com/
-     Put ezquake.exe in games\quake\
-  2. Download the MVDSV server for Windows: https://github.com/QW-Group/mvdsv/releases
-     Put mvdsv.exe in games\quake\  (only the host needs it, but it's simplest
-     to have it everywhere)
-  3. Copy the "id1" folder (pak0.pak and pak1.pak) from your own Quake install
-     into games\quake\
-  4. Put the Team Fortress mod in games\quake\fortress\ - it needs
-     qwprogs.dat and maps\2fort5.bsp. The server always plays capture the
-     flag on 2fort5 (30-minute rounds, then 2fort5 again).
+Unreal Tournament: Deathmatch  ->  games\ut\
+  1. Download the OldUnreal UT 469 patch, Windows x86 zip:
+     https://github.com/OldUnreal/UnrealTournamentPatches/releases
+     Unzip it into games\ut\ so you get games\ut\System\UnrealTournament.exe
+  2. Copy the Maps, Textures, Sounds and Music folders from your own Unreal
+     Tournament into games\ut\. Maps on the CD end in .unr.uz: unpack them
+     from games\ut\System with:  ucc decompress ..\Maps\*.uz
+     then move the .unr files it makes into games\ut\Maps\
+  The host plays deathmatch on Deck16][, first to 25 frags.
+
+Have the Quake III and UT GOTY discs as ISO files? tools\make-bundle.ps1
+in the source repository does all of the above for you.
 
 The lobby shows "Ready on this PC" under each game once its files are found,
 and a green "Ready" badge next to every player who has the selected game.
@@ -88,8 +93,10 @@ CHANGING THINGS
 launcher.json is created next to the .exe on first run. In it you can change
 the start map, max players, ports, or add more games (any game that can be
 started with a "connect to IP" command line works). {name} is replaced with
-the player's name and {host} with the host's IP address.
+the player's name and {host} with the host's IP address ({urlname} is the
+name with spaces turned into _). If you used an older version, delete
+launcher.json once to get the new game list.
 
 Ports used: TCP 28080 (lobby page & LAN game sync), UDP 28999 (lobby),
-UDP 27910 (Quake II), UDP 27500 (Team Fortress). "lobbyAddress" in
+UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament). "lobbyAddress" in
 launcher.json is the remote lobby this PC links to (set from the name screen).

@@ -5,10 +5,10 @@ A Windows launcher for LAN parties. Players open the .exe, type a name, and land
 Only one PC needs the game files set up. Friends download `LANPartyLauncher.exe` straight from the host's lobby page, and their launcher pulls the game files from the host over the LAN automatically.
 
 Supported games:
-- **Quake II: Free-for-all** (no teams) using [Yamagi Quake II](https://www.yamagi.org/quake2/)
-- **Team Fortress: 2fort CTF** (QuakeWorld) using [ezQuake](https://www.ezquake.com/) and [MVDSV](https://github.com/QW-Group/mvdsv), always on 2fort5
+- **Quake III Arena: Free-for-all** on [ioquake3](https://ioquake3.org/), The Longest Yard (q3dm17)
+- **Unreal Tournament: Deathmatch** on the [OldUnreal 469 patch](https://github.com/OldUnreal/UnrealTournamentPatches), Deck16][
 
-The game engines and game data are not bundled; see [Setting up the games](#setting-up-the-games).
+The game engines and game data are not in this repository, and game data must never be committed: it is commercial. See [Setting up the games](#setting-up-the-games).
 
 ## Getting started
 
@@ -33,17 +33,21 @@ Players on a Mac, Linux, or phone can open the same address to join the lobby an
 
 ## Setting up the games
 
-Do this once on the host PC. Other PCs on the LAN then sync the files automatically. The game data is commercial, so it comes from your own copy of each game (Quake and Quake II are sold on Steam and GOG). The engines are free and open source. Folders are relative to the folder holding `LANPartyLauncher.exe`.
+Do this once on the host PC. Other PCs on the LAN then sync the files automatically. The game data is commercial, so it comes from your own copy of each game (Quake III is sold on Steam and GOG; Unreal Tournament on GOG or the original CDs). The engines are free. Folders are relative to the folder holding `LANPartyLauncher.exe`. Because LAN sync hands these files to every launcher on the network, only run it with friends who own the games too.
 
-**Quake II: Free-for-all** → `games\quake2\`
-1. Download Yamagi Quake II for Windows (64-bit) from https://www.yamagi.org/quake2/ and unzip it so `yquake2.exe` is directly in `games\quake2\`.
-2. If you own Quake II on Steam, the launcher copies `baseq2` (`pak0.pak`, `pak1.pak`, `pak2.pak`, `players`) from your Steam library into `games\quake2\baseq2` when it starts. Otherwise copy the `baseq2` folder from your own copy (GOG, CD) there.
+**Have the Quake III and UT GOTY discs as ISO files?** `tools/make-bundle.ps1` does all of the steps below: it builds the launcher and makes a ready-to-play folder and zip in `bundle/` (git-ignored).
+```
+powershell -ExecutionPolicy Bypass -File tools\make-bundle.ps1 -Quake3Iso "D:\path\QUAKE III.iso" -UTIso "D:\path\UNREAL.iso"
+```
 
-**Team Fortress: 2fort CTF** → `games\quake\`
-1. Download the ezQuake client from https://www.ezquake.com/ and put `ezquake.exe` in `games\quake\`.
-2. Download MVDSV from https://github.com/QW-Group/mvdsv/releases and put `mvdsv.exe` in `games\quake\`. Only the PC hosting the match needs it, but it's simplest to have it everywhere.
-3. Copy the `id1` folder (`pak0.pak` and `pak1.pak`) from your own Quake install into `games\quake\`.
-4. Put the Team Fortress mod in `games\quake\fortress\`. It needs `qwprogs.dat` and `maps\2fort5.bsp`.
+**Quake III Arena: Free-for-all** → `games\quake3\`
+1. Download ioquake3 for Windows from https://ioquake3.org/get-it/ and unzip it so `ioquake3.x86_64.exe` is directly in `games\quake3\`.
+2. Download the free point-release files from https://files.ioquake3.org/quake3-latest-pk3s.zip and put its `baseq3` files (`pak1.pk3`–`pak8.pk3`) in `games\quake3\baseq3\`.
+3. Copy `baseq3\pak0.pk3` from your own Quake III into `games\quake3\baseq3\`. If you own it on Steam, the launcher copies it when it starts.
+
+**Unreal Tournament: Deathmatch** → `games\ut\`
+1. Download the OldUnreal UT 469 patch (Windows x86 zip) from https://github.com/OldUnreal/UnrealTournamentPatches/releases and unzip it into `games\ut\`, so you get `games\ut\System\UnrealTournament.exe`.
+2. Copy the `Maps`, `Textures`, `Sounds` and `Music` folders from your own Unreal Tournament into `games\ut\`. Maps on the CD end in `.unr.uz`: from `games\ut\System` run `ucc decompress ..\Maps\*.uz` and move the `.unr` files it makes into `games\ut\Maps\`.
 
 The lobby shows **Ready on this PC** under each game once its required files are found.
 
@@ -53,8 +57,8 @@ Remote players need the launcher and the game files. On the name screen they ope
 
 The host forwards these ports on their router to the host PC's LAN IP:
 - UDP 28999: lobby (required)
-- UDP 27910: Quake II (required for Quake II)
-- UDP 27500: Team Fortress (required for Team Fortress)
+- UDP 27960: Quake III Arena (required for Quake III)
+- UDP 7777-7778: Unreal Tournament (required for Unreal Tournament)
 - TCP 28080: lobby web page (optional, only for browser players outside your network; anyone with the address can open the lobby page)
 
 Remote players don't need to forward anything. Notes:
@@ -64,9 +68,9 @@ Remote players don't need to forward anything. Notes:
 
 ## Configuration
 
-`launcher.json` is created next to the .exe on first run. In it you can change the start map, max players, ports, or add games (any game that can be started with a "connect to IP" command line works). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP. If `games` is missing or empty, the default game list is used. `lobbyAddress` is the remote lobby this PC links to (set from the name screen).
+`launcher.json` is created next to the .exe on first run. In it you can change the start map, max players, ports, or add games (any game that can be started with a "connect to IP" command line works). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP; `{urlname}` is the name with spaces turned into `_`, for Unreal URLs. If `games` is missing or empty, the default game list is used, but a `launcher.json` from an older version keeps its old games: delete it once to get Quake III and Unreal Tournament. `lobbyAddress` is the remote lobby this PC links to (set from the name screen).
 
-Ports used: TCP 28080 (lobby page, launcher download, LAN game sync), UDP 28999 (lobby), UDP 27910 (Quake II), UDP 27500 (Team Fortress).
+Ports used: TCP 28080 (lobby page, launcher download, LAN game sync), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
 
 ## How it works
 

@@ -1,0 +1,1 @@
+Put ioquake3.x86_64.exe and the baseq3 folder (pak0-pak8.pk3) here. See README.txt.
