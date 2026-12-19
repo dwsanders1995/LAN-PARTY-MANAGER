@@ -58,7 +58,10 @@
   </section>
 
   <section class="card chat">
-    <h2>Chat</h2>
+    <div class="chat-head">
+      <h2>Chat</h2>
+      <button id="chat-clear" type="button" class="small subtle" hidden>Clear chat</button>
+    </div>
     <ol id="chat-log" aria-live="polite"></ol>
     <form id="chat-form" class="chat-form">
       <label for="chat-input" class="sr-only">Message</label>

@@ -3,6 +3,7 @@
 const $ = (id) => document.getElementById(id);
 let token = sessionStorage.getItem("lobbyToken") || "";
 let lastChat = 0;
+let chatCleared = -1; // -1: take the server's value without wiping
 let selectedGame = localStorage.getItem("lobbyGame") || "";
 let state = null;
 let pollTimer = null;
@@ -120,6 +121,7 @@ function enterLobby() {
   $("landing").hidden = true;
   $("lobby").hidden = false;
   lastChat = 0;
+  chatCleared = -1;
   for (const k in rendered) delete rendered[k];
   $("chat-log").replaceChildren();
   poll();
@@ -161,6 +163,12 @@ function render() {
   if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
   }
+  if (s.chatCleared > chatCleared) {
+    // The host cleared the chat: drop the old lines from this page.
+    if (chatCleared >= 0) $("chat-log").replaceChildren();
+    chatCleared = s.chatCleared;
+  }
+  $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
   if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost)) {
     renderGames(s.games, native, s.inGame);
@@ -382,6 +390,9 @@ async function act(path, body) {
 }
 
 $("start-btn").addEventListener("click", () => act("/api/start", { game: selectedGame }));
+$("chat-clear").addEventListener("click", () => {
+  if (confirm("Clear the chat for everyone in the lobby?")) act("/api/clearchat", {});
+});
 
 $("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();

@@ -162,3 +162,5 @@ button.small.subtle:hover:not(:disabled) { color: var(--text); }
 .guide-line { margin: 6px 0 0; }
 .guide-link { color: var(--accent); }
 .game .setup-hint { overflow-wrap: anywhere; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.chat-head h2 { margin: 0; }
