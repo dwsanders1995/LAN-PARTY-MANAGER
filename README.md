@@ -32,6 +32,7 @@ Players on a Mac, Linux, or phone can open the same address to join the lobby an
 - **Lobby badges:** Each player on a launcher PC gets a **Ready**, **Syncing**, or **Not ready** badge for the selected game, so the host can see when everyone has the files before pressing **Start for everyone**.
 - **Removing players:** The player at a host launcher PC (one that didn't join by typing an address on the name screen) sees **Remove** next to everyone else. A removed player is dropped back to the name screen and can rejoin any time. Players who joined by address and browser players can't remove anyone. It doesn't affect a game that's already running.
 - **Finding your own copies:** At startup the launcher looks for games you already own in your Steam libraries, GOG installs and usual install folders (Program Files, `C:\Games`, `C:\GOG Games`, the drive root), and copies their data into `games\`. If it can't find one, press **Locate game folder** on that game and pick where you installed it; picking a folder inside it or the folder above it works too. For Unreal Tournament it also copies the game program (`System`) when this launcher doesn't have one. Quake III's program, ioquake3, still comes from LAN sync or the bundle.
+- **Icon:** `rsrc_windows_amd64.syso` gives the exe its icon, and `web/icon.png` is the lobby window's icon. To change it, replace the PNGs in `winres\` (and `web/icon.png`) and regenerate the `.syso` as shown under Build.
 - **Setup guide link:** Players who open the "Not on the same network as the host?" box, or who joined by address, see a link to the host's setup guide. Set `setupGuideURL` in `launcher.json` to change it, or to `""` to hide it.
 
 ## Setting up the games
@@ -90,7 +91,7 @@ Publish a release on GitHub (**Releases → Draft a new release**, with a new ta
 ```
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o build/LANPartyLauncher.exe .
 ```
-`rsrc_windows_amd64.syso` holds the icon and manifest. To regenerate it:
-`go run github.com/akavel/rsrc@latest -manifest launcher.manifest -ico icon.ico -arch amd64 -o rsrc_windows_amd64.syso`
+`rsrc_windows_amd64.syso` holds the icon and manifest. To regenerate it after changing the PNGs in `winres\` or `launcher.manifest`:
+`go run ./tools/winicon -o rsrc_windows_amd64.syso -manifest launcher.manifest -ico icon.ico winres\icon-16.png winres\icon-32.png winres\icon-48.png winres\icon-256.png`
 
 For local testing on Linux/macOS, `LAUNCHER_NO_WINDOW=1 go run .` prints the lobby URL instead of opening a window.
