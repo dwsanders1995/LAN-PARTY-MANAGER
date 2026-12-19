@@ -11,6 +11,21 @@ Supported default games:
 
 Game engines and commercial game data are **not** bundled in this repository. Point the Host at your own game folders (or copy them into `games\` next to `LANPartyHost.exe`), and Clients mirror them automatically.
 
+## Requirements
+
+- **Operating system:** Windows 10 or 11 (64-bit) with Microsoft Edge or Google Chrome installed for the launcher window. *(Mac, Linux, and phones can join the lobby chat in any browser, but games launch on Windows PCs only.)*
+- **Host PC:**
+  - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
+    - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Unreal Tournament:** `System\UnrealTournament.exe` (OldUnreal 469 patch recommended), `Maps\DM-Deck16][.unr`, and `Textures\UTtech1.utx`.
+  - Allow `LANPartyHost.exe` and each game through Windows Firewall (**Private networks**).
+  - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
+- **Client PCs:**
+  - No game files or folder setup required—just `LANPartyClient.exe` and enough free disk space in its folder for the Host's synced games.
+  - Allow `LANPartyClient.exe` and each synced game through Windows Firewall (**Private networks**).
+  - Close any older pre-`v1.5.0` `LANPartyLauncher.exe` holding port `28080` before launching.
+- **Building from source:** Go 1.24 or newer.
+
 ## Getting started
 
 **Host (one PC):**
