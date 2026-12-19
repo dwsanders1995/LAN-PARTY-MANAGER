@@ -11,11 +11,25 @@ FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game. Without that, other PCs
 can't see you.
 
+ADDING FRIENDS ON THE LAN (NO USB STICKS NEEDED)
+------------------------------------------------
+Only one PC needs the game files set up first. Once that host PC is running
+LANPartyLauncher.exe, the bottom of the lobby window shows its address
+(something like http://192.168.1.20:28080).
+
+1. Friends open http://<host-ip>:28080 in their web browser and click
+   "Download LANPartyLauncher.exe".
+2. They put LANPartyLauncher.exe in its own folder and double-click it
+   (Windows SmartScreen may ask "More info -> Run anyway" on first run).
+3. The launcher automatically finds the host on the LAN, downloads any missing
+   game files into its games\ folder with SHA-256 verification, and flips their
+   player badge from "Syncing" to "Ready" once finished.
+
 PLAYERS WITHOUT WINDOWS (Mac, Linux, phones)
 --------------------------------------------
-They can join the lobby from a web browser. The bottom of the lobby window
-shows the address, something like http://192.168.1.20:28080. Browser players
-can chat and see the lobby; the games themselves run on Windows launcher PCs.
+They can join the lobby from a web browser at http://<host-ip>:28080. Browser
+players can chat and see the lobby; the games themselves run on Windows
+launcher PCs.
 
 PLAYERS OUTSIDE YOUR NETWORK (over the internet)
 ------------------------------------------------
@@ -41,7 +55,7 @@ Things to know:
 - If Windows asked about the firewall, the launcher and games must be
   allowed on the network type you're using.
 
-SETTING UP THE GAMES (do this once, then copy this whole folder to every PC)
+SETTING UP THE GAMES (do this once on the host PC; other LAN PCs auto-sync)
 ---------------------------------------------------------------------------
 The game data files are commercial, so each player needs their own copy
 (Quake and Quake II are both cheap on Steam and GOG). The engines below
@@ -67,7 +81,8 @@ Team Fortress: 2fort CTF  ->  games\quake\
      qwprogs.dat and maps\2fort5.bsp. The server always plays capture the
      flag on 2fort5 (30-minute rounds, then 2fort5 again).
 
-The lobby shows "Ready on this PC" under each game once its files are found.
+The lobby shows "Ready on this PC" under each game once its files are found,
+and a green "Ready" badge next to every player who has the selected game.
 
 CHANGING THINGS
 ---------------
@@ -76,6 +91,6 @@ the start map, max players, ports, or add more games (any game that can be
 started with a "connect to IP" command line works). {name} is replaced with
 the player's name and {host} with the host's IP address.
 
-Ports used: TCP 28080 (lobby page), UDP 28999 (lobby), UDP 27910 (Quake II),
-UDP 27500 (Team Fortress). "lobbyAddress" in launcher.json is the remote lobby
-this PC links to (set from the name screen).
+Ports used: TCP 28080 (lobby page & LAN game sync), UDP 28999 (lobby),
+UDP 27910 (Quake II), UDP 27500 (Team Fortress). "lobbyAddress" in
+launcher.json is the remote lobby this PC links to (set from the name screen).

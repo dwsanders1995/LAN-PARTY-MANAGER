@@ -34,12 +34,27 @@ function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k === "class") node.className = v;
+    else if (k === "style") node.setAttribute("style", v);
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
     else if (k in node) node[k] = v;
     else node.setAttribute(k, v);
   }
-  for (const c of children) node.append(c);
+  for (const c of children) {
+    if (c !== null && c !== undefined && c !== false) node.append(c);
+  }
   return node;
+}
+
+function formatBytes(bytes) {
+  if (!bytes || bytes < 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return (i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
 }
 
 /* Landing page */
@@ -53,7 +68,11 @@ function showLanding(message = "") {
   if (!input.value) input.value = localStorage.getItem("lobbyName") || "";
   input.focus();
   fetch("/api/info").then((r) => r.json()).then((info) => {
-    if (!info.native) return;
+    $("download-banner").hidden = !!info.native;
+    if (!info.native) {
+      $("remote-box").hidden = true;
+      return;
+    }
     $("remote-box").hidden = false;
     if (info.name && !input.value) input.value = info.name;
     if (info.address) {
@@ -109,19 +128,39 @@ async function poll() {
 function render() {
   const s = state;
   const native = s.me.native;
+  if (!s.games.some((g) => g.id === selectedGame)) {
+    selectedGame = s.games.length ? s.games[0].id : "";
+  }
+  $("lobby-download-banner").hidden = native;
   $("me-line").textContent = native
     ? `You are ${s.me.name} on ${s.pc}` + (s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
 
-  if (changed("players", s.players, native, s.inGame)) renderPlayers(s.players, native, s.inGame);
+  if (changed("players", s.players, native, s.inGame, selectedGame)) {
+    renderPlayers(s.players, native, s.inGame);
+  }
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame)) renderGames(s.games, native, s.inGame);
+  if (changed("games", s.games, native, s.inGame, selectedGame)) {
+    renderGames(s.games, native, s.inGame);
+  }
 
   $("share-line").textContent = s.urls.length
-    ? "Friends on a Mac, Linux, phone or any PC without the launcher can join this lobby from a browser at " +
-      s.urls.join(" or ")
+    ? "Friends can download the launcher or join from a browser at " + s.urls.join(" or ")
     : "";
+}
+
+function playerBadge(p) {
+  if (p.web) return null;
+  if (p.syncing && (!selectedGame || p.syncing === selectedGame)) {
+    return el("span", { class: "badge syncing", title: "Syncing game files" }, "Syncing");
+  }
+  if (!selectedGame) return null;
+  const ready = Array.isArray(p.readyGames) && p.readyGames.includes(selectedGame);
+  return el("span", {
+    class: "badge " + (ready ? "ready" : "missing"),
+    title: ready ? "Has game files ready" : "Missing files for selected game",
+  }, ready ? "Ready" : "Not ready");
 }
 
 function renderPlayers(players, native, inGame) {
@@ -132,7 +171,8 @@ function renderPlayers(players, native, inGame) {
     if (p.you) name.append(el("span", { class: "you-tag" }, "(you)"));
     const li = el("li", {},
       el("span", { class: "dot" + (playing ? " playing" : ""), title: p.status }),
-      el("div", { class: "who" }, name, el("span", {}, `${p.status} · ${p.where}`)));
+      el("div", { class: "who" }, name, el("span", {}, `${p.status} · ${p.where}`)),
+      playerBadge(p));
     if (p.hostId && native) {
       const game = state.games.find((g) => g.id === p.hostGame);
       li.append(el("button", {
@@ -158,22 +198,90 @@ function renderChat(lines) {
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 
+function selectGame(id) {
+  selectedGame = id;
+  localStorage.setItem("lobbyGame", id);
+  if (!state) return;
+  const native = state.me.native;
+  if (changed("players", state.players, native, state.inGame, selectedGame)) {
+    renderPlayers(state.players, native, state.inGame);
+  }
+  if (changed("games", state.games, native, state.inGame, selectedGame)) {
+    renderGames(state.games, native, state.inGame);
+  }
+}
+
+function renderGameStatus(g, native) {
+  if (!native) {
+    return [el("span", {}, (g.installed || g.peerAvailable) ? "Ready on launcher PCs" : "Plays on launcher PCs")];
+  }
+  const sync = g.sync || { state: g.installed ? "ready" : "missing" };
+  if (sync.state === "ready") {
+    return [el("span", { class: "ready-text" }, "Ready on this PC")];
+  }
+  if (sync.state === "syncing") {
+    const pct = sync.bytesTotal > 0 ? Math.min(100, Math.round((sync.bytesDone * 100) / sync.bytesTotal)) : 0;
+    const from = sync.sourcePeer ? ` from ${sync.sourcePeer}` : "";
+    const detail = sync.filesTotal > 0
+      ? `Syncing${from}... ${pct}% (${sync.filesDone}/${sync.filesTotal} files · ${formatBytes(sync.bytesDone)} / ${formatBytes(sync.bytesTotal)})`
+      : `Syncing${from}...`;
+    return [
+      el("span", { class: "syncing-text" }, detail),
+      el("div", { class: "progress", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" },
+        el("div", { class: "progress-fill", style: `width:${pct}%` })),
+    ];
+  }
+  if (sync.state === "error") {
+    const nodes = [el("span", { class: "missing" }, "Sync failed: " + (sync.error || "Unknown error"))];
+    if (g.peerAvailable) {
+      nodes.push(el("div", { class: "game-actions" },
+        el("button", {
+          type: "button", class: "small", textContent: "Retry sync",
+          onclick: (e) => { e.stopPropagation(); act("/api/sync", { game: g.id }); },
+        })));
+    }
+    return nodes;
+  }
+  if (g.peerAvailable) {
+    return [
+      el("span", { class: "syncing-text" }, "Missing files · available on LAN"),
+      el("div", { class: "game-actions" },
+        el("button", {
+          type: "button", class: "small", textContent: "Sync now",
+          onclick: (e) => { e.stopPropagation(); act("/api/sync", { game: g.id }); },
+        })),
+    ];
+  }
+  const nodes = [el("span", { class: "missing" }, "Not set up on this PC")];
+  if (g.setupHelp) {
+    nodes.push(el("span", { class: "setup-hint" }, g.setupHelp));
+  }
+  return nodes;
+}
+
 function renderGames(games, native, inGame) {
   if (!games.some((g) => g.id === selectedGame)) selectedGame = games.length ? games[0].id : "";
-  const cards = games.map((g) => el("button", {
-    class: "game", type: "button", "aria-pressed": String(g.id === selectedGame),
-    onclick: () => { selectedGame = g.id; localStorage.setItem("lobbyGame", g.id); renderGames(games, native, inGame); },
+  const cards = games.map((g) => el("div", {
+    class: "game",
+    role: "button",
+    tabindex: "0",
+    "aria-pressed": String(g.id === selectedGame),
+    onclick: () => selectGame(g.id),
+    onkeydown: (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectGame(g.id);
+      }
+    },
   },
     el("b", {}, g.name),
-    native
-      ? el("span", { class: g.installed ? "" : "missing" }, g.installed ? "Ready on this PC" : "Not set up on this PC")
-      : el("span", {}, "Plays on launcher PCs")));
+    ...renderGameStatus(g, native)));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
   btn.disabled = !native || inGame || !selectedGame;
   $("start-note").textContent = !native
-    ? "Games start from PCs running the launcher. You can chat and see when a game starts."
+    ? "Games start from PCs running the launcher. Download the launcher above to play."
     : inGame ? "A game is running on this PC." : "You host the game. Everyone in the lobby joins you.";
 }
 

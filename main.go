@@ -36,8 +36,17 @@ func main() {
 	quit := make(chan struct{}, 1)
 	app.onQuit = func() { quit <- struct{}{} }
 
-	go http.Serve(ln, app.Handler())
-	go app.ImportSteamData()
+	srv := &http.Server{
+		Handler:           app.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		// No WriteTimeout: large LAN game-file downloads can stream for minutes.
+	}
+	go srv.Serve(ln)
+	go func() {
+		app.ImportSteamData()
+		app.StartSync()
+	}()
 	lobby.Start()
 	go func() {
 		for range time.Tick(5 * time.Second) {
@@ -58,6 +67,7 @@ func main() {
 		}()
 	}
 	<-quit
+	app.StopSync()
 	lobby.Close()
 	time.Sleep(200 * time.Millisecond) // let the goodbye packet go out
 	os.Exit(0)

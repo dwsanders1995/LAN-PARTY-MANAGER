@@ -8,6 +8,7 @@ import (
 	"net"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,16 +17,19 @@ const magic = "LANLOBBY1"
 
 // Packet is the single message type broadcast between launchers on the LAN.
 type Packet struct {
-	Magic   string       `json:"m"`
-	Kind    string       `json:"k"` // "hello", "chat", "launch", "bye"
-	From    string       `json:"f"` // sender id
-	Name    string       `json:"n"`
-	Host    string       `json:"h,omitempty"` // hello: id of the game this launcher is hosting, if any
-	Players []PlayerInfo `json:"p,omitempty"` // hello: everyone in the lobby through this launcher
-	Text    string       `json:"t,omitempty"` // chat text
-	Game    string       `json:"g,omitempty"` // launch: game id
-	MsgID   string       `json:"i,omitempty"` // chat and launch: id used to drop duplicates
-	Origin  string       `json:"a,omitempty"` // set when relayed: the original sender's IP
+	Magic      string       `json:"m"`
+	Kind       string       `json:"k"` // "hello", "chat", "launch", "bye"
+	From       string       `json:"f"` // sender id
+	Name       string       `json:"n"`
+	Host       string       `json:"h,omitempty"` // hello: id of the game this launcher is hosting, if any
+	WebPort    int          `json:"w,omitempty"` // hello: TCP port serving the lobby page and game sync API
+	ReadyGames []string     `json:"r,omitempty"` // hello: game IDs ready on this launcher
+	Syncing    string       `json:"s,omitempty"` // hello: game ID currently syncing on this launcher, if any
+	Players    []PlayerInfo `json:"p,omitempty"` // hello: everyone in the lobby through this launcher
+	Text       string       `json:"t,omitempty"` // chat text
+	Game       string       `json:"g,omitempty"` // launch: game id
+	MsgID      string       `json:"i,omitempty"` // chat and launch: id used to drop duplicates
+	Origin     string       `json:"a,omitempty"` // set when relayed: the original sender's IP
 }
 
 // PlayerInfo is one person in the lobby: the person at a launcher PC,
@@ -38,12 +42,25 @@ type PlayerInfo struct {
 
 // Peer is another launcher on the LAN.
 type Peer struct {
-	ID       string
-	Name     string // name of the person at that PC
-	IP       string
-	Hosting  string
-	Players  []PlayerInfo
-	LastSeen time.Time
+	ID         string
+	Name       string // name of the person at that PC
+	IP         string
+	WebPort    int
+	Hosting    string
+	ReadyGames []string
+	Syncing    string
+	Players    []PlayerInfo
+	LastSeen   time.Time
+}
+
+// HasReadyGame reports whether this peer advertises gameID as ready.
+func (p Peer) HasReadyGame(gameID string) bool {
+	for _, id := range p.ReadyGames {
+		if id == gameID {
+			return true
+		}
+	}
+	return false
 }
 
 // Lobby finds other launchers with UDP broadcast and relays chat and launch orders.
@@ -64,7 +81,8 @@ type Lobby struct {
 	remote  *net.UDPAddr         // lobby address this player linked to, if any
 	links   map[string]time.Time // launchers outside the LAN that talk to us, by "ip:port"
 
-	LocalPlayers func() []PlayerInfo // who is in the lobby through this launcher
+	LocalPlayers  func() []PlayerInfo                                         // who is in the lobby through this launcher
+	LocalSyncInfo func() (webPort int, readyGames []string, syncing string)   // sync status advertised in hello packets
 
 	OnChange func()                        // player list changed
 	OnChat   func(line string)             // chat line received
@@ -101,7 +119,9 @@ func (l *Lobby) Start() {
 
 func (l *Lobby) Close() {
 	l.send(Packet{Kind: "bye"})
-	l.conn.Close()
+	if l.conn != nil {
+		l.conn.Close()
+	}
 }
 
 // SetRemote links this launcher to a lobby over the internet. address is an
@@ -149,7 +169,14 @@ func (l *Lobby) Peers() []Peer {
 	defer l.mu.Unlock()
 	out := make([]Peer, 0, len(l.peers))
 	for _, p := range l.peers {
-		out = append(out, *p)
+		cp := *p
+		if len(p.ReadyGames) > 0 {
+			cp.ReadyGames = append([]string(nil), p.ReadyGames...)
+		}
+		if len(p.Players) > 0 {
+			cp.Players = append([]PlayerInfo(nil), p.Players...)
+		}
+		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
 	return out
@@ -184,10 +211,16 @@ func (l *Lobby) sendHello() {
 	if l.LocalPlayers != nil {
 		p.Players = l.LocalPlayers()
 	}
+	if l.LocalSyncInfo != nil {
+		p.WebPort, p.ReadyGames, p.Syncing = l.LocalSyncInfo()
+	}
 	l.send(p)
 }
 
 func (l *Lobby) send(p Packet) {
+	if l.conn == nil {
+		return
+	}
 	p.Magic, p.From = magic, l.ID
 	if p.Name == "" {
 		p.Name = l.Name()
@@ -203,6 +236,9 @@ func (l *Lobby) send(p Packet) {
 }
 
 func (l *Lobby) broadcast(data []byte) {
+	if l.conn == nil {
+		return
+	}
 	for _, addr := range broadcastAddrs() {
 		l.conn.WriteToUDP(data, &net.UDPAddr{IP: addr, Port: l.port})
 	}
@@ -229,6 +265,9 @@ func (l *Lobby) linkAddrs(skip string) []*net.UDPAddr {
 
 // relay passes a packet between the LAN and linked launchers, one hop only.
 func (l *Lobby) relay(p Packet, from *net.UDPAddr, fromLink bool) {
+	if l.conn == nil {
+		return
+	}
 	p.Origin = from.IP.String()
 	data, err := json.Marshal(p)
 	if err != nil {
@@ -266,6 +305,41 @@ func (l *Lobby) markSeen(id string) bool {
 	return true
 }
 
+func sanitizePacket(p *Packet) {
+	p.Name = cleanName(p.Name)
+	p.Host = truncateRunes(strings.TrimSpace(p.Host), 64)
+	p.Game = truncateRunes(strings.TrimSpace(p.Game), 64)
+	p.Syncing = truncateRunes(strings.TrimSpace(p.Syncing), 64)
+	if p.WebPort < 0 || p.WebPort > 65535 {
+		p.WebPort = 0
+	}
+	if len(p.ReadyGames) > 64 {
+		p.ReadyGames = p.ReadyGames[:64]
+	}
+	for i := range p.ReadyGames {
+		p.ReadyGames[i] = truncateRunes(strings.TrimSpace(p.ReadyGames[i]), 64)
+	}
+	if len(p.Players) > 64 {
+		p.Players = p.Players[:64]
+	}
+	cleanPlayers := make([]PlayerInfo, 0, len(p.Players))
+	for _, pl := range p.Players {
+		name := cleanName(pl.Name)
+		if name == "" {
+			continue
+		}
+		cleanPlayers = append(cleanPlayers, PlayerInfo{
+			Name:   name,
+			Status: truncateRunes(strings.TrimSpace(pl.Status), 80),
+			Web:    pl.Web,
+		})
+	}
+	p.Players = cleanPlayers
+	if p.Kind == "chat" {
+		p.Text = truncateRunes(strings.TrimSpace(p.Text), 320)
+	}
+}
+
 func (l *Lobby) readLoop() {
 	buf := make([]byte, 65536)
 	for {
@@ -273,42 +347,69 @@ func (l *Lobby) readLoop() {
 		if err != nil {
 			return // socket closed
 		}
-		var p Packet
-		if json.Unmarshal(buf[:n], &p) != nil || p.Magic != magic || p.From == l.ID {
-			continue
-		}
-		ip := addr.IP.String()
-		if p.Origin != "" {
-			ip = p.Origin // relayed by a host: use the original sender's address
-		} else {
-			fromLink := !isLocalAddr(addr.IP)
-			if fromLink {
-				l.mu.Lock()
-				l.links[addr.String()] = time.Now()
-				l.mu.Unlock()
-			}
-			if l.hasLinks() && (p.Kind != "chat" && p.Kind != "launch" || !l.wasSeen(p.MsgID)) {
-				l.relay(p, addr, fromLink)
-			}
-		}
-		switch p.Kind {
-		case "hello":
-			l.updatePeer(p, ip)
-		case "bye":
+		l.handlePacket(buf[:n], addr)
+	}
+}
+
+func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
+	var p Packet
+	if json.Unmarshal(raw, &p) != nil || p.Magic != magic || p.From == "" || p.From == l.ID {
+		return
+	}
+	sanitizePacket(&p)
+	ip := addr.IP.String()
+	if p.Origin != "" {
+		ip = p.Origin // relayed by a host: use the original sender's address
+	} else {
+		fromLink := !isLocalAddr(addr.IP)
+		if fromLink {
 			l.mu.Lock()
-			delete(l.peers, p.From)
+			l.links[addr.String()] = time.Now()
 			l.mu.Unlock()
+		}
+		if l.hasLinks() && (p.Kind != "chat" && p.Kind != "launch" || !l.wasSeen(p.MsgID)) {
+			l.relay(p, addr, fromLink)
+		}
+	}
+	switch p.Kind {
+	case "hello":
+		l.updatePeer(p, ip)
+	case "bye":
+		l.mu.Lock()
+		peer, ok := l.peers[p.From]
+		removed := ok && peer.IP == ip
+		if removed {
+			delete(l.peers, p.From)
+		}
+		l.mu.Unlock()
+		if removed {
 			l.changed()
-		case "chat":
-			l.updatePeer(p, ip)
-			if l.markSeen(p.MsgID) && l.OnChat != nil {
-				l.OnChat(p.Text)
+		}
+	case "chat":
+		if p.Text == "" {
+			return
+		}
+		l.updatePeer(p, ip)
+		if l.markSeen(p.MsgID) && l.OnChat != nil {
+			l.OnChat(p.Text)
+		}
+	case "launch":
+		// Only accept launch orders from a known active peer matching its registered IP.
+		l.mu.Lock()
+		peer, ok := l.peers[p.From]
+		known := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second
+		if known {
+			peer.LastSeen = time.Now()
+			if p.Name == "" {
+				p.Name = peer.Name
 			}
-		case "launch":
-			l.updatePeer(p, ip)
-			if l.markSeen(p.MsgID) && l.OnLaunch != nil {
-				l.OnLaunch(p, ip)
-			}
+		}
+		l.mu.Unlock()
+		if !known {
+			return
+		}
+		if l.markSeen(p.MsgID) && l.OnLaunch != nil {
+			l.OnLaunch(p, ip)
 		}
 	}
 }
@@ -321,10 +422,18 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 		l.peers[p.From] = peer
 	}
 	changed := !ok || peer.Name != p.Name || peer.IP != ip ||
-		(p.Kind == "hello" && (peer.Hosting != p.Host || !reflect.DeepEqual(peer.Players, p.Players)))
+		(p.Kind == "hello" && (peer.Hosting != p.Host ||
+			peer.WebPort != p.WebPort ||
+			peer.Syncing != p.Syncing ||
+			!reflect.DeepEqual(peer.ReadyGames, p.ReadyGames) ||
+			!reflect.DeepEqual(peer.Players, p.Players)))
 	peer.Name, peer.IP, peer.LastSeen = p.Name, ip, time.Now()
 	if p.Kind == "hello" {
-		peer.Hosting, peer.Players = p.Host, p.Players
+		peer.Hosting = p.Host
+		peer.WebPort = p.WebPort
+		peer.ReadyGames = p.ReadyGames
+		peer.Syncing = p.Syncing
+		peer.Players = p.Players
 	}
 	l.mu.Unlock()
 	if changed {
