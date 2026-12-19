@@ -28,7 +28,6 @@ type session struct {
 	token    string
 	name     string
 	native   bool // opened on this PC, so it can start games installed here
-	ip       string
 	lastSeen time.Time
 }
 
@@ -53,10 +52,7 @@ type App struct {
 	status   string // what this PC is doing, shown on its lobby page
 	gameName string // game running on this PC, if any
 
-	kickedPages map[string]string    // token of a removed lobby page -> message it shows
-	webBans     map[string]time.Time // browser players removed by this PC's host, by IP
-	kickedUntil time.Time            // a host removed this PC's player; it can't rejoin before then
-	kickedBy    string
+	kickedPages map[string]string // token of a removed lobby page -> message it shows
 
 	saveCfg func(Config) error
 	onQuit  func() // called when this PC's player leaves the lobby
@@ -71,7 +67,6 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 		status:      "Waiting in the lobby.",
 		saveCfg:     saveConfig,
 		kickedPages: map[string]string{},
-		webBans:     map[string]time.Time{},
 	}
 	a.sync = NewSyncManager(cfg.Games, a.onSyncUpdate)
 	lobby.LocalPlayers = a.localPlayers
@@ -269,27 +264,13 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := strings.TrimSpace(req.Address)
-	ip := remoteIP(r)
-	a.mu.Lock()
-	kickedUntil, kickedBy := a.kickedUntil, a.kickedBy
-	webBanned := !isLoopback(r) && time.Now().Before(a.webBans[ip])
-	a.mu.Unlock()
-	if isLoopback(r) && time.Now().Before(kickedUntil) {
-		http.Error(w, fmt.Sprintf("%s removed you from the lobby. You can rejoin in %d minutes.",
-			kickedBy, int(time.Until(kickedUntil).Minutes())+1), http.StatusForbidden)
-		return
-	}
-	if webBanned {
-		http.Error(w, "The host removed you from this lobby. Try again later.", http.StatusForbidden)
-		return
-	}
 	if isLoopback(r) {
 		if err := a.lobby.SetRemote(address); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
-	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), ip: ip, lastSeen: time.Now()}
+	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
 	a.mu.Lock()
 	if s.native {
 		// Enforce a single native session per PC so repeated local joins
@@ -331,14 +312,6 @@ func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
 	if s.native && a.onQuit != nil {
 		go a.onQuit()
 	}
-}
-
-func remoteIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // handleKick lets the host (the player at a launcher PC that did not join
@@ -389,23 +362,31 @@ func (a *App) handleKick(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-// removeWebPlayer drops a browser player on this launcher, keeps them out
-// for KickBan, and tells their page why. It reports whether they were here.
-func (a *App) removeWebPlayer(name, by string) bool {
+// dropWebSessions removes the browser players called name from this
+// launcher and tells their pages why. It reports whether any were here.
+func (a *App) dropWebSessions(name, by string) bool {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	found := false
 	for tok, sess := range a.sessions {
 		if sess.native || sess.name != name {
 			continue
 		}
 		delete(a.sessions, tok)
-		a.kickedPages[tok] = by + " removed you from the lobby."
-		if sess.ip != "" {
-			a.webBans[sess.ip] = time.Now().Add(KickBan)
-		}
+		a.kickedPages[tok] = kickedMessage(by)
 		found = true
 	}
-	a.mu.Unlock()
+	return found
+}
+
+func kickedMessage(by string) string {
+	return by + " removed you from the lobby. Enter your name to rejoin."
+}
+
+// removeWebPlayer drops a browser player on this launcher. They can rejoin
+// right away. It reports whether they were here.
+func (a *App) removeWebPlayer(name, by string) bool {
+	found := a.dropWebSessions(name, by)
 	if found {
 		a.announce(fmt.Sprintf("* %s removed %s from the lobby", by, name))
 	}
@@ -413,29 +394,17 @@ func (a *App) removeWebPlayer(name, by string) bool {
 }
 
 // onKicked runs when a host removes this PC's player (player "") or one of
-// the browser players on this launcher.
+// the browser players on this launcher. Either can rejoin right away.
 func (a *App) onKicked(player, by string) {
 	if player != "" {
-		a.mu.Lock()
-		for tok, sess := range a.sessions {
-			if !sess.native && sess.name == player {
-				delete(a.sessions, tok)
-				a.kickedPages[tok] = by + " removed you from the lobby."
-				if sess.ip != "" {
-					a.webBans[sess.ip] = time.Now().Add(KickBan)
-				}
-			}
-		}
-		a.mu.Unlock()
+		a.dropWebSessions(player, by)
 		return
 	}
 	a.mu.Lock()
 	for tok := range a.sessions {
 		delete(a.sessions, tok)
-		a.kickedPages[tok] = by + " removed you from the lobby."
+		a.kickedPages[tok] = kickedMessage(by)
 	}
-	a.kickedUntil = time.Now().Add(KickBan)
-	a.kickedBy = by
 	a.mu.Unlock()
 	a.lobby.SetRemote("")
 	a.addChat("* " + by + " removed you from the lobby")
