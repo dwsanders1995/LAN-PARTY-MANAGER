@@ -3,13 +3,11 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"syscall"
 
 	"golang.org/x/sys/windows/registry"
 )
+
+var errPickNotFolder = errors.New("that isn't a folder on this PC. Pick a folder on a drive")
 
 // gogInstallPaths lists the folders of every game installed with GOG.
 func gogInstallPaths() []string {
@@ -54,24 +52,4 @@ func commonInstallRoots() []string {
 		}
 	}
 	return out
-}
-
-// pickFolder shows a Windows folder picker on top of the lobby window and
-// returns the chosen folder, or "" if the player cancelled.
-func pickFolder(title string) (string, error) {
-	script := `Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}
-$d = New-Object System.Windows.Forms.FolderBrowserDialog
-$d.Description = $env:LAN_PICK_TITLE
-$d.ShowNewFolderButton = $false
-if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }`
-	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
-	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script)
-	cmd.Env = append(os.Environ(), "LAN_PICK_TITLE="+title)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
-	out, err := cmd.Output()
-	if err != nil {
-		return "", errors.New("couldn't open the folder picker: " + err.Error())
-	}
-	return strings.TrimSpace(string(out)), nil
 }
