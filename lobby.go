@@ -88,10 +88,11 @@ type Lobby struct {
 	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
 	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
 
-	OnChange func()                        // player list changed
-	OnChat   func(line string)             // chat line received
-	OnLaunch func(p Packet, hostIP string) // someone started a game for everyone
-	OnKicked func(player, by string)       // a host removed this PC's player (player "") or a browser player here
+	OnChange    func()                        // player list changed
+	OnChat      func(line string)             // chat line received
+	OnLaunch    func(p Packet, hostIP string) // someone started a game for everyone
+	OnKicked    func(player, by string)       // a host removed this PC's player (player "") or a browser player here
+	OnClearChat func(by string)               // a host cleared the lobby chat
 }
 
 func newID() string {
@@ -226,6 +227,18 @@ func (l *Lobby) Kick(targetID, player string) {
 	go func() {
 		for i := 0; i < 3; i++ {
 			l.send(Packet{Kind: "kick", Target: targetID, Player: player, MsgID: id})
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
+}
+
+// ClearChat tells every launcher in the lobby to empty its chat.
+func (l *Lobby) ClearChat() {
+	id := newID()
+	l.markSeen(id)
+	go func() {
+		for i := 0; i < 3; i++ {
+			l.send(Packet{Kind: "clearchat", MsgID: id})
 			time.Sleep(300 * time.Millisecond)
 		}
 	}()
@@ -397,7 +410,7 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 			l.links[addr.String()] = time.Now()
 			l.mu.Unlock()
 		}
-		once := p.Kind == "chat" || p.Kind == "launch" || p.Kind == "kick"
+		once := p.Kind == "chat" || p.Kind == "launch" || p.Kind == "kick" || p.Kind == "clearchat"
 		if l.hasLinks() && (!once || !l.wasSeen(p.MsgID)) {
 			l.relay(p, addr, fromLink)
 		}
@@ -460,6 +473,22 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 		}
 		if p.Target == l.ID && l.OnKicked != nil {
 			l.OnKicked(p.Player, by)
+		}
+	case "clearchat":
+		// Same rule as kick: only the host's side can clear everyone's chat.
+		l.mu.Lock()
+		peer, ok := l.peers[p.From]
+		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
+		by := ""
+		if host {
+			by = peer.Name
+		}
+		l.mu.Unlock()
+		if !host || !l.markSeen(p.MsgID) {
+			return
+		}
+		if l.OnClearChat != nil {
+			l.OnClearChat(by)
 		}
 	}
 }

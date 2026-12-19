@@ -44,13 +44,14 @@ type App struct {
 	port  int
 	sync  *SyncManager
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	chat     []chatLine
-	chatSeq  int
-	inGame   bool
-	status   string // what this PC is doing, shown on its lobby page
-	gameName string // game running on this PC, if any
+	mu          sync.Mutex
+	sessions    map[string]*session
+	chat        []chatLine
+	chatSeq     int
+	chatCleared int // chatSeq when the chat was last cleared
+	inGame      bool
+	status      string // what this PC is doing, shown on its lobby page
+	gameName    string // game running on this PC, if any
 
 	kickedPages map[string]string // token of a removed lobby page -> message it shows
 	locating    map[string]bool   // games whose files are being copied from the player's own install
@@ -79,6 +80,7 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 	lobby.OnChat = func(line string) { a.addChat(line) }
 	lobby.OnLaunch = a.onLaunch
 	lobby.OnKicked = a.onKicked
+	lobby.OnClearChat = a.clearChat
 	return a
 }
 
@@ -114,6 +116,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
+	mux.HandleFunc("POST /api/clearchat", a.handleClearChat)
 	mux.HandleFunc("POST /api/locate", a.handleLocate)
 	mux.HandleFunc("POST /api/gamefolder", a.handleGameFolder)
 	mux.HandleFunc("POST /api/sync", a.handleSync)
@@ -316,6 +319,34 @@ func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
 	if s.native && a.onQuit != nil {
 		go a.onQuit()
 	}
+}
+
+// handleClearChat lets the host empty the chat on every launcher in the lobby.
+func (a *App) handleClearChat(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	if a.lobby.Linked() {
+		apiError(w, "Only the host can clear the chat. You joined this lobby by address.")
+		return
+	}
+	a.clearChat(s.name)
+	a.lobby.ClearChat()
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// clearChat empties this launcher's chat history and notes who cleared it.
+// Seq keeps counting up, so pages showing the old lines can tell they're gone.
+func (a *App) clearChat(by string) {
+	a.mu.Lock()
+	a.chat = nil
+	a.chatCleared = a.chatSeq
+	a.mu.Unlock()
+	if by == "" {
+		by = "The host"
+	}
+	a.addChat("* " + by + " cleared the chat")
 }
 
 // handleKick lets the host (the player at a launcher PC that did not join
@@ -534,16 +565,17 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state := map[string]any{
-		"me":      map[string]any{"name": s.name, "native": s.native, "canKick": canKick, "canHost": s.native && !linked},
-		"players": players,
-		"chat":    chat,
-		"games":   games,
-		"inGame":  a.inGame,
-		"status":  a.status,
-		"pc":      hostname(),
-		"linked":  a.cfg.LobbyAddress,
-		"guide":   a.cfg.SetupGuideURL,
-		"urls":    lobbyURLs(a.port),
+		"me":          map[string]any{"name": s.name, "native": s.native, "canKick": canKick, "canHost": s.native && !linked},
+		"players":     players,
+		"chat":        chat,
+		"chatCleared": a.chatCleared,
+		"games":       games,
+		"inGame":      a.inGame,
+		"status":      a.status,
+		"pc":          hostname(),
+		"linked":      a.cfg.LobbyAddress,
+		"guide":       a.cfg.SetupGuideURL,
+		"urls":        lobbyURLs(a.port),
 	}
 	a.mu.Unlock()
 	writeJSON(w, state)
