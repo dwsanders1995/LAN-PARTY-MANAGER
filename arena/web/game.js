@@ -710,6 +710,8 @@ function onMessage(m) {
       W = m.weapons;
       P = m.phys;
       fragLimit = m.fragLimit;
+      $("host-box").hidden = !m.host;
+      setBotsSelect(m.bots);
       $("limit").textContent = fragLimit;
       if (!level || level.name !== m.level.name) { level = m.level; buildLevel(); }
       timeOffset = m.time - now();
@@ -751,6 +753,7 @@ function onMessage(m) {
     case "kill": onKill(m); break;
     case "score": onScores(m); break;
     case "chat": addChat(m.n, m.text); break;
+    case "bots": setBotsSelect(m.n); break;
     case "match":
       if (m.k === "over") { sfx.play("over"); }
       if (m.k === "start") { centerMsg("Fight!", 1.5); }
@@ -976,11 +979,12 @@ function requestLock() {
 }
 document.addEventListener("pointerlockchange", () => {
   locked = document.pointerLockElement === canvas;
+  if (locked) $("menu-msg").textContent = "";
   if (!locked) { firing = false; keys.clear(); }
   if (!chatting) showMenu(!locked);
 });
 document.addEventListener("pointerlockerror", () => {
-  $("menu-msg").textContent = "Click Play again to capture the mouse.";
+  $("menu-msg").textContent = "Click the button again to capture the mouse.";
 });
 
 function showMenu(on) {
@@ -1072,6 +1076,13 @@ $("invert").addEventListener("change", () => { settings.invert = $("invert").che
 $("fullscreen").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
 });
+function setBotsSelect(n) {
+  const sel = $("bots");
+  if (![...sel.options].some((o) => +o.value === n)) sel.append(new Option(`Fill up to ${n} players`, n));
+  sel.value = String(n);
+}
+$("bots").addEventListener("change", () => send({ t: "bots", n: +$("bots").value }));
+
 $("name").value = settings.name;
 $("play").addEventListener("click", () => {
   sfx.initAudio();

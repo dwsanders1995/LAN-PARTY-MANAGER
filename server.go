@@ -85,7 +85,18 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 		locating:    map[string]bool{},
 	}
 	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
-	a.arena = arena.New(arena.DefaultConfig())
+	arenaCfg := arena.DefaultConfig()
+	arenaCfg.MinPlayers = cfg.OverchargeBots
+	a.arena = arena.New(arenaCfg)
+	a.arena.OnBotsChange = func(n int) {
+		a.mu.Lock()
+		a.cfg.OverchargeBots = n
+		cfg := a.cfg
+		a.mu.Unlock()
+		if a.saveCfg != nil {
+			a.saveCfg(cfg)
+		}
+	}
 	lobby.LocalPlayers = a.localPlayers
 	lobby.LocalSyncInfo = func() (int, []string, string) {
 		return a.port, a.sync.ReadyGameIDs(), a.sync.SyncingGameID()

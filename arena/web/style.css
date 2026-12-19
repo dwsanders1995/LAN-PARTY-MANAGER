@@ -81,6 +81,8 @@ button.primary { width: 100%; margin-top: 6px; padding: 12px; font-size: 20px; f
 button.primary:disabled { opacity: .5; cursor: default; }
 #menu-msg { color: #ffb36b; min-height: 1.4em; margin: 8px 0; }
 details { margin: 8px 0; }
+.host-box { border: 1px solid rgba(255,179,107,.35); border-radius: 6px; padding: 4px 12px 10px; margin: 8px 0; }
+.host-box select { flex: 1; background: #0b1424; color: #fff; border: 1px solid #2b4766; border-radius: 5px; padding: 6px 8px; font: inherit; }
 summary { cursor: pointer; color: #9ab; }
 .keys { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 13px; color: #9ab; }
 kbd { background: #16263d; border: 1px solid #2b4766; border-radius: 3px; padding: 0 5px; font: 12px monospace; color: #dfe; }

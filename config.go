@@ -54,6 +54,9 @@ type Config struct {
 	// from WebPort so it can be forwarded for internet players without also
 	// exposing the LAN game-file sync.
 	ArenaPort int `json:"arenaPort"`
+	// OverchargeBots is how many players bots fill an Overcharge match up
+	// to; 0 means no bots. The host can change it from the game's menu.
+	OverchargeBots int `json:"overchargeBots"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
@@ -65,10 +68,11 @@ const defaultSetupGuide = "https://drive.google.com/drive/folders/1dxWhTZZ-BXCAz
 
 func defaultConfig() Config {
 	return Config{
-		LobbyPort:     28999,
-		WebPort:       28080,
-		ArenaPort:     27970,
-		SetupGuideURL: defaultSetupGuide,
+		LobbyPort:      28999,
+		WebPort:        28080,
+		ArenaPort:      27970,
+		OverchargeBots: 4,
+		SetupGuideURL:  defaultSetupGuide,
 		Games: []Game{
 			overchargeGame(),
 			{

@@ -7,9 +7,11 @@ package arena
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math"
 	"math/rand"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -122,6 +124,7 @@ type client struct {
 	conn *websocket.Conn
 	send chan []byte
 	p    *Player
+	host bool // playing on the PC that runs the match, so it can change settings
 	once sync.Once
 }
 
@@ -154,6 +157,35 @@ type Server struct {
 	rng        *rand.Rand
 	scoreDirty bool
 	botNames   []string
+
+	// OnBotsChange is called (without the lock held) when the host changes
+	// how many players bots fill the match up to.
+	OnBotsChange func(n int)
+}
+
+// SetBots sets how many players bots fill the match up to; 0 means no bots.
+func (s *Server) SetBots(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setBots(n)
+}
+
+func (s *Server) setBots(n int) {
+	n = max(0, min(n, s.cfg.MaxPlayers))
+	s.cfg.MinPlayers = n
+	if s.running {
+		s.rebalanceBots()
+		s.broadcast(map[string]any{"t": "bots", "n": n})
+	}
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func New(cfg Config) *Server {
@@ -259,6 +291,7 @@ type inMsg struct {
 	F     bool       `json:"f"`
 	VT    float64    `json:"vt"`
 	SN    int        `json:"sn"`
+	N     int        `json:"n"`
 }
 
 func cleanName(n string) string {
@@ -284,7 +317,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(8192)
-	c := &client{conn: conn, send: make(chan []byte, 256)}
+	c := &client{conn: conn, send: make(chan []byte, 256), host: isLoopbackAddr(r.RemoteAddr)}
 	go func() {
 		for msg := range c.send {
 			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -404,6 +437,20 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if !p.Alive && s.now() >= p.diedAt+1 && !s.matchOver {
 			s.respawn(p)
 		}
+	case "bots":
+		if p.c == nil || !p.c.host {
+			return
+		}
+		s.setBots(m.N)
+		if m.N <= 0 {
+			s.broadcastChat("", p.Name+" removed the bots")
+		} else {
+			s.broadcastChat("", fmt.Sprintf("%s set bots to fill up to %d players", p.Name, s.cfg.MinPlayers))
+		}
+		if fn := s.OnBotsChange; fn != nil {
+			n := s.cfg.MinPlayers
+			go fn(n)
+		}
 	case "chat":
 		t := strings.TrimSpace(m.Text)
 		if r := []rune(t); len(r) > 120 {
@@ -419,6 +466,7 @@ func (s *Server) welcome(p *Player) map[string]any {
 	return map[string]any{
 		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
 		"phys": Physics(), "time": s.now(), "fragLimit": s.cfg.FragLimit,
+		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers,
 	}
 }
 
