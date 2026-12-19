@@ -60,6 +60,19 @@ function formatBytes(bytes) {
   return (i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
 }
 
+// setGuide points every "setup guide" link at url, or hides them without one.
+function setGuide(url) {
+  const ok = typeof url === "string" && /^https?:\/\//i.test(url);
+  for (const a of document.querySelectorAll(".guide-link")) {
+    if (ok) a.href = url;
+    else a.removeAttribute("href");
+  }
+  for (const p of document.querySelectorAll(".guide-line")) {
+    if (p.id !== "lobby-guide") p.hidden = !ok;
+  }
+  return ok;
+}
+
 /* Landing page */
 
 function showLanding(message = "") {
@@ -71,6 +84,7 @@ function showLanding(message = "") {
   if (!input.value) input.value = localStorage.getItem("lobbyName") || "";
   input.focus();
   fetch("/api/info").then((r) => r.json()).then((info) => {
+    setGuide(info.guide);
     $("download-banner").hidden = !!info.native;
     if (!info.native) {
       $("remote-box").hidden = true;
@@ -141,6 +155,8 @@ function render() {
     ? `You are ${s.me.name} on ${s.pc}` + (s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
+  // Players who linked to a lobby by address are outside the host's network.
+  $("lobby-guide").hidden = !(setGuide(s.guide) && native && s.linked);
 
   if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
@@ -227,11 +243,36 @@ function selectGame(id) {
   }
 }
 
+function locateButton(g) {
+  if (!g.canLocate) return null;
+  return el("button", {
+    type: "button", class: "small subtle", textContent: "Locate game folder",
+    title: `Pick the folder where your own ${g.name} is installed`,
+    onclick: (e) => { e.stopPropagation(); act("/api/locate", { game: g.id }); },
+  });
+}
+
 function renderGameStatus(g, native) {
   if (!native) {
     return [el("span", {}, (g.installed || g.peerAvailable) ? "Ready on launcher PCs" : "Plays on launcher PCs")];
   }
   const sync = g.sync || { state: g.installed ? "ready" : "missing" };
+  if (g.locating) {
+    return [el("span", { class: "syncing-text" }, "Copying files from your own install...")];
+  }
+  const nodes = renderSyncStatus(g, sync);
+  if (sync.state !== "ready" && sync.state !== "syncing") {
+    const btn = locateButton(g);
+    if (btn) {
+      const actions = nodes.find((n) => n.classList && n.classList.contains("game-actions"));
+      if (actions) actions.append(btn);
+      else nodes.push(el("div", { class: "game-actions" }, btn));
+    }
+  }
+  return nodes;
+}
+
+function renderSyncStatus(g, sync) {
   if (sync.state === "ready") {
     const nodes = [el("span", { class: "ready-text" }, "Ready on this PC")];
     if (g.peerAvailable) {
@@ -314,6 +355,7 @@ async function act(path, body) {
   $("start-error").textContent = "";
   try {
     await api(path, body);
+    for (const k in rendered) delete rendered[k]; // redraw now, e.g. after the folder picker closes
     poll();
   } catch (err) {
     $("start-error").textContent = err.message;

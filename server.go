@@ -53,6 +53,7 @@ type App struct {
 	gameName string // game running on this PC, if any
 
 	kickedPages map[string]string // token of a removed lobby page -> message it shows
+	locating    map[string]bool   // games whose files are being copied from the player's own install
 
 	saveCfg func(Config) error
 	onQuit  func() // called when this PC's player leaves the lobby
@@ -67,6 +68,7 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 		status:      "Waiting in the lobby.",
 		saveCfg:     saveConfig,
 		kickedPages: map[string]string{},
+		locating:    map[string]bool{},
 	}
 	a.sync = NewSyncManager(cfg.Games, a.onSyncUpdate)
 	lobby.LocalPlayers = a.localPlayers
@@ -112,6 +114,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
+	mux.HandleFunc("POST /api/locate", a.handleLocate)
 	mux.HandleFunc("POST /api/sync", a.handleSync)
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
@@ -243,7 +246,7 @@ func (a *App) handleSync(w http.ResponseWriter, r *http.Request) {
 // handleInfo tells the landing page whether it runs on this PC, and what
 // this PC's player used last time.
 func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
-	info := map[string]any{"native": isLoopback(r)}
+	info := map[string]any{"native": isLoopback(r), "guide": a.cfg.SetupGuideURL}
 	if isLoopback(r) {
 		a.mu.Lock()
 		info["name"], info["address"] = a.cfg.PlayerName, a.cfg.LobbyAddress
@@ -430,6 +433,8 @@ type gameView struct {
 	Sync          GameSyncStatus `json:"sync"`
 	PeerAvailable bool           `json:"peerAvailable"`
 	SetupHelp     string         `json:"setupHelp,omitempty"`
+	CanLocate     bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
+	Locating      bool           `json:"locating,omitempty"`  // copying from the player's own install
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -502,8 +507,14 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			Sync:          st,
 			PeerAvailable: HasReadyPeer(peers, g.ID),
 			SetupHelp:     g.SetupHelp,
+			CanLocate:     g.Steam != nil && len(g.DataFiles) > 0,
 		}
 	}
+	a.mu.Lock()
+	for i := range games {
+		games[i].Locating = a.locating[games[i].ID]
+	}
+	a.mu.Unlock()
 
 	canKick := s.native && !a.lobby.Linked()
 	a.mu.Lock()
@@ -522,6 +533,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"status":  a.status,
 		"pc":      hostname(),
 		"linked":  a.cfg.LobbyAddress,
+		"guide":   a.cfg.SetupGuideURL,
 		"urls":    lobbyURLs(a.port),
 	}
 	a.mu.Unlock()
@@ -807,25 +819,104 @@ func lobbyURLs(port int) []string {
 	return urls
 }
 
-// ImportSteamData copies game data from the player's own Steam library for
-// any game that is missing it, and posts what happened in the chat.
+// ImportSteamData copies game files from the player's own installed copies
+// (Steam, GOG or a usual install folder) for any game missing them, and
+// posts what happened in the chat.
 func (a *App) ImportSteamData() {
 	copied := false
 	for i := range a.cfg.Games {
 		g := &a.cfg.Games[i]
-		if g.Steam == nil || !g.missingData() {
+		if g.Steam == nil || len(g.MissingFiles(false)) == 0 || !a.startLocating(g.ID) {
 			continue
 		}
-		src, err := g.ImportFromSteam()
+		src, err := g.ImportInstalled()
+		a.doneLocating(g.ID)
 		switch {
 		case err != nil:
-			a.addChat("* Could not copy " + g.Name + " files from Steam: " + err.Error())
+			a.addChat("* Could not copy your " + g.Name + " files: " + err.Error())
 		case src != "":
 			copied = true
-			a.addChat("* Copied " + g.Name + " game files from your Steam library (" + src + ")")
+			a.addChat("* Found your " + g.Name + " in " + src + " and copied its game files")
 		}
 	}
 	if copied {
 		a.lobby.sendHello()
 	}
+}
+
+func (a *App) startLocating(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locating[id] {
+		return false
+	}
+	a.locating[id] = true
+	return true
+}
+
+func (a *App) doneLocating(id string) {
+	a.mu.Lock()
+	delete(a.locating, id)
+	a.mu.Unlock()
+}
+
+// handleLocate lets the player at this PC pick the folder where they
+// installed a game. The launcher finds the game there and copies its files.
+func (a *App) handleLocate(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	var req struct{ Game, Path string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	g := a.cfg.game(req.Game)
+	if g == nil {
+		apiError(w, "Unknown game.")
+		return
+	}
+	if !a.startLocating(g.ID) {
+		apiError(w, "Already copying "+g.Name+" files.")
+		return
+	}
+	dir := strings.TrimSpace(req.Path)
+	if dir == "" {
+		var err error
+		if dir, err = pickFolder("Pick the folder where " + g.Name + " is installed"); err != nil {
+			a.doneLocating(g.ID)
+			apiError(w, err.Error())
+			return
+		}
+		if dir == "" {
+			a.doneLocating(g.ID)
+			writeJSON(w, map[string]any{"ok": true, "cancelled": true})
+			return
+		}
+	}
+	root, err := g.findGameRoot(dir)
+	if err != nil || sameFolder(root, g.dir()) {
+		a.doneLocating(g.ID)
+		apiError(w, fmt.Sprintf("Couldn't find %s in %s. Pick the folder you installed it to (it has %s in it).",
+			g.Name, dir, normPath(g.DataFiles[0])))
+		return
+	}
+	a.addChat(fmt.Sprintf("* Copying %s game files from %s...", g.Name, root))
+	go func() {
+		defer a.doneLocating(g.ID)
+		if _, err := g.ImportFromFolder(root); err != nil {
+			a.addChat("* Could not copy " + g.Name + " files: " + err.Error())
+			return
+		}
+		if missing := g.MissingFiles(false); len(missing) > 0 {
+			a.addChat(fmt.Sprintf("* Copied what %s had. Still missing: %s. Another launcher on the LAN can fill in the rest.",
+				root, strings.Join(missing, ", ")))
+		} else {
+			a.addChat("* " + g.Name + " is ready on this PC")
+		}
+		a.lobby.sendHello()
+		a.sync.Notify()
+	}()
+	writeJSON(w, map[string]any{"ok": true, "root": root})
 }

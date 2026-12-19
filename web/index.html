@@ -24,6 +24,7 @@
       <label for="address-input">Host's public address</label>
       <input id="address-input" maxlength="100" autocomplete="off" placeholder="e.g. 203.0.113.5">
       <p class="muted small-text">Ask the host for their public IP address. Leave this empty when you're on the same network.</p>
+      <p class="muted small-text guide-line" hidden>Playing from outside the host's network? Read the <a class="guide-link" target="_blank" rel="noopener">setup guide</a> first.</p>
     </details>
     <button type="submit" class="primary">Enter lobby</button>
     <p id="join-error" class="error" role="alert"></p>
@@ -35,6 +36,7 @@
     <div>
       <h1>Lobby</h1>
       <p class="muted" id="me-line"></p>
+      <p class="muted small-text guide-line" id="lobby-guide" hidden>New here from outside the host's network? Read the <a class="guide-link" target="_blank" rel="noopener">setup guide</a>.</p>
     </div>
     <button id="leave-btn" class="ghost">Leave</button>
   </header>

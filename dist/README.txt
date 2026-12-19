@@ -88,6 +88,13 @@ in the source repository does all of the above for you.
 The lobby shows "Ready on this PC" under each game once its files are found,
 and a green "Ready" badge next to every player who has the selected game.
 
+USING YOUR OWN COPY OF A GAME
+-----------------------------
+The launcher looks for games you already have (Steam, GOG and the usual
+install folders) when it starts. If a game still says "Not set up on this
+PC", press "Locate game folder" under it and pick the folder you installed
+it to.
+
 REMOVING SOMEONE FROM THE LOBBY
 ------------------------------
 On the host PC (the launcher everyone else joins), press "Remove" next to a

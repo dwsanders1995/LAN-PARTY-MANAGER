@@ -21,9 +21,10 @@ func TestImportFromSteam(t *testing.T) {
 	dest := filepath.Join(root, "games", "quake2")
 	g := &Game{Dir: dest, DataFiles: []string{"baseq2/pak0.pak"},
 		Steam: &SteamSource{Folder: "Quake 2", Copy: []string{"baseq2/pak0.pak", "baseq2/pak1.pak", "baseq2/players"}}}
-	got, err := g.ImportFromSteam()
+	t.Setenv("LAN_GAMES_ROOT", filepath.Join(root, "none"))
+	got, err := g.ImportInstalled()
 	if err != nil || got == "" {
-		t.Fatalf("ImportFromSteam = %q, %v", got, err)
+		t.Fatalf("ImportInstalled = %q, %v", got, err)
 	}
 	for _, f := range []string{"baseq2/pak0.pak", "baseq2/players/male/tris.md2"} {
 		if _, err := os.Stat(filepath.Join(dest, f)); err != nil {
@@ -33,7 +34,7 @@ func TestImportFromSteam(t *testing.T) {
 	if g.missingData() {
 		t.Error("data still reported missing")
 	}
-	if again, _ := g.ImportFromSteam(); again != "" {
+	if again, _ := g.ImportInstalled(); again != "" {
 		t.Error("copied again although data is present")
 	}
 }
