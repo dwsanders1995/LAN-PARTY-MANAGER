@@ -99,6 +99,25 @@ func NewSyncManager(games []Game, onUpdate func(gameID string, finishedReady boo
 	}
 }
 
+// SetGameDir changes the folder a game runs from. It refuses while that game
+// is syncing. The game list is shared with the App's config, so the change
+// shows there too.
+func (sm *SyncManager) SetGameDir(id, dir string) error {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if sm.active[id] {
+		return errors.New("That game is syncing right now. Try again when it's done.")
+	}
+	for i := range sm.games {
+		if sm.games[i].ID == id {
+			sm.games[i].Dir = dir
+			delete(sm.statuses, id)
+			return nil
+		}
+	}
+	return errors.New("Unknown game.")
+}
+
 func (sm *SyncManager) gameByID(id string) *Game {
 	for i := range sm.games {
 		if sm.games[i].ID == id {

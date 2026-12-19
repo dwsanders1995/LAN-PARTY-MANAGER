@@ -161,4 +161,4 @@ button.small.subtle:hover:not(:disabled) { color: var(--text); }
 
 .guide-line { margin: 6px 0 0; }
 .guide-link { color: var(--accent); }
-
+.game .setup-hint { overflow-wrap: anywhere; }
