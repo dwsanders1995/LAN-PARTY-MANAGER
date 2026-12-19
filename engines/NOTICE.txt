@@ -1,0 +1,16 @@
+Bundled open-source engine files
+================================
+
+engines/quake3 holds an unmodified Windows x86_64 build of ioquake3
+(version 1.36_GIT_8d2c2b4-2025-05-15). The launcher writes these files into a
+player's Quake III folder so the game runs without Steam's quake3.exe.
+
+ioquake3 is free software under the GNU General Public License, version 2.
+Source code: https://github.com/ioquake/ioq3 (commit 8d2c2b4)
+License:     https://github.com/ioquake/ioq3/blob/main/COPYING.txt
+
+SDL264.dll is Simple DirectMedia Layer 2, under the zlib license.
+Source code and license: https://github.com/libsdl-org/SDL
+
+These are engine programs only. No Quake III game data (pak files) is
+included: each player needs their own copy of the game.
