@@ -61,6 +61,42 @@ func TestImportFromFolderCopiesDataAndProgram(t *testing.T) {
 	}
 }
 
+func TestQuake3UsesOwnQuake3Exe(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "Quake 3 Arena")
+	touch(t, filepath.Join(install, "baseq3", "pak0.pk3"))
+	touch(t, filepath.Join(install, "quake3.exe"))
+	dest := filepath.Join(root, "games", "quake3")
+	g := &Game{ID: "quake3", Name: "Quake III", Dir: dest, ClientExe: "ioquake3.x86_64.exe",
+		AltClientExes: []string{"quake3.exe"}, DataFiles: []string{`baseq3\pak0.pk3`},
+		Steam: &SteamSource{Folder: "Quake 3 Arena", Copy: []string{`baseq3\pak0.pk3`}, Program: []string{"quake3.exe"}}}
+	if _, err := g.ImportFromFolder(install); err != nil {
+		t.Fatal(err)
+	}
+	if m := g.MissingFiles(false); len(m) != 0 {
+		t.Fatalf("still missing %v", m)
+	}
+	if exe := g.clientExe(); exe != "quake3.exe" {
+		t.Fatalf("clientExe = %q, want quake3.exe", exe)
+	}
+	// ioquake3 wins once it's there.
+	touch(t, filepath.Join(dest, "ioquake3.x86_64.exe"))
+	if exe := g.clientExe(); exe != "ioquake3.x86_64.exe" {
+		t.Fatalf("clientExe = %q, want ioquake3", exe)
+	}
+}
+
+func TestSyncIgnoresPeersOverTheInternet(t *testing.T) {
+	peers := []Peer{{ID: "far", IP: "99.27.90.49", WebPort: 28080, ReadyGames: []string{"quake3"}}}
+	if HasReadyPeer(peers, "quake3") {
+		t.Fatal("a launcher on the internet was offered as a sync source")
+	}
+	peers = append(peers, Peer{ID: "near", IP: "127.0.0.1", WebPort: 28080, ReadyGames: []string{"quake3"}})
+	if p := findReadyPeer(peers, "quake3"); p == nil || p.ID != "near" {
+		t.Fatalf("findReadyPeer = %+v, want the local launcher", p)
+	}
+}
+
 func TestImportInstalledFindsUsualFolders(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("STEAM_PATH", filepath.Join(root, "nosteam"))
