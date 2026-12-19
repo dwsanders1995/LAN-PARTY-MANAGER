@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,18 +72,5 @@ func TestClientOpensHostsGame(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the client never opened the host's game")
-	}
-}
-
-func TestGameFilesStayOnTheLAN(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"127.0.0.1:5000": true, "192.168.1.30:5000": true, "10.0.0.8:5000": true,
-		"[fe80::1]:5000": true, "203.0.113.9:5000": false, "8.8.8.8:5000": false,
-	} {
-		r := httptest.NewRequest("GET", "/api/games/manifest", nil)
-		r.RemoteAddr = addr
-		if got := fromLAN(r); got != want {
-			t.Errorf("fromLAN(%s) = %v, want %v", addr, got, want)
-		}
 	}
 }

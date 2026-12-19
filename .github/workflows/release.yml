@@ -27,25 +27,32 @@ jobs:
           go-version-file: go.mod
 
       - name: Build Windows Client exe
+        env:
+          VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
         run: |
           mkdir -p build clientbin
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=client" -o build/LANPartyClient.exe .
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=client -X main.version=$VERSION" -o build/LANPartyClient.exe .
           cp build/LANPartyClient.exe clientbin/LANPartyClient.exe
 
       - name: Build Windows Host exe (with embedded Client)
+        env:
+          VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
         run: |
-          GOOS=windows GOARCH=amd64 go build -trimpath -tags embedclient -ldflags "-H windowsgui -s -w -X main.role=host" -o build/LANPartyHost.exe .
+          GOOS=windows GOARCH=amd64 go build -trimpath -tags embedclient -ldflags "-H windowsgui -s -w -X main.role=host -X main.version=$VERSION" -o build/LANPartyHost.exe .
+
+      - name: Build standalone Overcharge exe
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o build/Overcharge.exe ./cmd/overcharge
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="**Host PC:** Download **LANPartyHost.exe**, put it in its own folder, run it, and point each game at your game folder (or place files in \`games\\\`). Everyone else on the LAN can open **http://<host-ip>:28080** in a browser and click **Download LANPartyClient.exe** (or download **LANPartyClient.exe** directly from this release). Clients automatically find the Host on the LAN, mirror the Host's game folders into their own \`games\\\` directory (while preserving local \`.ini\`/\`.cfg\`/\`.log\` files), verify SHA-256 hashes, and join when the Host clicks **Start for everyone**."
+          NOTES="**Overcharge**, the built-in arena shooter, plays in the browser: pick it in the lobby and press **Start for everyone** (forward TCP 27970 for players outside your network). **Overcharge.exe** runs it on its own without the launcher. **Host PC:** Download **LANPartyHost.exe**, put it in its own folder, run it, and point each game at your game folder (or place files in \`games\\\`). Everyone else on the LAN can open **http://<host-ip>:28080** in a browser and click **Download LANPartyClient.exe** (or download **LANPartyClient.exe** directly from this release). Clients automatically find the Host on the LAN, mirror the Host's game folders into their own \`games\\\` directory (while preserving local \`.ini\`/\`.cfg\`/\`.log\` files), verify SHA-256 hashes, and join when the Host clicks **Start for everyone**. Clients linked over the internet can sync from the Host too: forward TCP 28080 to the Host PC, in addition to UDP 28999 and the game ports."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/LANPartyHost.exe build/LANPartyClient.exe --clobber
+            gh release upload "$GITHUB_REF_NAME" build/LANPartyHost.exe build/LANPartyClient.exe build/Overcharge.exe --clobber
             gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" build/LANPartyHost.exe build/LANPartyClient.exe \
+          gh release create "$GITHUB_REF_NAME" build/LANPartyHost.exe build/LANPartyClient.exe build/Overcharge.exe \
             --title "LAN Party Launcher $GITHUB_REF_NAME" \
             --notes "$NOTES"

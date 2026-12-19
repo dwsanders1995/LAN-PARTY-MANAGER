@@ -86,14 +86,23 @@ func TestQuake3UsesOwnQuake3Exe(t *testing.T) {
 	}
 }
 
-func TestSyncIgnoresPeersOverTheInternet(t *testing.T) {
+func TestSyncUsesRemoteHostOverTheInternet(t *testing.T) {
+	// A Host linked over the internet (public IP) is a valid sync source.
 	peers := []Peer{{ID: "far", IP: "99.27.90.49", Role: RoleHost, WebPort: 28080, ReadyGames: []string{"quake3"}}}
-	if HasReadyHost(peers, "quake3") {
-		t.Fatal("a host on the internet was offered as a sync source")
+	if !HasReadyHost(peers, "quake3") {
+		t.Fatal("a Host reached over the internet was not offered as a sync source")
 	}
-	peers = append(peers, Peer{ID: "near", IP: "127.0.0.1", Role: RoleHost, WebPort: 28080, ReadyGames: []string{"quake3"}})
-	if p := findReadyHost(peers, "quake3"); p == nil || p.ID != "near" {
-		t.Fatalf("findReadyHost = %+v, want the local host", p)
+	if p := findReadyHost(peers, "quake3"); p == nil || p.ID != "far" {
+		t.Fatalf("findReadyHost = %+v, want the remote host", p)
+	}
+	// Clients are never a sync source, on the LAN or over the internet.
+	peers = []Peer{
+		{ID: "lanclient", IP: "127.0.0.1", Role: RoleClient, WebPort: 28080, ReadyGames: []string{"quake3"}},
+		{ID: "wanclient", IP: "99.27.90.50", Role: RoleClient, WebPort: 28080, ReadyGames: []string{"quake3"}},
+		{ID: "linkedhost", IP: "99.27.90.51", Role: RoleHost, Linked: true, WebPort: 28080, ReadyGames: []string{"quake3"}},
+	}
+	if HasReadyHost(peers, "quake3") {
+		t.Fatal("a client (or a linked, non-authoritative host) was offered as a sync source")
 	}
 }
 

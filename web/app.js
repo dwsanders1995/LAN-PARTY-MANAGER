@@ -74,6 +74,13 @@ function applyRoleTitle(role, native) {
   $("lobby-title").textContent = label;
 }
 
+// showVersionBadge draws "Host v1.5.1" / "Client v1.5.1" in the bottom-right corner.
+function showVersionBadge(role, version) {
+  if (role !== "host" && role !== "client") return;
+  const ver = typeof version === "string" && version ? version : "dev";
+  $("version-badge").textContent = (role === "host" ? "Host " : "Client ") + ver;
+}
+
 /* Landing page */
 
 function showLanding(message = "") {
@@ -87,6 +94,7 @@ function showLanding(message = "") {
   fetch("/api/info").then((r) => r.json()).then((info) => {
     const isHost = info.role === "host";
     applyRoleTitle(info.role, !!info.native);
+    showVersionBadge(info.role, info.version);
     // Only the Host offers LANPartyClient.exe to remote browsers.
     $("download-banner").hidden = !!info.native || !isHost;
     // Only the native Client launcher can link to a remote host by address.
@@ -152,6 +160,7 @@ function render() {
   const native = s.me.native;
   const isHost = s.role === "host";
   applyRoleTitle(s.role, native);
+  showVersionBadge(s.role, s.version);
 
   if (!s.games.some((g) => g.id === selectedGame)) {
     selectedGame = s.games.length ? s.games[0].id : "";
