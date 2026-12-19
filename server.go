@@ -703,6 +703,11 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 	if len(missing) == 0 {
 		return ""
 	}
+	if !isHostRole(a.role) {
+		return fmt.Sprintf("%s hasn't finished syncing from the host to %s yet. Missing: %s. "+
+			"Wait for the sync to finish (or press Retry sync), then try again.",
+			g.Name, hostname(), strings.Join(missing, ", "))
+	}
 	return fmt.Sprintf("%s is not set up on %s. Missing: %s. %s",
 		g.Name, hostname(), strings.Join(missing, ", "), g.SetupHelp)
 }
