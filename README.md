@@ -14,7 +14,7 @@ The game engines and game data are not in this repository, and game data must ne
 
 **Host (one PC):**
 1. Download `LANPartyLauncher.exe` from [GitHub Releases](https://github.com/dwsanders1995/LAN-PARTY-MANAGER/releases).
-2. Put it in its own folder and double-click it. Windows SmartScreen may ask **More info â†’ Run anyway** the first time, because the .exe isn't signed.
+2. Put it in its own folder and double-click it. Windows SmartScreen may ask **More info → Run anyway** the first time, because the .exe isn't signed.
 3. If Windows Firewall asks, tick **Private networks** and press **Allow**, for the launcher and for each game.
 4. Type your name and enter the lobby. Set up the games as described below. The lobby shows the address friends can open, for example `http://192.168.1.20:28080`.
 
@@ -44,12 +44,12 @@ Do this once on the host PC. Other PCs on the LAN then sync the files automatica
 powershell -ExecutionPolicy Bypass -File tools\make-bundle.ps1 -Quake3Iso "D:\path\QUAKE III.iso" -UTIso "D:\path\UNREAL.iso"
 ```
 
-**Quake III Arena: Free-for-all** â†’ `games\quake3\`
+**Quake III Arena: Free-for-all** → `games\quake3\`
 1. Download ioquake3 for Windows from https://ioquake3.org/get-it/ and unzip it so `ioquake3.x86_64.exe` is directly in `games\quake3\`.
-2. Download the free point-release files from https://files.ioquake3.org/quake3-latest-pk3s.zip and put its `baseq3` files (`pak1.pk3`â€“`pak8.pk3`) in `games\quake3\baseq3\`.
+2. Download the free point-release files from https://files.ioquake3.org/quake3-latest-pk3s.zip and put its `baseq3` files (`pak1.pk3`–`pak8.pk3`) in `games\quake3\baseq3\`.
 3. Copy `baseq3\pak0.pk3` from your own Quake III into `games\quake3\baseq3\`. If you own it on Steam, the launcher copies it when it starts.
 
-**Unreal Tournament: Deathmatch** â†’ `games\ut\`
+**Unreal Tournament: Deathmatch** → `games\ut\`
 1. Download the OldUnreal UT 469 patch (Windows x86 zip) from https://github.com/OldUnreal/UnrealTournamentPatches/releases and unzip it into `games\ut\`, so you get `games\ut\System\UnrealTournament.exe`.
 2. Copy the `Maps`, `Textures`, `Sounds` and `Music` folders from your own Unreal Tournament into `games\ut\`. Maps on the CD end in `.unr.uz`: from `games\ut\System` run `ucc decompress ..\Maps\*.uz` and move the `.unr` files it makes into `games\ut\Maps\`.
 
@@ -84,7 +84,7 @@ Ports used: TCP 28080 (lobby page, launcher download, LAN game sync), UDP 28999 
 
 ## Releases
 
-Publish a release on GitHub (**Releases â†’ Draft a new release**, with a new tag like `v1.1.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches `LANPartyLauncher.exe` to the release.
+Publish a release on GitHub (**Releases → Draft a new release**, with a new tag like `v1.1.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches `LANPartyLauncher.exe` to the release.
 
 ## Build
 
