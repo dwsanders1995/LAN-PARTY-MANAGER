@@ -11,8 +11,12 @@ import (
 // In argument lists, {name} is replaced with the player's name and
 // {host} with the IP address of the player hosting the game.
 type Game struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind "browser" is a game built into the launcher: the host's launcher
+	// serves it and every player opens it in a browser window. It has no
+	// files, so Dir, ClientExe and the argument lists are unused.
+	Kind      string `json:"kind,omitempty"`
 	Dir       string `json:"dir"`       // folder holding the game, relative to the launcher
 	ClientExe string `json:"clientExe"` // game program, relative to Dir
 	// AltClientExes are other programs that run the game, tried in order when
@@ -46,6 +50,13 @@ type Config struct {
 	LobbyAddress string `json:"lobbyAddress"` // host's public address, for players outside the LAN
 	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
 	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
+	// ArenaPort is the TCP port the host serves Overcharge on. It is separate
+	// from WebPort so it can be forwarded for internet players without also
+	// exposing the LAN game-file sync.
+	ArenaPort int `json:"arenaPort"`
+	// OverchargeBots is how many players bots fill an Overcharge match up
+	// to; 0 means no bots. The host can change it from the game's menu.
+	OverchargeBots int `json:"overchargeBots"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
@@ -57,10 +68,13 @@ const defaultSetupGuide = "https://drive.google.com/drive/folders/1dxWhTZZ-BXCAz
 
 func defaultConfig() Config {
 	return Config{
-		LobbyPort:     28999,
-		WebPort:       28080,
-		SetupGuideURL: defaultSetupGuide,
+		LobbyPort:      28999,
+		WebPort:        28080,
+		ArenaPort:      27970,
+		OverchargeBots: 4,
+		SetupGuideURL:  defaultSetupGuide,
 		Games: []Game{
+			overchargeGame(),
 			{
 				ID:        "quake3",
 				Name:      "Quake III Arena: Free-for-all",
@@ -107,6 +121,16 @@ func defaultConfig() Config {
 	}
 }
 
+// overchargeGame is Overcharge, the arena shooter built into the launcher
+// (see arena/).
+func overchargeGame() Game {
+	return Game{ID: "overcharge", Name: "Overcharge: Arena Free-for-all", Kind: "browser", JoinDelay: 2,
+		SetupHelp: "Built into the launcher. It runs in a browser window, so there is nothing to install."}
+}
+
+// Browser reports whether the game is built in and runs in a browser.
+func (g *Game) Browser() bool { return g.Kind == "browser" }
+
 func exeDir() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -139,6 +163,11 @@ func loadConfigFrom(path string) (Config, error) {
 	if len(cfg.Games) == 0 {
 		cfg.Games = defaultConfig().Games
 	} else {
+		// Overcharge needs no files, so add it to launcher.json files that
+		// predate it.
+		if cfg.game("overcharge") == nil {
+			cfg.Games = append([]Game{overchargeGame()}, cfg.Games...)
+		}
 		// launcher.json from an older version: pick up new ways to find each
 		// built-in game's files without touching the player's own settings.
 		defaults := defaultConfig()
@@ -171,6 +200,9 @@ func loadConfigFrom(path string) (Config, error) {
 	}
 	if cfg.WebPort == 0 {
 		cfg.WebPort = 28080
+	}
+	if cfg.ArenaPort == 0 {
+		cfg.ArenaPort = 27970
 	}
 	return cfg, nil
 }

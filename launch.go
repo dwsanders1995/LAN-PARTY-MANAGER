@@ -71,6 +71,9 @@ func (g *Game) hasClient(dir string) bool {
 
 // MissingFiles lists the programs and data files this game needs that are not installed.
 func (g *Game) MissingFiles(hosting bool) []string {
+	if g.Browser() {
+		return nil
+	}
 	var missing []string
 	check := func(exe string) {
 		if exe == "" {

@@ -1,0 +1,1071 @@
+// Package arena is Overcharge, an original free-for-all arena shooter that
+// runs in the browser. The Go side is the authoritative match server (items,
+// damage, frags, projectiles, bots); web/ is the three.js client. Players
+// move on their own PC and report where they are; the server decides hits.
+package arena
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"math"
+	"math/rand"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+//go:embed web
+var webFiles embed.FS
+
+const (
+	tickRate  = 60
+	snapEvery = 2 // ticks between snapshots (30 per second)
+	histLen   = 64
+)
+
+// Config sets the match rules.
+type Config struct {
+	FragLimit  int
+	TimeLimit  time.Duration
+	MinPlayers int // bots fill the match up to this many players
+	MaxPlayers int
+}
+
+func DefaultConfig() Config {
+	return Config{FragLimit: 20, TimeLimit: 10 * time.Minute, MinPlayers: 4, MaxPlayers: 16}
+}
+
+type histEntry struct {
+	t   float64
+	pos Vec
+}
+
+// Player is a person or a bot in the match.
+type Player struct {
+	ID   int
+	Name string
+	Hue  float64
+	bot  *bot
+	c    *client
+	Body
+	Yaw, Pitch float64
+
+	HP, Armor float64
+	Has       [NumWeapons]bool
+	Ammo      [NumWeapons]int
+	W         int
+	Alive     bool
+	diedAt    float64
+	respawnAt float64
+	Frags     int
+	Deaths    int
+	nextFire  float64
+	Fire      bool
+	arcUntil  float64
+	viewTime  float64
+	spawnSeq  int
+	hist      [histLen]histEntry
+	histN     int
+}
+
+func (p *Player) eye() Vec { return p.Pos.Add(Vec{0, EyeHeight, 0}) }
+
+// posAt returns where p was at server time t, from its recent history.
+func (p *Player) posAt(t float64) Vec {
+	n := p.histN
+	if n > histLen {
+		n = histLen
+	}
+	if n == 0 {
+		return p.Pos
+	}
+	newer := p.hist[(p.histN-1)%histLen]
+	if t >= newer.t {
+		return p.Pos
+	}
+	for i := 2; i <= n; i++ {
+		older := p.hist[(p.histN-i)%histLen]
+		if older.t <= t {
+			f := (t - older.t) / math.Max(newer.t-older.t, 1e-6)
+			return older.pos.Add(newer.pos.Sub(older.pos).Mul(f))
+		}
+		newer = older
+	}
+	return newer.pos
+}
+
+func aimDir(yaw, pitch float64) Vec {
+	cp := math.Cos(pitch)
+	return Vec{-math.Sin(yaw) * cp, math.Sin(pitch), -math.Cos(yaw) * cp}
+}
+
+type item struct {
+	ItemSpot
+	avail     bool
+	respawnAt float64
+}
+
+type proj struct {
+	id    int
+	owner *Player
+	pos   Vec
+	vel   Vec
+	born  float64
+}
+
+type client struct {
+	conn *websocket.Conn
+	send chan []byte
+	p    *Player
+	host bool // playing on the PC that runs the match, so it can change settings
+	once sync.Once
+}
+
+func (c *client) close() {
+	c.once.Do(func() { close(c.send) })
+}
+
+// Server runs one match at a time.
+type Server struct {
+	cfg   Config
+	level *Level
+	nav   *navGraph
+
+	mu         sync.Mutex
+	running    bool
+	stop       chan struct{}
+	epoch      time.Time
+	tick       int
+	players    map[int]*Player
+	clients    map[*client]bool
+	nextID     int
+	items      []*item
+	projs      []*proj
+	nextProj   int
+	matchStart float64
+	matchOver  bool
+	restartAt  float64
+	winner     string
+	lastHuman  time.Time
+	rng        *rand.Rand
+	scoreDirty bool
+	botNames   []string
+
+	// OnBotsChange is called (without the lock held) when the host changes
+	// how many players bots fill the match up to.
+	OnBotsChange func(n int)
+}
+
+// SetBots sets how many players bots fill the match up to; 0 means no bots.
+func (s *Server) SetBots(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setBots(n)
+}
+
+func (s *Server) setBots(n int) {
+	n = max(0, min(n, s.cfg.MaxPlayers))
+	s.cfg.MinPlayers = n
+	if s.running {
+		s.rebalanceBots()
+		s.broadcast(map[string]any{"t": "bots", "n": n})
+	}
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func New(cfg Config) *Server {
+	L := Foundry()
+	return &Server{
+		cfg:     cfg,
+		level:   L,
+		nav:     buildNav(L),
+		players: map[int]*Player{},
+		clients: map[*client]bool{},
+		epoch:   time.Now(),
+		rng:     rand.New(rand.NewSource(time.Now().UnixNano())),
+		botNames: []string{"Rivet", "Kestrel", "Volt", "Brine", "Ember", "Quill", "Talon",
+			"Nyx", "Sable", "Cinder", "Mako", "Juno", "Flint", "Wren", "Onyx"},
+	}
+}
+
+func (s *Server) now() float64 { return time.Since(s.epoch).Seconds() }
+
+// Running reports whether a match is being served.
+func (s *Server) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
+}
+
+// Humans returns how many people are connected and when the last one left
+// (zero time while someone is connected).
+func (s *Server) Humans() (int, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients), s.lastHuman
+}
+
+// Start begins a fresh match. It does nothing if one is already running.
+func (s *Server) Start() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running {
+		return
+	}
+	s.running = true
+	s.stop = make(chan struct{})
+	s.lastHuman = time.Now()
+	s.resetMatch()
+	s.rebalanceBots()
+	go s.loop(s.stop)
+}
+
+// Stop ends the match and disconnects everyone.
+func (s *Server) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.running {
+		return
+	}
+	s.running = false
+	close(s.stop)
+	for c := range s.clients {
+		s.sendTo(c, map[string]any{"t": "closed", "msg": "The host ended the match."})
+		c.close()
+	}
+	s.clients = map[*client]bool{}
+	s.players = map[int]*Player{}
+	s.projs = nil
+}
+
+// Handler serves the game page at its root and the game socket at ws.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(webFiles, "web")
+	files := http.FileServer(http.FS(static))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/level.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"level": s.level, "weapons": Weapons, "phys": Physics()})
+	})
+	return mux
+}
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 16384,
+	// Players open the game from the host's address, or from a launcher
+	// window pointing at it; anyone who can reach the port may play.
+	CheckOrigin: func(*http.Request) bool { return true },
+}
+
+type inMsg struct {
+	T     string     `json:"t"`
+	Name  string     `json:"name"`
+	Text  string     `json:"text"`
+	P     [3]float64 `json:"p"`
+	V     [3]float64 `json:"v"`
+	Yaw   float64    `json:"yaw"`
+	Pitch float64    `json:"pitch"`
+	G     bool       `json:"g"`
+	W     int        `json:"w"`
+	F     bool       `json:"f"`
+	VT    float64    `json:"vt"`
+	SN    int        `json:"sn"`
+	N     int        `json:"n"`
+}
+
+func cleanName(n string) string {
+	n = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, n)
+	n = strings.TrimSpace(n)
+	if r := []rune(n); len(r) > 15 {
+		n = string(r[:15])
+	}
+	if n == "" {
+		n = "Player"
+	}
+	return n
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(8192)
+	c := &client{conn: conn, send: make(chan []byte, 256), host: isLoopbackAddr(r.RemoteAddr)}
+	go func() {
+		for msg := range c.send {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if conn.WriteMessage(websocket.TextMessage, msg) != nil {
+				break
+			}
+		}
+		conn.Close()
+	}()
+
+	var hello inMsg
+	conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	if conn.ReadJSON(&hello) != nil || hello.T != "join" {
+		c.close()
+		return
+	}
+	conn.SetReadDeadline(time.Time{})
+
+	s.mu.Lock()
+	switch {
+	case !s.running:
+		s.sendTo(c, map[string]any{"t": "closed", "msg": "No match is running. The host starts Overcharge from the lobby with Start for everyone."})
+		s.mu.Unlock()
+		c.close()
+		return
+	case len(s.clients) >= s.cfg.MaxPlayers:
+		s.sendTo(c, map[string]any{"t": "closed", "msg": "The match is full."})
+		s.mu.Unlock()
+		c.close()
+		return
+	}
+	p := s.addPlayer(s.uniqueName(cleanName(hello.Name)), nil)
+	p.c = c
+	c.p = p
+	s.clients[c] = true
+	s.lastHuman = time.Time{}
+	s.sendTo(c, s.welcome(p))
+	s.respawn(p)
+	s.rebalanceBots()
+	s.broadcastChat("", p.Name+" entered the arena")
+	s.mu.Unlock()
+
+	for {
+		var m inMsg
+		if conn.ReadJSON(&m) != nil {
+			break
+		}
+		s.mu.Lock()
+		s.handleMsg(p, &m)
+		s.mu.Unlock()
+	}
+
+	s.mu.Lock()
+	if s.clients[c] {
+		delete(s.clients, c)
+		delete(s.players, p.ID)
+		if len(s.clients) == 0 {
+			s.lastHuman = time.Now()
+		}
+		s.broadcastChat("", p.Name+" left the arena")
+		s.rebalanceBots()
+		s.scoreDirty = true
+	}
+	s.mu.Unlock()
+	c.close()
+}
+
+func (s *Server) uniqueName(n string) string {
+	taken := func(n string) bool {
+		for _, p := range s.players {
+			if strings.EqualFold(p.Name, n) {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(n) {
+		return n
+	}
+	for i := 2; ; i++ {
+		c := n
+		if r := []rune(c); len(r) > 12 {
+			c = string(r[:12])
+		}
+		c = c + "#" + itoa(i)
+		if !taken(c) {
+			return c
+		}
+	}
+}
+
+func itoa(i int) string {
+	b, _ := json.Marshal(i)
+	return string(b)
+}
+
+func (s *Server) handleMsg(p *Player, m *inMsg) {
+	switch m.T {
+	case "in":
+		if m.W >= 0 && m.W < NumWeapons && p.Has[m.W] {
+			p.W = m.W
+		}
+		p.Fire = m.F
+		p.Yaw, p.Pitch = m.Yaw, math.Max(-1.55, math.Min(1.55, m.Pitch))
+		p.viewTime = m.VT
+		if !p.Alive || m.SN != p.spawnSeq {
+			return
+		}
+		np := Vec{m.P[0], m.P[1], m.P[2]}
+		if math.IsNaN(np.X+np.Y+np.Z) || math.Abs(np.X) > 60 || math.Abs(np.Z) > 60 || np.Y < -30 || np.Y > 60 {
+			return
+		}
+		p.Pos = np
+		p.Vel = Vec{m.V[0], m.V[1], m.V[2]}
+		p.OnGround = m.G
+	case "respawn":
+		if !p.Alive && s.now() >= p.diedAt+1 && !s.matchOver {
+			s.respawn(p)
+		}
+	case "bots":
+		if p.c == nil || !p.c.host {
+			return
+		}
+		s.setBots(m.N)
+		if m.N <= 0 {
+			s.broadcastChat("", p.Name+" removed the bots")
+		} else {
+			s.broadcastChat("", fmt.Sprintf("%s set bots to fill up to %d players", p.Name, s.cfg.MinPlayers))
+		}
+		if fn := s.OnBotsChange; fn != nil {
+			n := s.cfg.MinPlayers
+			go fn(n)
+		}
+	case "chat":
+		t := strings.TrimSpace(m.Text)
+		if r := []rune(t); len(r) > 120 {
+			t = string(r[:120])
+		}
+		if t != "" {
+			s.broadcastChat(p.Name, t)
+		}
+	}
+}
+
+func (s *Server) welcome(p *Player) map[string]any {
+	return map[string]any{
+		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
+		"phys": Physics(), "time": s.now(), "fragLimit": s.cfg.FragLimit,
+		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers,
+	}
+}
+
+func (s *Server) addPlayer(name string, b *bot) *Player {
+	s.nextID++
+	p := &Player{ID: s.nextID, Name: name, bot: b, Hue: math.Mod(float64(s.nextID)*0.618034, 1)}
+	s.players[p.ID] = p
+	s.scoreDirty = true
+	return p
+}
+
+// rebalanceBots adds or removes bots so the match has MinPlayers players.
+func (s *Server) rebalanceBots() {
+	humans := len(s.clients)
+	want := s.cfg.MinPlayers - humans
+	if want < 0 {
+		want = 0
+	}
+	var bots []*Player
+	for _, p := range s.players {
+		if p.bot != nil {
+			bots = append(bots, p)
+		}
+	}
+	sort.Slice(bots, func(i, j int) bool { return bots[i].ID < bots[j].ID })
+	for len(bots) > want {
+		last := bots[len(bots)-1]
+		delete(s.players, last.ID)
+		bots = bots[:len(bots)-1]
+		s.scoreDirty = true
+	}
+	for len(bots) < want {
+		name := s.botNames[s.rng.Intn(len(s.botNames))]
+		for i := 0; i < 20; i++ {
+			if s.uniqueName(name) == name {
+				break
+			}
+			name = s.botNames[s.rng.Intn(len(s.botNames))]
+		}
+		p := s.addPlayer(s.uniqueName(name), newBot(s.rng))
+		s.respawn(p)
+		bots = append(bots, p)
+	}
+}
+
+func (s *Server) resetMatch() {
+	now := s.now()
+	s.matchStart = now
+	s.matchOver = false
+	s.winner = ""
+	s.projs = nil
+	s.items = s.items[:0]
+	for _, sp := range s.level.Items {
+		s.items = append(s.items, &item{ItemSpot: sp, avail: true})
+	}
+	for _, p := range s.players {
+		p.Frags, p.Deaths = 0, 0
+		s.respawn(p)
+	}
+	s.scoreDirty = true
+}
+
+// respawn puts p at the spawn point farthest from everyone else, with a
+// little randomness so spawns aren't predictable.
+func (s *Server) respawn(p *Player) {
+	type cand struct {
+		sp    Spawn
+		score float64
+	}
+	var cs []cand
+	for _, sp := range s.level.Spawns {
+		d := 1000.0
+		for _, q := range s.players {
+			if q != p && q.Alive {
+				d = math.Min(d, q.Pos.Dist(sp.Pos))
+			}
+		}
+		cs = append(cs, cand{sp, d})
+	}
+	sort.Slice(cs, func(i, j int) bool { return cs[i].score > cs[j].score })
+	pick := cs[s.rng.Intn(min(3, len(cs)))].sp
+
+	p.Pos, p.Vel, p.OnGround = pick.Pos, Vec{}, true
+	p.Yaw, p.Pitch = pick.Yaw, 0
+	p.HP, p.Armor = 100, 0
+	p.Has = [NumWeapons]bool{WBlaster: true}
+	p.Ammo = [NumWeapons]int{WBlaster: Weapons[WBlaster].Start}
+	p.W = WBlaster
+	p.Alive = true
+	p.Fire = false
+	p.nextFire = s.now() + 0.3
+	p.spawnSeq++
+	p.histN = 0
+	if p.bot != nil {
+		p.bot.reset()
+	}
+	if p.c != nil {
+		s.sendTo(p.c, map[string]any{"t": "spawn", "p": vecJSON(p.Pos), "yaw": p.Yaw, "sn": p.spawnSeq})
+	}
+	s.broadcast(map[string]any{"t": "fx", "k": "spawn", "a": vecJSON(p.Pos)})
+}
+
+func r2(x float64) float64 { return math.Round(x*100) / 100 }
+
+func vecJSON(v Vec) [3]float64 { return [3]float64{r2(v.X), r2(v.Y), r2(v.Z)} }
+
+func (s *Server) sendTo(c *client, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.sendRaw(c, data)
+}
+
+func (s *Server) sendRaw(c *client, data []byte) {
+	defer func() { recover() }() // the client may have just closed
+	select {
+	case c.send <- data:
+	default: // a stalled client drops messages rather than stalling the match
+	}
+}
+
+func (s *Server) broadcast(v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	for c := range s.clients {
+		s.sendRaw(c, data)
+	}
+}
+
+func (s *Server) broadcastChat(from, text string) {
+	s.broadcast(map[string]any{"t": "chat", "n": from, "text": text})
+}
+
+func (s *Server) loop(stop chan struct{}) {
+	t := time.NewTicker(time.Second / tickRate)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			s.mu.Lock()
+			if s.running {
+				s.step(1.0 / tickRate)
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *Server) step(dt float64) {
+	s.tick++
+	now := s.now()
+
+	if s.matchOver && now >= s.restartAt {
+		s.resetMatch()
+		s.broadcast(map[string]any{"t": "match", "k": "start"})
+	}
+
+	for _, p := range s.players {
+		if p.bot != nil {
+			s.botThink(p, dt, now)
+		}
+	}
+	for _, p := range s.players {
+		if !p.Alive {
+			auto := 3.0
+			if p.bot != nil {
+				auto = 2.0
+			}
+			if now >= p.diedAt+auto && !s.matchOver {
+				s.respawn(p)
+			}
+			continue
+		}
+		if p.Pos.Y < -20 {
+			s.damage(p, nil, 999, -1, Vec{})
+			continue
+		}
+		if p.Fire && now >= p.nextFire && !s.matchOver {
+			s.fire(p, now)
+		}
+	}
+	s.stepProjectiles(dt, now)
+	s.stepItems(now)
+
+	if s.tick%tickRate == 0 {
+		for _, p := range s.players {
+			if p.Alive && p.HP > 100 {
+				p.HP--
+			}
+			if p.Alive && p.Armor > 100 {
+				p.Armor--
+			}
+		}
+		if !s.matchOver && now-s.matchStart >= s.cfg.TimeLimit.Seconds() {
+			s.endMatch()
+		}
+	}
+	for _, p := range s.players {
+		p.hist[p.histN%histLen] = histEntry{now, p.Pos}
+		p.histN++
+	}
+	if s.tick%snapEvery == 0 {
+		s.sendSnapshots(now)
+	}
+	if s.scoreDirty || s.tick%(tickRate*2) == 0 {
+		s.scoreDirty = false
+		s.broadcast(s.scores(now))
+	}
+}
+
+func (s *Server) scores(now float64) map[string]any {
+	type row struct {
+		I int     `json:"i"`
+		N string  `json:"n"`
+		F int     `json:"f"`
+		D int     `json:"d"`
+		B bool    `json:"b"`
+		H float64 `json:"h"`
+	}
+	rows := []row{}
+	for _, p := range s.players {
+		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue)})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].F != rows[j].F {
+			return rows[i].F > rows[j].F
+		}
+		return rows[i].D < rows[j].D
+	})
+	left := s.cfg.TimeLimit.Seconds() - (now - s.matchStart)
+	if s.matchOver {
+		left = s.restartAt - now
+	}
+	return map[string]any{"t": "score", "ps": rows, "left": math.Max(0, math.Round(left)),
+		"over": s.matchOver, "win": s.winner, "limit": s.cfg.FragLimit}
+}
+
+func (s *Server) endMatch() {
+	if s.matchOver {
+		return
+	}
+	var best *Player
+	for _, p := range s.players {
+		if best == nil || p.Frags > best.Frags || (p.Frags == best.Frags && p.Deaths < best.Deaths) {
+			best = p
+		}
+	}
+	s.matchOver = true
+	s.restartAt = s.now() + 12
+	if best != nil {
+		s.winner = best.Name
+	}
+	s.projs = nil
+	s.scoreDirty = true
+	s.broadcast(map[string]any{"t": "match", "k": "over", "win": s.winner})
+}
+
+func (s *Server) sendSnapshots(now float64) {
+	type ps struct {
+		I int        `json:"i"`
+		P [3]float64 `json:"p"`
+		Y float64    `json:"y"`
+		X float64    `json:"x"`
+		W int        `json:"w"`
+		A bool       `json:"a"`
+		F bool       `json:"f,omitempty"`
+	}
+	players := make([]ps, 0, len(s.players))
+	for _, p := range s.players {
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil})
+	}
+	type pj struct {
+		I int        `json:"i"`
+		P [3]float64 `json:"p"`
+		V [3]float64 `json:"v"`
+	}
+	projs := make([]pj, 0, len(s.projs))
+	for _, q := range s.projs {
+		projs = append(projs, pj{q.id, vecJSON(q.pos), vecJSON(q.vel)})
+	}
+	var items strings.Builder
+	for _, it := range s.items {
+		if it.avail {
+			items.WriteByte('1')
+		} else {
+			items.WriteByte('0')
+		}
+	}
+	shared, _ := json.Marshal(map[string]any{"ps": players, "pr": projs, "it": items.String(), "tm": r2(now)})
+	for c := range s.clients {
+		p := c.p
+		var has int
+		for i, h := range p.Has {
+			if h {
+				has |= 1 << i
+			}
+		}
+		me, _ := json.Marshal(map[string]any{"hp": math.Ceil(p.HP), "ar": math.Ceil(p.Armor), "am": p.Ammo,
+			"has": has, "w": p.W, "alive": p.Alive})
+		msg := make([]byte, 0, len(shared)+len(me)+16)
+		msg = append(msg, `{"t":"s","me":`...)
+		msg = append(msg, me...)
+		msg = append(msg, ',')
+		msg = append(msg, shared[1:]...)
+		s.sendRaw(c, msg)
+	}
+}
+
+// bestWeapon picks the strongest weapon p has ammo for.
+func bestWeapon(p *Player) int {
+	for _, w := range []int{WHavoc, WLance, WArc, WScatter, WBlaster} {
+		if p.Has[w] && p.Ammo[w] > 0 {
+			return w
+		}
+	}
+	return WBlaster
+}
+
+func (s *Server) fire(p *Player, now float64) {
+	if !p.Has[p.W] || p.Ammo[p.W] <= 0 {
+		w := bestWeapon(p)
+		if w == p.W || p.Ammo[w] <= 0 {
+			return
+		}
+		p.W = w
+		if p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "wsel", "w": w})
+		}
+	}
+	w := &Weapons[p.W]
+	p.nextFire = now + w.Refire
+	p.Ammo[p.W]--
+	eye := p.eye()
+	dir := aimDir(p.Yaw, p.Pitch)
+	rewind := now
+	if p.bot == nil {
+		rewind = math.Max(now-0.25, math.Min(now, p.viewTime))
+	}
+
+	switch p.W {
+	case WHavoc:
+		s.nextProj++
+		start := eye.Add(dir.Mul(0.6)).Add(Vec{0, -0.2, 0})
+		if !s.level.Visible(eye, start) {
+			start = eye
+		}
+		s.projs = append(s.projs, &proj{id: s.nextProj, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now})
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
+	case WArc:
+		p.arcUntil = now + 0.12
+		if v, _ := s.trace(p, eye, dir, w.Range, rewind); v != nil {
+			s.damage(v, p, w.Damage, p.W, dir.Mul(0.25))
+		}
+	default:
+		hits := map[*Player]float64{}
+		var ends [][3]float64
+		for i := 0; i < w.Pellets; i++ {
+			d := dir
+			if w.Spread > 0 {
+				d = spread(dir, w.Spread, s.rng)
+			}
+			v, end := s.trace(p, eye, d, w.Range, rewind)
+			if v != nil {
+				hits[v] += w.Damage
+			}
+			ends = append(ends, vecJSON(end))
+		}
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye), "b": ends})
+		for v, dmg := range hits {
+			s.damage(v, p, dmg, p.W, dir.Mul(dmg*0.05))
+		}
+	}
+}
+
+func spread(dir Vec, amount float64, rng *rand.Rand) Vec {
+	up := Vec{0, 1, 0}
+	if math.Abs(dir.Y) > 0.95 {
+		up = Vec{1, 0, 0}
+	}
+	right := Vec{dir.Y*up.Z - dir.Z*up.Y, dir.Z*up.X - dir.X*up.Z, dir.X*up.Y - dir.Y*up.X}.Norm()
+	up2 := Vec{right.Y*dir.Z - right.Z*dir.Y, right.Z*dir.X - right.X*dir.Z, right.X*dir.Y - right.Y*dir.X}
+	a := rng.Float64() * 2 * math.Pi
+	r := math.Sqrt(rng.Float64()) * amount
+	return dir.Add(right.Mul(math.Cos(a) * r)).Add(up2.Mul(math.Sin(a) * r)).Norm()
+}
+
+// trace finds what a shot from o along d hits: another player (rewound to
+// time t, where the shooter saw them) or the level.
+func (s *Server) trace(shooter *Player, o, d Vec, maxT, t float64) (*Player, Vec) {
+	best := s.level.Ray(o, d, maxT)
+	var victim *Player
+	const slack = 0.08
+	for _, q := range s.players {
+		if q == shooter || !q.Alive {
+			continue
+		}
+		pos := q.posAt(t)
+		mn := Vec{pos.X - PlayerHalf - slack, pos.Y - slack, pos.Z - PlayerHalf - slack}
+		mx := Vec{pos.X + PlayerHalf + slack, pos.Y + PlayerHeight + slack, pos.Z + PlayerHalf + slack}
+		if hit, ok := rayBox(o, d, mn, mx); ok && hit < best {
+			best, victim = hit, q
+		}
+	}
+	return victim, o.Add(d.Mul(best))
+}
+
+func (s *Server) stepProjectiles(dt, now float64) {
+	keep := s.projs[:0]
+	for _, q := range s.projs {
+		step := q.vel.Mul(dt)
+		dist := step.Len()
+		dir := step.Mul(1 / dist)
+		t := s.level.Ray(q.pos, dir, dist)
+		var direct *Player
+		for _, p := range s.players {
+			if p == q.owner || !p.Alive {
+				continue
+			}
+			mn := Vec{p.Pos.X - PlayerHalf - 0.15, p.Pos.Y - 0.15, p.Pos.Z - PlayerHalf - 0.15}
+			mx := Vec{p.Pos.X + PlayerHalf + 0.15, p.Pos.Y + PlayerHeight + 0.15, p.Pos.Z + PlayerHalf + 0.15}
+			if hit, ok := rayBox(q.pos, dir, mn, mx); ok && hit <= t {
+				t, direct = hit, p
+			}
+		}
+		if t < dist || now-q.born > 6 {
+			at := q.pos.Add(dir.Mul(math.Max(0, t-0.05)))
+			s.explode(q.owner, at, direct)
+			continue
+		}
+		q.pos = q.pos.Add(step)
+		keep = append(keep, q)
+	}
+	s.projs = keep
+}
+
+func (s *Server) explode(owner *Player, at Vec, direct *Player) {
+	w := &Weapons[WHavoc]
+	s.broadcast(map[string]any{"t": "fx", "k": "boom", "a": vecJSON(at)})
+	for _, p := range s.players {
+		if !p.Alive {
+			continue
+		}
+		center := p.Pos.Add(Vec{0, PlayerHeight / 2, 0})
+		closest := Vec{
+			math.Max(p.Pos.X-PlayerHalf, math.Min(at.X, p.Pos.X+PlayerHalf)),
+			math.Max(p.Pos.Y, math.Min(at.Y, p.Pos.Y+PlayerHeight)),
+			math.Max(p.Pos.Z-PlayerHalf, math.Min(at.Z, p.Pos.Z+PlayerHalf)),
+		}
+		d := closest.Dist(at)
+		var dmg float64
+		if p == direct {
+			dmg = w.Damage
+		} else if d < w.Splash && s.level.Visible(at, center) {
+			dmg = w.Damage * 0.9 * (1 - d/w.Splash)
+		}
+		if dmg <= 0 {
+			continue
+		}
+		push := center.Sub(at)
+		if push.Len() < 0.01 {
+			push = Vec{0, 1, 0}
+		}
+		knock := push.Norm().Mul(dmg * 0.16)
+		if p == owner {
+			dmg *= 0.5
+		}
+		s.damage(p, owner, dmg, WHavoc, knock)
+	}
+}
+
+// damage hurts p. Armor soaks two thirds of it.
+func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec) {
+	if !p.Alive || s.matchOver {
+		return
+	}
+	if knock.Len() > 0.01 {
+		if p.bot != nil {
+			p.Vel = p.Vel.Add(knock)
+			if knock.Y > 0 {
+				p.OnGround = false
+			}
+		} else if p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "kick", "v": vecJSON(knock)})
+		}
+	}
+	save := math.Min(p.Armor, math.Ceil(dmg*0.66))
+	p.Armor -= save
+	p.HP -= dmg - save
+	if p.c != nil {
+		from := p.Pos
+		if attacker != nil {
+			from = attacker.Pos
+		}
+		s.sendTo(p.c, map[string]any{"t": "hurt", "d": math.Round(dmg), "from": vecJSON(from)})
+	}
+	if attacker != nil && attacker != p && attacker.c != nil {
+		s.sendTo(attacker.c, map[string]any{"t": "hit", "d": math.Round(dmg)})
+	}
+	if attacker != nil && p.bot != nil && attacker != p {
+		p.bot.hurtBy(attacker.ID)
+	}
+	if p.HP > 0 {
+		return
+	}
+	p.Alive = false
+	p.Fire = false
+	p.diedAt = s.now()
+	p.Deaths++
+	killer := -1
+	if attacker == nil || attacker == p {
+		p.Frags--
+	} else {
+		attacker.Frags++
+		killer = attacker.ID
+	}
+	s.scoreDirty = true
+	s.broadcast(map[string]any{"t": "kill", "k": killer, "v": p.ID, "w": weapon})
+	if attacker != nil && attacker.Frags >= s.cfg.FragLimit {
+		s.endMatch()
+	}
+}
+
+func (s *Server) stepItems(now float64) {
+	for _, it := range s.items {
+		if !it.avail {
+			if now >= it.respawnAt {
+				it.avail = true
+				s.broadcast(map[string]any{"t": "fx", "k": "item", "a": vecJSON(it.Pos)})
+			}
+			continue
+		}
+		for _, p := range s.players {
+			if !p.Alive || p.Pos.FlatDist(it.Pos) > 1.1 || p.Pos.Y < it.Pos.Y-1 || p.Pos.Y > it.Pos.Y+1.2 {
+				continue
+			}
+			if s.pickup(p, it.Kind) {
+				it.avail = false
+				it.respawnAt = now + itemRespawn(it.Kind)
+				if p.c != nil {
+					s.sendTo(p.c, map[string]any{"t": "pick", "kind": it.Kind})
+				}
+				break
+			}
+		}
+	}
+}
+
+func (s *Server) pickup(p *Player, kind string) bool {
+	heal := func(amount, limit float64) bool {
+		if p.HP >= limit {
+			return false
+		}
+		p.HP = math.Min(limit, p.HP+amount)
+		return true
+	}
+	shield := func(amount, limit float64) bool {
+		if p.Armor >= limit {
+			return false
+		}
+		p.Armor = math.Min(limit, p.Armor+amount)
+		return true
+	}
+	switch kind {
+	case "health":
+		return heal(25, 100)
+	case "mega":
+		return heal(100, 200)
+	case "shard":
+		return shield(5, 200)
+	case "armor_light":
+		return shield(50, 200)
+	case "armor_heavy":
+		return shield(100, 200)
+	}
+	if w := weaponForItem(kind); w >= 0 {
+		def := Weapons[w]
+		first := !p.Has[w]
+		if !first && p.Ammo[w] >= def.Max {
+			return false
+		}
+		p.Has[w] = true
+		p.Ammo[w] = min(def.Max, max(p.Ammo[w]+def.Pickup, def.Start))
+		if first && p.bot != nil {
+			p.W = w
+		}
+		return true
+	}
+	if w := weaponForAmmo(kind); w >= 0 {
+		def := Weapons[w]
+		if p.Ammo[w] >= def.Max {
+			return false
+		}
+		p.Ammo[w] = min(def.Max, p.Ammo[w]+def.Pickup)
+		return true
+	}
+	return false
+}

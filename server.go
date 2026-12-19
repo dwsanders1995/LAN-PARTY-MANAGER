@@ -10,12 +10,15 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"lanlauncher/arena"
 )
 
 //go:embed web
@@ -46,6 +49,7 @@ type App struct {
 	port          int
 	sync          *SyncManager
 	clientExePath string
+	arena         *arena.Server // Overcharge match server, running while this PC hosts it
 
 	mu          sync.Mutex
 	sessions    map[string]*session
@@ -81,6 +85,18 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 		locating:    map[string]bool{},
 	}
 	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
+	arenaCfg := arena.DefaultConfig()
+	arenaCfg.MinPlayers = cfg.OverchargeBots
+	a.arena = arena.New(arenaCfg)
+	a.arena.OnBotsChange = func(n int) {
+		a.mu.Lock()
+		a.cfg.OverchargeBots = n
+		cfg := a.cfg
+		a.mu.Unlock()
+		if a.saveCfg != nil {
+			a.saveCfg(cfg)
+		}
+	}
 	lobby.LocalPlayers = a.localPlayers
 	lobby.LocalSyncInfo = func() (int, []string, string) {
 		return a.port, a.sync.ReadyGameIDs(), a.sync.SyncingGameID()
@@ -520,6 +536,7 @@ type gameView struct {
 	Locating      bool           `json:"locating,omitempty"`  // copying from the player's own install
 	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
 	CustomFolder  bool           `json:"customFolder,omitempty"`
+	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -593,11 +610,12 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			Name:      g.Name,
 			Installed: st.State == "ready",
 			Sync:      st,
+			Browser:   g.Browser(),
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
 			gv.CanLocate = g.Steam != nil && len(g.DataFiles) > 0
-			if s.native {
+			if s.native && !g.Browser() {
 				gv.Folder = g.dir()
 				def := Game{Dir: defaultGameDir(g.ID)}
 				gv.CustomFolder = !sameFolder(g.dir(), def.dir())
@@ -613,6 +631,25 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			games[i].Locating = a.locating[games[i].ID]
 		}
 		a.mu.Unlock()
+	}
+
+	// a browser game being hosted here or by another launcher: anyone in the
+	// lobby can open it, including browser players
+	play := ""
+	if a.arena.Running() {
+		// the address this page was opened at, on the game's port
+		host := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+		play = gameURL(strings.Trim(host, "[]"), a.cfg.ArenaPort, s.name)
+	} else {
+		for _, peer := range peers {
+			if g := a.cfg.game(peer.Hosting); g != nil && g.Browser() {
+				play = gameURL(peer.IP, a.cfg.ArenaPort, s.name)
+				break
+			}
+		}
 	}
 
 	hostInfo := map[string]any{"connected": isHost, "name": "", "ip": ""}
@@ -652,6 +689,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"pc":          hostname(),
 		"linked":      a.cfg.LobbyAddress,
 		"urls":        urls,
+		"play":        play,
 	}
 	a.mu.Unlock()
 	writeJSON(w, state)
@@ -743,7 +781,9 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		apiError(w, "A game is already running on this PC.")
 		return
 	}
-	if err := g.Host(s.name, a.gameEnded); err != nil {
+	if g.Browser() {
+		a.hostBrowserGame(s.name)
+	} else if err := g.Host(s.name, a.gameEnded); err != nil {
 		apiError(w, err.Error())
 		return
 	}
@@ -777,7 +817,7 @@ func (a *App) handleJoinGame(w http.ResponseWriter, r *http.Request) {
 			apiError(w, msg)
 			return
 		}
-		if err := a.joinGame(g, p.Name, p.IP, 0); err != "" {
+		if err := a.joinGame(g, p.Name, p.IP, a.cfg.ArenaPort, 0); err != "" {
 			apiError(w, err)
 			return
 		}
@@ -808,12 +848,71 @@ func (a *App) onLaunch(p Packet, hostIP string) {
 		a.addChat("* " + msg)
 		return
 	}
-	if err := a.joinGame(g, p.Name, hostIP, g.JoinDelay); err != "" {
+	if err := a.joinGame(g, p.Name, hostIP, a.cfg.ArenaPort, g.JoinDelay); err != "" {
 		a.addChat("* " + err)
 	}
 }
 
-func (a *App) joinGame(g *Game, hostName, hostIP string, delay int) string {
+// ServeArena serves Overcharge on its own port (cfg.ArenaPort), apart from
+// the lobby port and its game-file sync. It returns when the port can't be
+// opened.
+func (a *App) ServeArena() {
+	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", a.cfg.ArenaPort))
+	if err != nil {
+		a.addChat(fmt.Sprintf("* Overcharge can't be hosted: port %d is in use (%v)", a.cfg.ArenaPort, err))
+		return
+	}
+	srv := &http.Server{Handler: a.arena.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv.Serve(ln)
+}
+
+// openGame opens a browser game window; tests replace it.
+var openGame = openGameWindow
+
+// gameURL is the address of a browser game served by the launcher at host.
+func gameURL(host string, port int, name string) string {
+	return fmt.Sprintf("http://%s/?name=%s", net.JoinHostPort(host, fmt.Sprint(port)), url.QueryEscape(name))
+}
+
+// hostBrowserGame starts an Overcharge match on this PC and opens it in a
+// game window. The match ends when the host closes that window or, if the
+// window can't be watched, once nobody has been playing for a while.
+func (a *App) hostBrowserGame(name string) {
+	a.arena.Start()
+	window := openGame(gameURL("127.0.0.1", a.cfg.ArenaPort, name))
+	go func() {
+		if window != nil {
+			opened := time.Now()
+			window.Wait()
+			// An instant exit means the browser handed the window to a copy
+			// already running, so it can't be watched.
+			if time.Since(opened) > 5*time.Second {
+				a.endBrowserGame()
+				return
+			}
+		}
+		for range time.Tick(5 * time.Second) {
+			if !a.arena.Running() {
+				return
+			}
+			if n, last := a.arena.Humans(); n == 0 && !last.IsZero() && time.Since(last) > 90*time.Second {
+				a.endBrowserGame()
+				return
+			}
+		}
+	}()
+}
+
+func (a *App) endBrowserGame() {
+	if !a.arena.Running() {
+		return
+	}
+	a.arena.Stop()
+	a.addChat("* The Overcharge match has ended")
+	a.gameEnded(nil)
+}
+
+func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) string {
 	a.mu.Lock()
 	if a.inGame {
 		a.mu.Unlock()
@@ -824,6 +923,20 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, delay int) string {
 	a.mu.Unlock()
 	go func() {
 		time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
+		if g.Browser() {
+			window := openGame(gameURL(hostIP, hostPort, a.lobby.Name()))
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", g.Name, hostName, hostIP))
+			opened := time.Now()
+			if window != nil {
+				window.Wait()
+			}
+			if window == nil || time.Since(opened) < 5*time.Second {
+				// can't tell when the browser closes: free the lobby after a moment
+				time.Sleep(10 * time.Second)
+			}
+			a.gameEnded(nil)
+			return
+		}
 		if err := g.Join(a.lobby.Name(), hostIP, a.gameEnded); err != nil {
 			a.addChat("* Could not start " + g.Name + ": " + err.Error())
 			a.gameEnded(nil)

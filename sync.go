@@ -369,6 +369,9 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		if g == nil {
 			return 0, errors.New("Unknown game.")
 		}
+		if g.Browser() {
+			return 0, nil // built into the launcher: nothing to sync
+		}
 		ready := len(g.MissingFiles(false)) == 0
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
@@ -392,6 +395,9 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 	started := 0
 	for i := range sm.games {
 		g := sm.games[i]
+		if g.Browser() {
+			continue
+		}
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		delete(sm.cooldown, g.ID)
@@ -799,7 +805,7 @@ func (sm *SyncManager) BuildManifest() ManifestResponse {
 			Name: g.Name,
 			Dir:  filepath.ToSlash(normPath(g.Dir)),
 		}
-		if len(g.MissingFiles(false)) == 0 {
+		if !g.Browser() && len(g.MissingFiles(false)) == 0 {
 			files, total, err := sm.scanGameDir(g.dir())
 			if err == nil && len(files) > 0 {
 				gm.Ready = true
@@ -919,7 +925,7 @@ func (sm *SyncManager) ResolveGameFile(gameID, relPath string) (string, os.FileI
 		return "", nil, os.ErrNotExist
 	}
 	g := sm.gameByID(gameID)
-	if g == nil {
+	if g == nil || g.Browser() {
 		return "", nil, os.ErrNotExist
 	}
 	return resolveGameFile(g.dir(), relPath)
