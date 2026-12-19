@@ -11,16 +11,19 @@ import (
 // In argument lists, {name} is replaced with the player's name and
 // {host} with the IP address of the player hosting the game.
 type Game struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Dir        string   `json:"dir"`        // folder holding the game, relative to the launcher
-	ClientExe  string   `json:"clientExe"`  // game program, relative to Dir
-	HostArgs   []string `json:"hostArgs"`   // client arguments for the player who hosts
-	JoinArgs   []string `json:"joinArgs"`   // client arguments for everyone who joins
-	ServerExe  string   `json:"serverExe"`  // optional dedicated server started by the host first
-	ServerArgs []string `json:"serverArgs"` // arguments for ServerExe
-	JoinDelay  int      `json:"joinDelaySeconds"`
-	SetupHelp  string   `json:"setupHelp"` // shown when the game files are missing
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Dir       string `json:"dir"`       // folder holding the game, relative to the launcher
+	ClientExe string `json:"clientExe"` // game program, relative to Dir
+	// AltClientExes are other programs that run the game, tried in order when
+	// ClientExe is missing (such as the original quake3.exe from a player's own copy).
+	AltClientExes []string `json:"altClientExes,omitempty"`
+	HostArgs      []string `json:"hostArgs"`   // client arguments for the player who hosts
+	JoinArgs      []string `json:"joinArgs"`   // client arguments for everyone who joins
+	ServerExe     string   `json:"serverExe"`  // optional dedicated server started by the host first
+	ServerArgs    []string `json:"serverArgs"` // arguments for ServerExe
+	JoinDelay     int      `json:"joinDelaySeconds"`
+	SetupHelp     string   `json:"setupHelp"` // shown when the game files are missing
 
 	// DataFiles are game data files (relative to Dir) every player needs.
 	DataFiles []string `json:"dataFiles"`
@@ -63,6 +66,9 @@ func defaultConfig() Config {
 				Name:      "Quake III Arena: Free-for-all",
 				Dir:       `games\quake3`,
 				ClientExe: "ioquake3.x86_64.exe",
+				// Quake III 1.32 (Steam, GOG, CD) speaks the same network protocol
+				// as ioquake3, so a player's own quake3.exe works too.
+				AltClientExes: []string{"quake3.exe"},
 				// The host runs a listen server: free-for-all (g_gametype 0) on
 				// The Longest Yard. sv_strictAuth 0 lets players in without a CD key
 				// check, since id's key server is long gone.
@@ -76,9 +82,10 @@ func defaultConfig() Config {
 					Names: []string{"Quake III Arena", "Quake III", "Quake3", "Quake 3"},
 					Copy: []string{
 						`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
-						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`}},
+						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
+					Program: []string{"quake3.exe"}},
 				SetupHelp: "Press Locate game folder and pick where your own Quake III is installed (the folder with baseq3\\pak0.pk3). " +
-					"Copies on Steam or GOG are found automatically. The game program, ioquake3, comes from another launcher on the LAN.",
+					"Copies on Steam or GOG are found automatically. The launcher uses your copy's quake3.exe, or ioquake3 if it's in this folder.",
 			},
 			{
 				ID:        "ut",
@@ -139,10 +146,16 @@ func loadConfigFrom(path string) (Config, error) {
 		defaults := defaultConfig()
 		for i := range cfg.Games {
 			def := defaults.game(cfg.Games[i].ID)
-			if def == nil || def.Steam == nil {
+			if def == nil {
 				continue
 			}
 			g := &cfg.Games[i]
+			if len(g.AltClientExes) == 0 && strings.EqualFold(g.ClientExe, def.ClientExe) {
+				g.AltClientExes = def.AltClientExes
+			}
+			if def.Steam == nil {
+				continue
+			}
 			if g.Steam == nil {
 				g.Steam = def.Steam
 				continue

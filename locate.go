@@ -107,12 +107,8 @@ func (g *Game) importFrom(root string) error {
 		return nil
 	}
 	items := append([]string(nil), g.Steam.Copy...)
-	if exe := normPath(g.ClientExe); exe != "" {
-		_, haveExe := os.Stat(filepath.Join(g.dir(), exe))
-		_, srcExe := os.Stat(filepath.Join(root, exe))
-		if haveExe != nil && srcExe == nil {
-			items = append(items, g.Steam.Program...)
-		}
+	if !g.hasClient(g.dir()) && g.hasClient(root) {
+		items = append(items, g.Steam.Program...)
 	}
 	for _, item := range items {
 		item = normPath(item)

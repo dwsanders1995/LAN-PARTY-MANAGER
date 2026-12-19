@@ -42,6 +42,33 @@ func (g *Game) dir() string {
 	return filepath.Join(exeDir(), d)
 }
 
+// clientExe returns the game program to run: ClientExe, or the first of
+// AltClientExes that is installed when ClientExe isn't.
+func (g *Game) clientExe() string {
+	for _, exe := range append([]string{g.ClientExe}, g.AltClientExes...) {
+		if exe == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(g.dir(), normPath(exe))); err == nil {
+			return exe
+		}
+	}
+	return g.ClientExe
+}
+
+// hasClient reports whether dir holds any program that runs this game.
+func (g *Game) hasClient(dir string) bool {
+	for _, exe := range append([]string{g.ClientExe}, g.AltClientExes...) {
+		if exe == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, normPath(exe))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // MissingFiles lists the programs and data files this game needs that are not installed.
 func (g *Game) MissingFiles(hosting bool) []string {
 	var missing []string
@@ -54,7 +81,7 @@ func (g *Game) MissingFiles(hosting bool) []string {
 			missing = append(missing, p)
 		}
 	}
-	check(g.ClientExe)
+	check(g.clientExe())
 	if hosting {
 		check(g.ServerExe)
 	}
@@ -81,12 +108,13 @@ func (g *Game) Host(name string, done func(error)) error {
 		}
 		time.Sleep(1500 * time.Millisecond) // let the server open its port
 	}
-	client := g.command(g.ClientExe, expand(g.HostArgs, name, "127.0.0.1"))
+	exe := g.clientExe()
+	client := g.command(exe, expand(g.HostArgs, name, "127.0.0.1"))
 	if err := client.Start(); err != nil {
 		if server != nil {
 			server.Process.Kill()
 		}
-		return fmt.Errorf("starting %s: %w", g.ClientExe, err)
+		return fmt.Errorf("starting %s: %w", exe, err)
 	}
 	go func() {
 		err := client.Wait()
@@ -101,9 +129,10 @@ func (g *Game) Host(name string, done func(error)) error {
 
 // Join starts the game and connects to the host.
 func (g *Game) Join(name, host string, done func(error)) error {
-	client := g.command(g.ClientExe, expand(g.JoinArgs, name, host))
+	exe := g.clientExe()
+	client := g.command(exe, expand(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {
-		return fmt.Errorf("starting %s: %w", g.ClientExe, err)
+		return fmt.Errorf("starting %s: %w", exe, err)
 	}
 	go func() { done(client.Wait()) }()
 	return nil

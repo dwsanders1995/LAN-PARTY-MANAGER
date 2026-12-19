@@ -207,7 +207,9 @@ func HasReadyPeer(peers []Peer, gameID string) bool {
 func findReadyPeer(peers []Peer, gameID string) *Peer {
 	for i := range peers {
 		p := &peers[i]
-		if p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) {
+		// Game files only sync between launchers on the same network. Players
+		// who joined over the internet use their own copy of the game.
+		if p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) && isLocalAddr(net.ParseIP(p.IP)) {
 			return p
 		}
 	}
