@@ -8,12 +8,22 @@ import (
 	"time"
 )
 
-const appTitle = "LAN Party Launcher"
+func appTitle() string {
+	if isHostRole(role) {
+		return "LAN Party Host"
+	}
+	return "LAN Party Client"
+}
 
 func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		fatal("Could not read launcher.json:\n" + err.Error())
+	}
+	if !isHostRole(role) {
+		for i := range cfg.Games {
+			cfg.Games[i].Dir = defaultGameDir(cfg.Games[i].ID)
+		}
 	}
 	localURL := fmt.Sprintf("http://127.0.0.1:%d/", cfg.WebPort)
 
@@ -43,13 +53,16 @@ func main() {
 		// No WriteTimeout: large LAN game-file downloads can stream for minutes.
 	}
 	go srv.Serve(ln)
-	for _, err := range EnsureGameFolders(cfg.Games) {
-		app.addChat("* Could not set up the games folder: " + err.Error())
-	}
-	go func() {
-		app.ImportSteamData()
+
+	if app.isHost() {
+		for _, err := range EnsureGameFolders(cfg.Games) {
+			app.addChat("* Could not set up the games folder: " + err.Error())
+		}
+		go app.ImportSteamData()
+	} else {
 		app.StartSync()
-	}()
+	}
+
 	lobby.Start()
 	go func() {
 		for range time.Tick(5 * time.Second) {

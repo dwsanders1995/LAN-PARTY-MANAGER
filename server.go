@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -39,10 +40,12 @@ type chatLine struct {
 
 // App holds the launcher's state and serves the lobby page.
 type App struct {
-	cfg   Config
-	lobby *Lobby
-	port  int
-	sync  *SyncManager
+	role          string
+	cfg           Config
+	lobby         *Lobby
+	port          int
+	sync          *SyncManager
+	clientExePath string
 
 	mu          sync.Mutex
 	sessions    map[string]*session
@@ -61,7 +64,13 @@ type App struct {
 }
 
 func NewApp(cfg Config, lobby *Lobby, port int) *App {
+	return NewAppWithRole(cfg, lobby, port, lobby.Role())
+}
+
+func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
+	r = normalizeRole(r)
 	a := &App{
+		role:        r,
 		cfg:         cfg,
 		lobby:       lobby,
 		port:        port,
@@ -71,7 +80,7 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 		kickedPages: map[string]string{},
 		locating:    map[string]bool{},
 	}
-	a.sync = NewSyncManager(cfg.Games, a.onSyncUpdate)
+	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
 	lobby.LocalPlayers = a.localPlayers
 	lobby.LocalSyncInfo = func() (int, []string, string) {
 		return a.port, a.sync.ReadyGameIDs(), a.sync.SyncingGameID()
@@ -81,7 +90,18 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 	lobby.OnLaunch = a.onLaunch
 	lobby.OnKicked = a.onKicked
 	lobby.OnClearChat = a.clearChat
+	lobby.OnSecondHost = func(peer Peer) {
+		who := peer.Name
+		if who == "" {
+			who = peer.IP
+		}
+		a.addChat(fmt.Sprintf("* Warning: another Host launcher (%s at %s) is running on the LAN. Only one PC should run LANPartyHost.exe.", who, peer.IP))
+	}
 	return a
+}
+
+func (a *App) isHost() bool {
+	return isHostRole(a.role) && !a.lobby.Linked()
 }
 
 // StartSync starts the background LAN game-file auto-sync loop.
@@ -107,7 +127,8 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
-	mux.HandleFunc("GET /download/launcher.exe", a.handleDownloadLauncher)
+	mux.HandleFunc("GET /download/client.exe", a.handleDownloadClient)
+	mux.HandleFunc("GET /download/launcher.exe", a.handleDownloadClient)
 	mux.HandleFunc("GET /api/info", a.handleInfo)
 	mux.HandleFunc("POST /api/join", a.handleJoin)
 	mux.HandleFunc("GET /api/state", a.handleState)
@@ -172,40 +193,55 @@ func (a *App) session(r *http.Request) *session {
 	return s
 }
 
-// handleDownloadLauncher serves the running executable so friends on the LAN
-// can grab LANPartyLauncher.exe directly from the host's lobby page.
-func (a *App) handleDownloadLauncher(w http.ResponseWriter, r *http.Request) {
-	exe, err := os.Executable()
-	if err != nil {
-		http.Error(w, "launcher executable unavailable", http.StatusServiceUnavailable)
+// handleDownloadClient serves LANPartyClient.exe from the Host so friends on
+// the LAN always download the Client launcher, never a second Host.
+func (a *App) handleDownloadClient(w http.ResponseWriter, r *http.Request) {
+	if !a.isHost() {
+		http.NotFound(w, r)
 		return
 	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
+	if len(embeddedClientExe) > 0 {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="LANPartyClient.exe"`)
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, "LANPartyClient.exe", time.Time{}, bytes.NewReader(embeddedClientExe))
+		return
 	}
-	info, err := os.Stat(exe)
+	path := a.clientExePath
+	if path == "" {
+		path = filepath.Join(exeDir(), "LANPartyClient.exe")
+	}
+	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		http.Error(w, "launcher executable unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "LANPartyClient.exe is not bundled in this build", http.StatusServiceUnavailable)
 		return
 	}
-	f, err := os.Open(exe)
+	f, err := os.Open(path)
 	if err != nil {
-		http.Error(w, "could not open launcher executable", http.StatusInternalServerError)
+		http.Error(w, "could not open LANPartyClient.exe", http.StatusInternalServerError)
 		return
 	}
 	defer f.Close()
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="LANPartyLauncher.exe"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="LANPartyClient.exe"`)
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "LANPartyLauncher.exe", info.ModTime(), f)
+	http.ServeContent(w, r, "LANPartyClient.exe", info.ModTime(), f)
 }
 
 func (a *App) handleGamesManifest(w http.ResponseWriter, r *http.Request) {
+	if !a.isHost() {
+		http.NotFound(w, r)
+		return
+	}
 	writeJSON(w, a.sync.BuildManifest())
 }
 
 func (a *App) handleGamesFile(w http.ResponseWriter, r *http.Request) {
+	if !a.isHost() {
+		http.NotFound(w, r)
+		return
+	}
 	gameID := r.URL.Query().Get("game")
 	relPath := r.URL.Query().Get("path")
 	absPath, info, err := a.sync.ResolveGameFile(gameID, relPath)
@@ -250,10 +286,13 @@ func (a *App) handleSync(w http.ResponseWriter, r *http.Request) {
 // handleInfo tells the landing page whether it runs on this PC, and what
 // this PC's player used last time.
 func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
-	info := map[string]any{"native": isLoopback(r), "guide": a.cfg.SetupGuideURL}
+	info := map[string]any{"native": isLoopback(r), "role": a.role}
 	if isLoopback(r) {
 		a.mu.Lock()
-		info["name"], info["address"] = a.cfg.PlayerName, a.cfg.LobbyAddress
+		info["name"] = a.cfg.PlayerName
+		if !isHostRole(a.role) {
+			info["address"] = a.cfg.LobbyAddress
+		}
 		a.mu.Unlock()
 	}
 	writeJSON(w, info)
@@ -270,11 +309,14 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Please type a name first.", http.StatusBadRequest)
 		return
 	}
-	address := strings.TrimSpace(req.Address)
-	if isLoopback(r) {
-		if err := a.lobby.SetRemote(address); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+	address := ""
+	if !isHostRole(a.role) {
+		address = strings.TrimSpace(req.Address)
+		if isLoopback(r) {
+			if err := a.lobby.SetRemote(address); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 		}
 	}
 	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
@@ -327,8 +369,8 @@ func (a *App) handleClearChat(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	if a.lobby.Linked() {
-		apiError(w, "Only the host can clear the chat. You joined this lobby by address.")
+	if !a.isHost() {
+		apiError(w, "Only the host can clear the chat.")
 		return
 	}
 	a.clearChat(s.name)
@@ -361,8 +403,8 @@ func (a *App) handleKick(w http.ResponseWriter, r *http.Request) {
 		writeJSONReadError(w, err)
 		return
 	}
-	if a.lobby.Linked() {
-		apiError(w, "Only the host can remove players. You joined this lobby by address.")
+	if !a.isHost() {
+		apiError(w, "Only the host can remove players.")
 		return
 	}
 	parts := strings.Split(req.Key, "\x00")
@@ -447,6 +489,7 @@ func (a *App) onKicked(player, by string) {
 
 type playerView struct {
 	Name       string   `json:"name"`
+	Role       string   `json:"role,omitempty"`
 	Status     string   `json:"status"`
 	Where      string   `json:"where"`
 	Web        bool     `json:"web"`
@@ -490,6 +533,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	localSyncing := a.sync.SyncingGameID()
 	peers := a.lobby.Peers()
 
+	isHost := a.isHost()
 	var players []playerView
 	for _, p := range a.localPlayers() {
 		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname()}
@@ -497,6 +541,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			v.Where = "browser via " + hostname()
 			v.KickKey = "local\x00" + p.Name
 		} else {
+			v.Role = a.role
 			v.ReadyGames = localReady
 			v.Syncing = localSyncing
 		}
@@ -517,6 +562,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 				v.Where = "browser via " + peer.IP
 				v.KickKey = "peer\x00" + peer.ID + "\x00" + p.Name
 			} else {
+				v.Role = peer.Role
 				if i == 0 {
 					v.KickKey = "peer\x00" + peer.ID + "\x00"
 				}
@@ -534,29 +580,45 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	for i := range a.cfg.Games {
 		g := &a.cfg.Games[i]
 		st := a.sync.Status(g.ID)
-		games[i] = gameView{
-			ID:            g.ID,
-			Name:          g.Name,
-			Installed:     st.State == "ready",
-			Sync:          st,
-			PeerAvailable: HasReadyPeer(peers, g.ID),
-			SetupHelp:     g.SetupHelp,
-			CanLocate:     g.Steam != nil && len(g.DataFiles) > 0,
+		gv := gameView{
+			ID:        g.ID,
+			Name:      g.Name,
+			Installed: st.State == "ready",
+			Sync:      st,
 		}
-		if s.native {
-			games[i].Folder = g.dir()
-			def := Game{Dir: defaultGameDir(g.ID)}
-			games[i].CustomFolder = !sameFolder(g.dir(), def.dir())
+		if isHost {
+			gv.SetupHelp = g.SetupHelp
+			gv.CanLocate = g.Steam != nil && len(g.DataFiles) > 0
+			if s.native {
+				gv.Folder = g.dir()
+				def := Game{Dir: defaultGameDir(g.ID)}
+				gv.CustomFolder = !sameFolder(g.dir(), def.dir())
+			}
+		} else {
+			gv.PeerAvailable = HasReadyHost(peers, g.ID)
 		}
+		games[i] = gv
 	}
-	a.mu.Lock()
-	for i := range games {
-		games[i].Locating = a.locating[games[i].ID]
+	if isHost {
+		a.mu.Lock()
+		for i := range games {
+			games[i].Locating = a.locating[games[i].ID]
+		}
+		a.mu.Unlock()
 	}
-	a.mu.Unlock()
 
-	linked := a.lobby.Linked()
-	canKick := s.native && !linked
+	hostInfo := map[string]any{"connected": isHost, "name": "", "ip": ""}
+	if isHost {
+		hostInfo["name"] = s.name
+		hostInfo["ip"] = hostname()
+	} else if hp := findHostPeer(peers); hp != nil {
+		hostInfo["connected"] = true
+		hostInfo["name"] = hp.Name
+		hostInfo["ip"] = hp.IP
+	}
+
+	canKick := s.native && isHost
+	canHost := s.native && isHost
 	a.mu.Lock()
 	var chat []chatLine
 	for _, c := range a.chat {
@@ -564,8 +626,14 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			chat = append(chat, c)
 		}
 	}
+	urls := []string{}
+	if isHost {
+		urls = lobbyURLs(a.port)
+	}
 	state := map[string]any{
-		"me":          map[string]any{"name": s.name, "native": s.native, "canKick": canKick, "canHost": s.native && !linked},
+		"role":        a.role,
+		"host":        hostInfo,
+		"me":          map[string]any{"name": s.name, "native": s.native, "role": a.role, "canKick": canKick, "canHost": canHost},
 		"players":     players,
 		"chat":        chat,
 		"chatCleared": a.chatCleared,
@@ -574,8 +642,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"status":      a.status,
 		"pc":          hostname(),
 		"linked":      a.cfg.LobbyAddress,
-		"guide":       a.cfg.SetupGuideURL,
-		"urls":        lobbyURLs(a.port),
+		"urls":        urls,
 	}
 	a.mu.Unlock()
 	writeJSON(w, state)
@@ -636,9 +703,9 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	if a.lobby.Linked() {
-		apiError(w, "You joined this lobby by address, so the host starts the games. "+
-			"Ask the host to press Start for everyone and your game will join theirs.")
+	if !a.isHost() {
+		apiError(w, "Only the host starts the games. "+
+			"Wait for the host to press Start for everyone and your game will join theirs.")
 		return
 	}
 	var req struct{ Game string }
@@ -914,6 +981,10 @@ func (a *App) handleGameFolder(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
+	if !a.isHost() {
+		apiError(w, "Only the host sets game folders. Clients sync automatically from the host.")
+		return
+	}
 	var req struct {
 		Game, Path string
 		Reset      bool
@@ -971,9 +1042,6 @@ func (a *App) handleGameFolder(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err.Error())
 		return
 	}
-	if err := g.ensureEngine(); err != nil {
-		a.addChat(fmt.Sprintf("* Could not set up %s's engine in %s: %v", g.Name, g.dir(), err))
-	}
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
@@ -1010,6 +1078,10 @@ func defaultGameDir(id string) string {
 func (a *App) handleLocate(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
 	if s == nil {
+		return
+	}
+	if !a.isHost() {
+		apiError(w, "Only the host locates game folders. Clients sync automatically from the host.")
 		return
 	}
 	var req struct{ Game, Path string }

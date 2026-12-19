@@ -84,8 +84,7 @@ func defaultConfig() Config {
 						`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
 						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
 					Program: []string{"quake3.exe"}},
-				SetupHelp: "Press Locate game folder and pick where your own Quake III is installed (the folder with baseq3\\pak0.pk3). " +
-					"Copies on Steam or GOG are found automatically. The launcher brings its own Quake III engine (ioquake3), so only your copy's pak files are needed.",
+				SetupHelp: "Choose the folder on the host PC where Quake III is installed (containing ioquake3.x86_64.exe or quake3.exe and baseq3\\pak0.pk3).",
 			},
 			{
 				ID:        "ut",
@@ -102,8 +101,7 @@ func defaultConfig() Config {
 					Names:   []string{"UnrealTournament", "Unreal Tournament GOTY", "Unreal Tournament Game of the Year Edition"},
 					Copy:    []string{"Maps", "Textures", "Sounds", "Music"},
 					Program: []string{"System", "System400", "Help", "Web"}},
-				SetupHelp: "Press Locate game folder and pick where your own Unreal Tournament is installed (the folder with Maps and System). " +
-					"Copies on Steam or GOG are found automatically.",
+				SetupHelp: "Choose the folder on the host PC where Unreal Tournament is installed (containing System\\UnrealTournament.exe, Maps, and Textures).",
 			},
 		},
 	}

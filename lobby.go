@@ -18,21 +18,22 @@ const magic = "LANLOBBY1"
 // Packet is the single message type broadcast between launchers on the LAN.
 type Packet struct {
 	Magic      string       `json:"m"`
-	Kind       string       `json:"k"` // "hello", "chat", "launch", "kick", "bye"
+	Kind       string       `json:"k"` // "hello", "chat", "launch", "kick", "clearchat", "bye"
 	From       string       `json:"f"` // sender id
 	Name       string       `json:"n"`
-	Host       string       `json:"h,omitempty"` // hello: id of the game this launcher is hosting, if any
-	WebPort    int          `json:"w,omitempty"` // hello: TCP port serving the lobby page and game sync API
-	ReadyGames []string     `json:"r,omitempty"` // hello: game IDs ready on this launcher
-	Syncing    string       `json:"s,omitempty"` // hello: game ID currently syncing on this launcher, if any
-	Players    []PlayerInfo `json:"p,omitempty"` // hello: everyone in the lobby through this launcher
-	Linked     bool         `json:"l,omitempty"` // hello: this launcher joined another lobby by address, so it is not a host
-	Target     string       `json:"x,omitempty"` // kick: id of the launcher whose player is removed
-	Player     string       `json:"y,omitempty"` // kick: name of a browser player on Target; empty removes the PC's player
-	Text       string       `json:"t,omitempty"` // chat text
-	Game       string       `json:"g,omitempty"` // launch: game id
-	MsgID      string       `json:"i,omitempty"` // chat and launch: id used to drop duplicates
-	Origin     string       `json:"a,omitempty"` // set when relayed: the original sender's IP
+	Role       string       `json:"ro,omitempty"` // hello: "host" or "client"
+	Host       string       `json:"h,omitempty"`  // hello: id of the game this launcher is hosting, if any
+	WebPort    int          `json:"w,omitempty"`  // hello: TCP port serving the lobby page and game sync API
+	ReadyGames []string     `json:"r,omitempty"`  // hello: game IDs ready on this launcher
+	Syncing    string       `json:"s,omitempty"`  // hello: game ID currently syncing on this launcher, if any
+	Players    []PlayerInfo `json:"p,omitempty"`  // hello: everyone in the lobby through this launcher
+	Linked     bool         `json:"l,omitempty"`  // hello: this launcher joined another lobby by address, so it is not a host
+	Target     string       `json:"x,omitempty"`  // kick: id of the launcher whose player is removed
+	Player     string       `json:"y,omitempty"`  // kick: name of a browser player on Target; empty removes the PC's player
+	Text       string       `json:"t,omitempty"`  // chat text
+	Game       string       `json:"g,omitempty"`  // launch: game id
+	MsgID      string       `json:"i,omitempty"`  // chat, launch, kick, clearchat: id used to drop duplicates
+	Origin     string       `json:"a,omitempty"`  // set when relayed: the original sender's IP
 }
 
 // PlayerInfo is one person in the lobby: the person at a launcher PC,
@@ -47,6 +48,7 @@ type PlayerInfo struct {
 type Peer struct {
 	ID         string
 	Name       string // name of the person at that PC
+	Role       string // "host" or "client"
 	IP         string
 	WebPort    int
 	Hosting    string
@@ -55,6 +57,11 @@ type Peer struct {
 	Players    []PlayerInfo
 	Linked     bool // joined this lobby by address from outside the LAN
 	LastSeen   time.Time
+}
+
+// IsHost reports whether this peer is an authoritative LAN host launcher.
+func (p Peer) IsHost() bool {
+	return p.Role == RoleHost && !p.Linked
 }
 
 // HasReadyGame reports whether this peer advertises gameID as ready.
@@ -74,6 +81,7 @@ func (p Peer) HasReadyGame(gameID string) bool {
 // LAN and its linked launchers, so everyone ends up in one lobby.
 type Lobby struct {
 	ID   string
+	role string
 	port int
 	conn *net.UDPConn
 
@@ -88,11 +96,12 @@ type Lobby struct {
 	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
 	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
 
-	OnChange    func()                        // player list changed
-	OnChat      func(line string)             // chat line received
-	OnLaunch    func(p Packet, hostIP string) // someone started a game for everyone
-	OnKicked    func(player, by string)       // a host removed this PC's player (player "") or a browser player here
-	OnClearChat func(by string)               // a host cleared the lobby chat
+	OnChange     func()                        // player list changed
+	OnChat       func(line string)             // chat line received
+	OnLaunch     func(p Packet, hostIP string) // host started a game for everyone
+	OnKicked     func(player, by string)       // host removed this PC's player (player "") or a browser player here
+	OnClearChat  func(by string)               // host cleared the lobby chat
+	OnSecondHost func(peer Peer)               // another host launcher appeared on the LAN
 }
 
 func newID() string {
@@ -102,14 +111,30 @@ func newID() string {
 }
 
 func NewLobby(name string, port int) (*Lobby, error) {
+	return NewLobbyWithRole(name, port, role)
+}
+
+func NewLobbyWithRole(name string, port int, r string) (*Lobby, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
 	if err != nil {
 		return nil, fmt.Errorf("could not open lobby port %d (is the launcher already open?): %w", port, err)
 	}
 	return &Lobby{
-		ID: newID(), port: port, conn: conn, name: name,
+		ID: newID(), role: normalizeRole(r), port: port, conn: conn, name: name,
 		peers: map[string]*Peer{}, seen: map[string]time.Time{}, links: map[string]time.Time{},
 	}, nil
+}
+
+func (l *Lobby) Role() string {
+	if l.role == "" {
+		return normalizeRole(role)
+	}
+	return l.role
+}
+
+// IsHost reports whether this launcher is an authoritative host (built as host and not linked remotely).
+func (l *Lobby) IsHost() bool {
+	return l.Role() == RoleHost && !l.Linked()
 }
 
 func (l *Lobby) Start() {
@@ -184,7 +209,12 @@ func (l *Lobby) Peers() []Peer {
 		}
 		out = append(out, cp)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].IP < out[j].IP })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IP != out[j].IP {
+			return out[i].IP < out[j].IP
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 
@@ -197,7 +227,7 @@ func (l *Lobby) Chat(name, text string) {
 	}
 }
 
-// Launch tells every launcher in the lobby to join the game this player hosts.
+// Launch tells every launcher in the lobby to join the game this host started.
 // The order is repeated for a few seconds so nobody misses it.
 func (l *Lobby) Launch(gameID string) {
 	id := newID()
@@ -211,7 +241,6 @@ func (l *Lobby) Launch(gameID string) {
 }
 
 // Linked reports whether this launcher joined another lobby by address.
-// Only launchers that are not linked count as hosts and can remove players.
 func (l *Lobby) Linked() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -219,8 +248,7 @@ func (l *Lobby) Linked() bool {
 }
 
 // Kick removes a player from the lobby: the PC player of launcher targetID
-// (player "") or the browser player called player on that launcher. The
-// removed player can rejoin straight away.
+// (player "") or the browser player called player on that launcher.
 func (l *Lobby) Kick(targetID, player string) {
 	id := newID()
 	l.markSeen(id)
@@ -246,7 +274,7 @@ func (l *Lobby) ClearChat() {
 
 func (l *Lobby) sendHello() {
 	l.mu.Lock()
-	p := Packet{Kind: "hello", Host: l.hosting, Linked: l.remote != nil}
+	p := Packet{Kind: "hello", Role: l.Role(), Host: l.hosting, Linked: l.remote != nil}
 	l.mu.Unlock()
 	if l.LocalPlayers != nil {
 		p.Players = l.LocalPlayers()
@@ -264,6 +292,9 @@ func (l *Lobby) send(p Packet) {
 	p.Magic, p.From = magic, l.ID
 	if p.Name == "" {
 		p.Name = l.Name()
+	}
+	if p.Role == "" {
+		p.Role = l.Role()
 	}
 	data, err := json.Marshal(p)
 	if err != nil {
@@ -347,6 +378,11 @@ func (l *Lobby) markSeen(id string) bool {
 
 func sanitizePacket(p *Packet) {
 	p.Name = cleanName(p.Name)
+	// Older launchers that don't send a role are treated as clients so they
+	// cannot act as an authoritative host or file source.
+	if p.Role != RoleHost {
+		p.Role = RoleClient
+	}
 	p.Host = truncateRunes(strings.TrimSpace(p.Host), 64)
 	p.Game = truncateRunes(strings.TrimSpace(p.Game), 64)
 	p.Syncing = truncateRunes(strings.TrimSpace(p.Syncing), 64)
@@ -402,8 +438,7 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 	ip := addr.IP.String()
 	if p.Origin != "" {
 		ip = p.Origin // relayed by a host: use the original sender's address
-	}
-	if p.Origin == "" {
+	} else {
 		fromLink := !isLocalAddr(addr.IP)
 		if fromLink {
 			l.mu.Lock()
@@ -438,12 +473,10 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 			l.OnChat(p.Text)
 		}
 	case "launch":
-		// Only accept launch orders from a known active peer matching its registered IP.
+		// Only accept launch orders from a known active Host peer matching its registered IP.
 		l.mu.Lock()
 		peer, ok := l.peers[p.From]
-		// Players who joined by address are behind their own router, so a game
-		// they host can't be reached: only the host's side can start games.
-		known := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
+		known := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && peer.IsHost()
 		if known {
 			peer.LastSeen = time.Now()
 			if p.Name == "" {
@@ -458,11 +491,10 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 			l.OnLaunch(p, ip)
 		}
 	case "kick":
-		// Only a host can remove players: a known active peer at its registered
-		// address that has not itself joined by address from outside.
+		// Only a known active Host peer can remove players.
 		l.mu.Lock()
 		peer, ok := l.peers[p.From]
-		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
+		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && peer.IsHost()
 		by := ""
 		if host {
 			by = peer.Name
@@ -475,10 +507,10 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 			l.OnKicked(p.Player, by)
 		}
 	case "clearchat":
-		// Same rule as kick: only the host's side can clear everyone's chat.
+		// Only a known active Host peer can clear everyone's chat.
 		l.mu.Lock()
 		peer, ok := l.peers[p.From]
-		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
+		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && peer.IsHost()
 		by := ""
 		if host {
 			by = peer.Name
@@ -496,12 +528,14 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 func (l *Lobby) updatePeer(p Packet, ip string) {
 	l.mu.Lock()
 	peer, ok := l.peers[p.From]
+	wasHost := ok && peer.IsHost()
 	if !ok {
-		peer = &Peer{ID: p.From}
+		peer = &Peer{ID: p.From, Role: RoleClient}
 		l.peers[p.From] = peer
 	}
 	changed := !ok || peer.Name != p.Name || peer.IP != ip ||
-		(p.Kind == "hello" && (peer.Hosting != p.Host ||
+		(p.Kind == "hello" && (peer.Role != p.Role ||
+			peer.Hosting != p.Host ||
 			peer.Linked != p.Linked ||
 			peer.WebPort != p.WebPort ||
 			peer.Syncing != p.Syncing ||
@@ -509,6 +543,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 			!reflect.DeepEqual(peer.Players, p.Players)))
 	peer.Name, peer.IP, peer.LastSeen = p.Name, ip, time.Now()
 	if p.Kind == "hello" {
+		peer.Role = p.Role
 		peer.Hosting = p.Host
 		peer.Linked = p.Linked
 		peer.WebPort = p.WebPort
@@ -516,7 +551,13 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 		peer.Syncing = p.Syncing
 		peer.Players = p.Players
 	}
+	nowHost := peer.IsHost()
+	peerCopy := *peer
 	l.mu.Unlock()
+
+	if !wasHost && nowHost && l.IsHost() && l.OnSecondHost != nil {
+		l.OnSecondHost(peerCopy)
+	}
 	if changed {
 		l.changed()
 	}
@@ -555,6 +596,9 @@ func (l *Lobby) changed() {
 
 // isLocalAddr reports whether ip is this PC or on one of its networks.
 func isLocalAddr(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
 	if ip.IsLoopback() {
 		return true
 	}

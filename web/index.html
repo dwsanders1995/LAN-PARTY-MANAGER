@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LAN Party Lobby</title>
+<title>LAN Party</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" type="image/png" href="icon.png">
 </head>
@@ -11,11 +11,11 @@
 <main id="landing" class="landing" hidden>
   <form id="join-form" class="card join-card">
     <div class="logo" aria-hidden="true"></div>
-    <h1>LAN Party</h1>
+    <h1 id="landing-title">LAN Party</h1>
     <div id="download-banner" class="download-banner" hidden>
       <strong>Playing on a Windows PC?</strong>
-      <p class="muted small-text">Download the launcher to automatically sync game files from the host and launch games together.</p>
-      <a class="btn primary" href="/download/launcher.exe" download="LANPartyLauncher.exe">Download LANPartyLauncher.exe</a>
+      <p class="muted small-text">Download the Client launcher to automatically sync game files from the host and launch games together.</p>
+      <a class="btn primary" href="/download/client.exe" download="LANPartyClient.exe">Download LANPartyClient.exe</a>
     </div>
     <p class="muted">Type the name everyone will see in the lobby and in game.</p>
     <label for="name-input" class="sr-only">Your name</label>
@@ -25,7 +25,6 @@
       <label for="address-input">Host's public address</label>
       <input id="address-input" maxlength="100" autocomplete="off" placeholder="e.g. 203.0.113.5">
       <p class="muted small-text">Ask the host for their public IP address. Leave this empty when you're on the same network.</p>
-      <p class="muted small-text guide-line" hidden>Playing from outside the host's network? Read the <a class="guide-link" target="_blank" rel="noopener">setup guide</a> first.</p>
     </details>
     <button type="submit" class="primary">Enter lobby</button>
     <p id="join-error" class="error" role="alert"></p>
@@ -35,9 +34,12 @@
 <main id="lobby" class="lobby" hidden>
   <header class="topbar">
     <div>
-      <h1>Lobby</h1>
+      <div class="title-row">
+        <h1 id="lobby-title">Lobby</h1>
+        <span id="role-pill" class="badge" hidden></span>
+        <span id="host-status" class="badge" hidden></span>
+      </div>
       <p class="muted" id="me-line"></p>
-      <p class="muted small-text guide-line" id="lobby-guide" hidden>New here from outside the host's network? Read the <a class="guide-link" target="_blank" rel="noopener">setup guide</a>.</p>
     </div>
     <button id="leave-btn" class="ghost">Leave</button>
   </header>
@@ -45,9 +47,9 @@
   <section id="lobby-download-banner" class="card lobby-download" hidden>
     <div>
       <strong>Playing on a Windows PC?</strong>
-      <p class="muted small-text">Download the launcher to auto-sync game files over the LAN and join matches automatically.</p>
+      <p class="muted small-text">Download the Client launcher to auto-sync game files from the host and join matches automatically.</p>
     </div>
-    <a class="btn primary" href="/download/launcher.exe" download="LANPartyLauncher.exe">Download LANPartyLauncher.exe</a>
+    <a class="btn primary" href="/download/client.exe" download="LANPartyClient.exe">Download LANPartyClient.exe</a>
   </section>
 
   <p id="status" class="status" role="status"></p>
@@ -71,10 +73,10 @@
   </section>
 
   <section class="card games">
-    <h2>Pick a game</h2>
+    <h2 id="games-heading">Games</h2>
     <div id="game-list" class="game-list"></div>
     <div class="start-row">
-      <button id="start-btn" class="primary">Start for everyone</button>
+      <button id="start-btn" class="primary" hidden>Start for everyone</button>
       <p id="start-note" class="muted"></p>
     </div>
     <p id="start-error" class="error" role="alert"></p>

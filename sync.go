@@ -20,6 +20,15 @@ import (
 	"time"
 )
 
+const maxAutoRetries = 4
+
+var backoffDurations = []time.Duration{
+	30 * time.Second,
+	1 * time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+}
+
 // GameManifestFile describes one regular file inside a game's folder.
 type GameManifestFile struct {
 	Path   string `json:"path"` // relative path using forward slashes
@@ -37,20 +46,21 @@ type GameManifest struct {
 	Files     []GameManifestFile `json:"files,omitempty"`
 }
 
-// ManifestResponse is returned by GET /api/games/manifest.
+// ManifestResponse is returned by GET /api/games/manifest on the host.
 type ManifestResponse struct {
 	Games []GameManifest `json:"games"`
 }
 
 // GameSyncStatus tracks local readiness and live LAN sync progress for one game.
 type GameSyncStatus struct {
-	State      string `json:"state"` // "ready" | "syncing" | "missing" | "error"
-	FilesDone  int    `json:"filesDone"`
-	FilesTotal int    `json:"filesTotal"`
-	BytesDone  int64  `json:"bytesDone"`
-	BytesTotal int64  `json:"bytesTotal"`
-	SourcePeer string `json:"sourcePeer,omitempty"`
-	Error      string `json:"error,omitempty"`
+	State            string `json:"state"` // "ready" | "syncing" | "missing" | "error"
+	FilesDone        int    `json:"filesDone"`
+	FilesTotal       int    `json:"filesTotal"`
+	BytesDone        int64  `json:"bytesDone"`
+	BytesTotal       int64  `json:"bytesTotal"`
+	SourcePeer       string `json:"sourcePeer,omitempty"`
+	Error            string `json:"error,omitempty"`
+	RetriesExhausted bool   `json:"retriesExhausted,omitempty"`
 }
 
 type cachedHash struct {
@@ -59,9 +69,10 @@ type cachedHash struct {
 	sha256  string
 }
 
-// SyncManager serves game manifests/files and automatically pulls missing
-// game files from ready LAN peers over HTTP with SHA-256 verification.
+// SyncManager serves game manifests/files on the Host and pulls missing
+// game files strictly from the Host on Clients with SHA-256 verification.
 type SyncManager struct {
+	role       string
 	games      []Game
 	httpClient *http.Client
 	onUpdate   func(gameID string, finishedReady bool, sourcePeer string)
@@ -70,6 +81,8 @@ type SyncManager struct {
 	statuses   map[string]*GameSyncStatus
 	active     map[string]bool
 	cooldown   map[string]time.Time
+	failures   map[string]int
+	syncedFP   map[string]string
 	hashCache  map[string]cachedHash
 	notifyCh   chan struct{}
 	stopCh     chan struct{}
@@ -78,6 +91,10 @@ type SyncManager struct {
 }
 
 func NewSyncManager(games []Game, onUpdate func(gameID string, finishedReady bool, sourcePeer string)) *SyncManager {
+	return NewSyncManagerWithRole(games, role, onUpdate)
+}
+
+func NewSyncManagerWithRole(games []Game, r string, onUpdate func(gameID string, finishedReady bool, sourcePeer string)) *SyncManager {
 	tr := &http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout:   5 * time.Second,
@@ -87,21 +104,28 @@ func NewSyncManager(games []Game, onUpdate func(gameID string, finishedReady boo
 		IdleConnTimeout:       60 * time.Second,
 	}
 	return &SyncManager{
+		role:       normalizeRole(r),
 		games:      games,
 		httpClient: &http.Client{Transport: tr},
 		onUpdate:   onUpdate,
 		statuses:   map[string]*GameSyncStatus{},
 		active:     map[string]bool{},
 		cooldown:   map[string]time.Time{},
+		failures:   map[string]int{},
+		syncedFP:   map[string]string{},
 		hashCache:  map[string]cachedHash{},
 		notifyCh:   make(chan struct{}, 1),
 		stopCh:     make(chan struct{}),
 	}
 }
 
-// SetGameDir changes the folder a game runs from. It refuses while that game
-// is syncing. The game list is shared with the App's config, so the change
-// shows there too.
+func (sm *SyncManager) isHost() bool {
+	return isHostRole(sm.role)
+}
+
+// SetGameDir changes the folder a game runs from (host only). It refuses while
+// that game is syncing. The game list is shared with the App's config, so the
+// change shows there too.
 func (sm *SyncManager) SetGameDir(id, dir string) error {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -112,6 +136,7 @@ func (sm *SyncManager) SetGameDir(id, dir string) error {
 		if sm.games[i].ID == id {
 			sm.games[i].Dir = dir
 			delete(sm.statuses, id)
+			delete(sm.syncedFP, id)
 			return nil
 		}
 	}
@@ -127,9 +152,12 @@ func (sm *SyncManager) gameByID(id string) *Game {
 	return nil
 }
 
-// Start launches the background loop that automatically syncs missing games
-// whenever a LAN peer advertises them as ready.
+// Start launches the background auto-sync loop on Client launchers.
+// Host launchers own the source game files and never sync from peers.
 func (sm *SyncManager) Start(peersFn func() []Peer) {
+	if sm.isHost() {
+		return
+	}
 	go func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
@@ -156,6 +184,9 @@ func (sm *SyncManager) Stop() {
 
 // Notify nudges the background sync loop (for example when the peer list changes).
 func (sm *SyncManager) Notify() {
+	if sm.isHost() {
+		return
+	}
 	select {
 	case sm.notifyCh <- struct{}{}:
 	default:
@@ -218,24 +249,52 @@ func (sm *SyncManager) SyncingGameID() string {
 	return ""
 }
 
-// HasReadyPeer reports whether any peer currently advertises gameID as ready and reachable.
-func HasReadyPeer(peers []Peer, gameID string) bool {
-	return findReadyPeer(peers, gameID) != nil
+// HasReadyHost reports whether an authoritative LAN Host currently advertises gameID as ready.
+func HasReadyHost(peers []Peer, gameID string) bool {
+	return findReadyHost(peers, gameID) != nil
 }
 
-func findReadyPeer(peers []Peer, gameID string) *Peer {
+func peerLess(a, b *Peer) bool {
+	if a.IP != b.IP {
+		return a.IP < b.IP
+	}
+	return a.ID < b.ID
+}
+
+// findHostPeer returns the lowest-IP authoritative Host peer (used for client status display).
+func findHostPeer(peers []Peer) *Peer {
+	var best *Peer
 	for i := range peers {
 		p := &peers[i]
-		// Game files only sync between launchers on the same network. Players
-		// who joined over the internet use their own copy of the game.
-		if p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) && isLocalAddr(net.ParseIP(p.IP)) {
-			return p
+		if !p.IsHost() {
+			continue
+		}
+		if best == nil || peerLess(p, best) {
+			best = p
 		}
 	}
-	return nil
+	return best
+}
+
+// findReadyHost returns the lowest-IP LAN Host peer advertising gameID as ready.
+// Clients never sync from other clients or from remote (non-LAN) hosts.
+func findReadyHost(peers []Peer, gameID string) *Peer {
+	var best *Peer
+	for i := range peers {
+		p := &peers[i]
+		if p.IsHost() && p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) && isLocalAddr(net.ParseIP(p.IP)) {
+			if best == nil || peerLess(p, best) {
+				best = p
+			}
+		}
+	}
+	return best
 }
 
 func (sm *SyncManager) autoSync(peers []Peer) {
+	if sm.isHost() {
+		return
+	}
 	now := time.Now()
 	for i := range sm.games {
 		g := sm.games[i]
@@ -245,25 +304,27 @@ func (sm *SyncManager) autoSync(peers []Peer) {
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		cooling := now.Before(sm.cooldown[g.ID])
+		exhausted := sm.failures[g.ID] >= maxAutoRetries
 		sm.mu.Unlock()
-		if busy || cooling {
+		if busy || cooling || exhausted {
 			continue
 		}
-		peer := findReadyPeer(peers, g.ID)
-		if peer == nil {
+		host := findReadyHost(peers, g.ID)
+		if host == nil {
 			continue
 		}
-		sm.startSyncGame(g, *peer, false)
+		sm.startSyncGame(g, *host, false)
 	}
 }
 
-// TriggerSync manually starts (or retries) syncing a specific game, or all games if gameID == "".
-// Unlike background auto-sync, a manual sync is a verify/repair pass: if the game
-// is already marked ready, every local file is still re-hashed (bypassing the
-// mtime/size hash cache) and compared with the peer's manifest SHA-256, and any
-// mismatching file, including same-size corruption, is re-downloaded and
-// atomically replaced.
+// TriggerSync manually starts (or retries) syncing/verifying a specific game,
+// or all games if gameID == "", strictly from the LAN Host.
+// Unlike background auto-sync, a manual sync resets retry backoff and re-hashes
+// every local file against the host's manifest SHA-256 (repairing same-size corruption).
 func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
+	if sm.isHost() {
+		return 0, errors.New("The host owns the game files and does not sync from other PCs.")
+	}
 	if gameID != "" {
 		g := sm.gameByID(gameID)
 		if g == nil {
@@ -273,18 +334,19 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		delete(sm.cooldown, g.ID)
+		sm.failures[g.ID] = 0
 		sm.mu.Unlock()
 		if busy {
 			return 0, nil
 		}
-		peer := findReadyPeer(peers, g.ID)
-		if peer == nil {
+		host := findReadyHost(peers, g.ID)
+		if host == nil {
 			if ready {
-				return 0, fmt.Errorf("No other launcher on the LAN has %s ready to verify against.", g.Name)
+				return 0, fmt.Errorf("The host does not currently have %s ready to verify against.", g.Name)
 			}
-			return 0, fmt.Errorf("No launcher on the LAN has %s ready to sync.", g.Name)
+			return 0, fmt.Errorf("Waiting for the host to share %s on the LAN.", g.Name)
 		}
-		sm.startSyncGame(*g, *peer, true)
+		sm.startSyncGame(*g, *host, true)
 		return 1, nil
 	}
 
@@ -294,32 +356,33 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		delete(sm.cooldown, g.ID)
+		sm.failures[g.ID] = 0
 		sm.mu.Unlock()
 		if busy {
 			continue
 		}
-		peer := findReadyPeer(peers, g.ID)
-		if peer == nil {
+		host := findReadyHost(peers, g.ID)
+		if host == nil {
 			continue
 		}
-		sm.startSyncGame(g, *peer, true)
+		sm.startSyncGame(g, *host, true)
 		started++
 	}
 	if started == 0 {
-		return 0, errors.New("No games are currently available to sync or verify from LAN peers.")
+		return 0, errors.New("No games are currently ready on the host to sync or verify.")
 	}
 	return started, nil
 }
 
-func (sm *SyncManager) startSyncGame(g Game, peer Peer, verify bool) {
+func (sm *SyncManager) startSyncGame(g Game, host Peer, verify bool) {
 	sm.mu.Lock()
 	if sm.active[g.ID] {
 		sm.mu.Unlock()
 		return
 	}
-	label := peer.Name
+	label := host.Name
 	if label == "" {
-		label = peer.IP
+		label = host.IP
 	}
 	sm.active[g.ID] = true
 	sm.statuses[g.ID] = &GameSyncStatus{
@@ -332,7 +395,7 @@ func (sm *SyncManager) startSyncGame(g Game, peer Peer, verify bool) {
 		sm.onUpdate(g.ID, false, label)
 	}
 
-	baseURL := fmt.Sprintf("http://%s", net.JoinHostPort(peer.IP, fmt.Sprint(peer.WebPort)))
+	baseURL := fmt.Sprintf("http://%s", net.JoinHostPort(host.IP, fmt.Sprint(host.WebPort)))
 	go func() {
 		_ = sm.syncGameFromURLAlreadyActive(g, baseURL, label, verify)
 	}()
@@ -340,6 +403,9 @@ func (sm *SyncManager) startSyncGame(g Game, peer Peer, verify bool) {
 
 // SyncGameFromURL synchronously downloads and verifies all files for g from baseURL.
 func (sm *SyncManager) SyncGameFromURL(g Game, baseURL, sourceLabel string) error {
+	if sm.isHost() {
+		return errors.New("host does not sync from peers")
+	}
 	sm.mu.Lock()
 	if sm.active[g.ID] {
 		sm.mu.Unlock()
@@ -374,11 +440,31 @@ func (sm *SyncManager) InvalidateGameHashes(g *Game) {
 	sm.mu.Unlock()
 }
 
+func manifestFingerprint(files []GameManifestFile) string {
+	sorted := append([]GameManifestFile(nil), files...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	h := sha256.New()
+	for _, f := range sorted {
+		h.Write([]byte(f.Path))
+		h.Write([]byte{0})
+		h.Write([]byte(strings.ToLower(f.SHA256)))
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel string, verify bool) error {
 	fail := func(err error) error {
 		sm.mu.Lock()
 		sm.active[g.ID] = false
-		sm.cooldown[g.ID] = time.Now().Add(30 * time.Second)
+		sm.failures[g.ID]++
+		n := sm.failures[g.ID]
+		idx := n - 1
+		if idx >= len(backoffDurations) {
+			idx = len(backoffDurations) - 1
+		}
+		sm.cooldown[g.ID] = time.Now().Add(backoffDurations[idx])
+		exhausted := n >= maxAutoRetries
 		st := sm.statuses[g.ID]
 		if st == nil {
 			st = &GameSyncStatus{}
@@ -387,6 +473,7 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 		st.State = "error"
 		st.SourcePeer = sourceLabel
 		st.Error = err.Error()
+		st.RetriesExhausted = exhausted
 		sm.mu.Unlock()
 		if sm.onUpdate != nil {
 			sm.onUpdate(g.ID, false, sourceLabel)
@@ -410,21 +497,53 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	}
 
 	// Validate all relative paths up front before writing anything.
+	// Skip runtime/user config files so local player settings are never overwritten.
+	var syncFiles []GameManifestFile
 	var totalBytes int64
 	for _, f := range gm.Files {
+		if isSkippedSyncPath(f.Path) {
+			continue
+		}
 		if _, err := validateRelPath(f.Path); err != nil {
 			return fail(fmt.Errorf("invalid file path %q in manifest: %w", f.Path, err))
 		}
 		if f.Size < 0 {
 			return fail(fmt.Errorf("invalid file size for %q", f.Path))
 		}
+		syncFiles = append(syncFiles, f)
 		totalBytes += f.Size
+	}
+	if len(syncFiles) == 0 {
+		return fail(fmt.Errorf("%s manifest for %s has no syncable files", sourceLabel, g.Name))
+	}
+
+	fp := manifestFingerprint(syncFiles)
+	if !verify {
+		sm.mu.Lock()
+		prevFP := sm.syncedFP[g.ID]
+		sm.mu.Unlock()
+		if prevFP != "" && prevFP == fp && len(g.MissingFiles(false)) == 0 {
+			sm.mu.Lock()
+			sm.active[g.ID] = false
+			sm.failures[g.ID] = 0
+			delete(sm.cooldown, g.ID)
+			sm.statuses[g.ID] = &GameSyncStatus{
+				State:      "ready",
+				FilesDone:  len(syncFiles),
+				FilesTotal: len(syncFiles),
+				BytesDone:  totalBytes,
+				BytesTotal: totalBytes,
+				SourcePeer: sourceLabel,
+			}
+			sm.mu.Unlock()
+			return nil
+		}
 	}
 
 	sm.mu.Lock()
 	sm.statuses[g.ID] = &GameSyncStatus{
 		State:      "syncing",
-		FilesTotal: len(gm.Files),
+		FilesTotal: len(syncFiles),
 		BytesTotal: totalBytes,
 		SourcePeer: sourceLabel,
 	}
@@ -433,7 +552,7 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	var filesDone int
 	var bytesDone int64
 
-	for _, f := range gm.Files {
+	for _, f := range syncFiles {
 		dst, err := resolveDestFile(g.dir(), f.Path)
 		if err != nil {
 			return fail(fmt.Errorf("unsafe path %q: %w", f.Path, err))
@@ -444,21 +563,21 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 			if sum, herr := sm.hashFile(dst, info, verify); herr == nil && strings.EqualFold(sum, f.SHA256) {
 				filesDone++
 				bytesDone += f.Size
-				sm.updateProgress(g.ID, filesDone, len(gm.Files), bytesDone, totalBytes, sourceLabel)
+				sm.updateProgress(g.ID, filesDone, len(syncFiles), bytesDone, totalBytes, sourceLabel)
 				continue
 			}
 		}
 
 		baseBytes := bytesDone
 		if err := sm.downloadAndVerify(baseURL, g.ID, f, dst, func(n int64) {
-			sm.updateProgress(g.ID, filesDone, len(gm.Files), baseBytes+n, totalBytes, sourceLabel)
+			sm.updateProgress(g.ID, filesDone, len(syncFiles), baseBytes+n, totalBytes, sourceLabel)
 		}); err != nil {
 			return fail(fmt.Errorf("downloading %s: %w", f.Path, err))
 		}
 
 		filesDone++
 		bytesDone += f.Size
-		sm.updateProgress(g.ID, filesDone, len(gm.Files), bytesDone, totalBytes, sourceLabel)
+		sm.updateProgress(g.ID, filesDone, len(syncFiles), bytesDone, totalBytes, sourceLabel)
 	}
 
 	if missing := g.MissingFiles(false); len(missing) > 0 {
@@ -466,7 +585,6 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	}
 
 	if verify {
-		// Rebuild the manifest cache from disk so peers see the repaired files.
 		sm.InvalidateGameHashes(&g)
 		if _, _, err := sm.scanGameDir(g.dir()); err != nil {
 			return fail(fmt.Errorf("refreshing manifest cache: %w", err))
@@ -475,11 +593,13 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 
 	sm.mu.Lock()
 	sm.active[g.ID] = false
+	sm.failures[g.ID] = 0
 	delete(sm.cooldown, g.ID)
+	sm.syncedFP[g.ID] = fp
 	sm.statuses[g.ID] = &GameSyncStatus{
 		State:      "ready",
 		FilesDone:  filesDone,
-		FilesTotal: len(gm.Files),
+		FilesTotal: len(syncFiles),
 		BytesDone:  bytesDone,
 		BytesTotal: totalBytes,
 		SourcePeer: sourceLabel,
@@ -506,6 +626,7 @@ func (sm *SyncManager) updateProgress(gameID string, filesDone, filesTotal int, 
 	st.BytesTotal = bytesTotal
 	st.SourcePeer = sourceLabel
 	st.Error = ""
+	st.RetriesExhausted = false
 	sm.mu.Unlock()
 }
 
@@ -618,9 +739,12 @@ done:
 	return nil
 }
 
-// BuildManifest returns the manifest for every configured game, hashing files
-// for games that are ready locally (using the mtime/size hash cache).
+// BuildManifest returns the manifest for every configured game on the Host.
+// Clients do not serve manifests.
 func (sm *SyncManager) BuildManifest() ManifestResponse {
+	if !sm.isHost() {
+		return ManifestResponse{}
+	}
 	sm.manifestMu.Lock()
 	defer sm.manifestMu.Unlock()
 
@@ -668,8 +792,8 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			}
 			return nil
 		}
-		// Skip hidden files/folders and temp/partial files.
-		if strings.HasPrefix(name, ".") || isTempName(name) {
+		// Skip hidden files/folders, temp/partial files, and runtime/user config files.
+		if strings.HasPrefix(name, ".") || isTempName(name) || (!d.IsDir() && isSkippedSyncName(name)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -746,8 +870,11 @@ func (sm *SyncManager) hashFile(absPath string, info os.FileInfo, fresh bool) (s
 	return sum, nil
 }
 
-// ResolveGameFile validates gameID and relPath and returns the safe absolute file path.
+// ResolveGameFile validates gameID and relPath and returns the safe absolute file path (Host only).
 func (sm *SyncManager) ResolveGameFile(gameID, relPath string) (string, os.FileInfo, error) {
+	if !sm.isHost() {
+		return "", nil, os.ErrNotExist
+	}
 	g := sm.gameByID(gameID)
 	if g == nil {
 		return "", nil, os.ErrNotExist
@@ -760,8 +887,34 @@ func isTempName(name string) bool {
 	return strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".tmp")
 }
 
+// isSkippedSyncName reports whether a file name is a runtime, user-settings,
+// log, or placeholder file that should never be synced between host and clients.
+func isSkippedSyncName(name string) bool {
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".ini") ||
+		strings.HasSuffix(lower, ".cfg") ||
+		strings.HasSuffix(lower, ".log") ||
+		strings.HasPrefix(lower, "q3config") ||
+		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) {
+		return true
+	}
+	return false
+}
+
+func isSkippedSyncPath(rel string) bool {
+	if rel == "" {
+		return false
+	}
+	idx := strings.LastIndexAny(rel, "/\\")
+	base := rel
+	if idx >= 0 {
+		base = rel[idx+1:]
+	}
+	return isSkippedSyncName(base)
+}
+
 // validateRelPath enforces a strict forward-slash relative path without traversal,
-// backslashes, drive prefixes, hidden files, or temp files.
+// backslashes, drive prefixes, hidden files, temp files, or skipped runtime files.
 func validateRelPath(rel string) (string, error) {
 	if rel == "" {
 		return "", errors.New("empty path")
@@ -783,6 +936,9 @@ func validateRelPath(rel string) (string, error) {
 		if strings.HasPrefix(seg, ".") || isTempName(seg) {
 			return "", errors.New("hidden or temp file not allowed")
 		}
+	}
+	if isSkippedSyncName(parts[len(parts)-1]) {
+		return "", errors.New("runtime or config file not synced")
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {

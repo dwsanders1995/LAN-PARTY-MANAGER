@@ -61,17 +61,17 @@ function formatBytes(bytes) {
   return (i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + units[i];
 }
 
-// setGuide points every "setup guide" link at url, or hides them without one.
-function setGuide(url) {
-  const ok = typeof url === "string" && /^https?:\/\//i.test(url);
-  for (const a of document.querySelectorAll(".guide-link")) {
-    if (ok) a.href = url;
-    else a.removeAttribute("href");
+function applyRoleTitle(role, native) {
+  if (!native) {
+    document.title = "LAN Party Lobby";
+    $("landing-title").textContent = "LAN Party";
+    $("lobby-title").textContent = "Lobby";
+    return;
   }
-  for (const p of document.querySelectorAll(".guide-line")) {
-    if (p.id !== "lobby-guide") p.hidden = !ok;
-  }
-  return ok;
+  const label = role === "host" ? "LAN Party Host" : "LAN Party Client";
+  document.title = label;
+  $("landing-title").textContent = label;
+  $("lobby-title").textContent = label;
 }
 
 /* Landing page */
@@ -85,15 +85,16 @@ function showLanding(message = "") {
   if (!input.value) input.value = localStorage.getItem("lobbyName") || "";
   input.focus();
   fetch("/api/info").then((r) => r.json()).then((info) => {
-    setGuide(info.guide);
-    $("download-banner").hidden = !!info.native;
-    if (!info.native) {
-      $("remote-box").hidden = true;
-      return;
-    }
-    $("remote-box").hidden = false;
+    const isHost = info.role === "host";
+    applyRoleTitle(info.role, !!info.native);
+    // Only the Host offers LANPartyClient.exe to remote browsers.
+    $("download-banner").hidden = !!info.native || !isHost;
+    // Only the native Client launcher can link to a remote host by address.
+    const allowRemote = !!info.native && !isHost;
+    $("remote-box").hidden = !allowRemote;
+    if (!info.native) return;
     if (info.name && !input.value) input.value = info.name;
-    if (info.address) {
+    if (allowRemote && info.address) {
       $("address-input").value = info.address;
       $("remote-box").open = true;
     }
@@ -149,33 +150,63 @@ async function poll() {
 function render() {
   const s = state;
   const native = s.me.native;
+  const isHost = s.role === "host";
+  applyRoleTitle(s.role, native);
+
   if (!s.games.some((g) => g.id === selectedGame)) {
     selectedGame = s.games.length ? s.games[0].id : "";
   }
-  $("lobby-download-banner").hidden = native;
+
+  $("lobby-download-banner").hidden = native || !isHost;
+
+  const rolePill = $("role-pill");
+  if (native) {
+    rolePill.hidden = false;
+    rolePill.className = "badge " + (isHost ? "host" : "client");
+    rolePill.textContent = isHost ? "Host" : "Client";
+  } else {
+    rolePill.hidden = true;
+  }
+
+  const hostStatus = $("host-status");
+  if (native && !isHost) {
+    hostStatus.hidden = false;
+    if (s.host && s.host.connected) {
+      hostStatus.className = "badge ready";
+      const label = s.host.name ? `${s.host.name} (${s.host.ip})` : s.host.ip;
+      hostStatus.textContent = "Connected to host " + label;
+    } else if (s.linked) {
+      hostStatus.className = "badge syncing";
+      hostStatus.textContent = "Remote lobby: " + s.linked;
+    } else {
+      hostStatus.className = "badge missing";
+      hostStatus.textContent = "Waiting for host";
+    }
+  } else {
+    hostStatus.hidden = true;
+  }
+
   $("me-line").textContent = native
-    ? `You are ${s.me.name} on ${s.pc}` + (s.linked ? `, linked to the lobby at ${s.linked}` : "")
+    ? `You are ${s.me.name} on ${s.pc}` + (!isHost && s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
-  // Players who linked to a lobby by address are outside the host's network.
-  $("lobby-guide").hidden = !(setGuide(s.guide) && native && s.linked);
+  $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
 
   if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
   }
   if (s.chatCleared > chatCleared) {
-    // The host cleared the chat: drop the old lines from this page.
     if (chatCleared >= 0) $("chat-log").replaceChildren();
     chatCleared = s.chatCleared;
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost)) {
+  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role)) {
     renderGames(s.games, native, s.inGame);
   }
 
-  $("share-line").textContent = s.urls.length
-    ? "Friends can download the launcher or join from a browser at " + s.urls.join(" or ")
+  $("share-line").textContent = isHost && s.urls && s.urls.length
+    ? "Friends can download LANPartyClient.exe or join from a browser at " + s.urls.join(" or ")
     : "";
 }
 
@@ -197,6 +228,7 @@ function renderPlayers(players, native, inGame) {
   const items = players.map((p) => {
     const playing = /^(Playing|Hosting)/.test(p.status);
     const name = el("b", {}, p.name);
+    if (p.role === "host") name.append(el("span", { class: "role-tag" }, "Host"));
     if (p.you) name.append(el("span", { class: "you-tag" }, "(you)"));
     const li = el("li", {},
       el("span", { class: "dot" + (playing ? " playing" : ""), title: p.status }),
@@ -246,7 +278,7 @@ function selectGame(id) {
   if (changed("players", state.players, native, state.inGame, selectedGame, state.me.canKick)) {
     renderPlayers(state.players, native, state.inGame);
   }
-  if (changed("games", state.games, native, state.inGame, selectedGame)) {
+  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role)) {
     renderGames(state.games, native, state.inGame);
   }
 }
@@ -264,46 +296,54 @@ function renderGameStatus(g, native) {
   if (!native) {
     return [el("span", {}, (g.installed || g.peerAvailable) ? "Ready on launcher PCs" : "Plays on launcher PCs")];
   }
+  const isHost = state && state.role === "host";
   const sync = g.sync || { state: g.installed ? "ready" : "missing" };
-  if (g.locating) {
+  if (isHost && g.locating) {
     return [el("span", { class: "syncing-text" }, "Copying files from your own install...")];
   }
-  const nodes = renderSyncStatus(g, sync);
-  if (sync.state !== "ready" && sync.state !== "syncing") {
-    const btn = locateButton(g);
-    if (btn) {
-      const actions = nodes.find((n) => n.classList && n.classList.contains("game-actions"));
-      if (actions) actions.append(btn);
-      else nodes.push(el("div", { class: "game-actions" }, btn));
-    }
-  }
-  if (g.folder && sync.state !== "syncing") {
+  const nodes = isHost ? renderHostGameStatus(g, sync) : renderClientSyncStatus(g, sync);
+  if (isHost && g.folder) {
     const folderActions = el("div", { class: "game-actions" },
       el("button", {
         type: "button", class: "small subtle", textContent: "Change game folder",
-        title: `Pick a different folder on this PC for ${g.name} to run from`,
+        title: `Pick the folder on this PC containing ${g.name}`,
         onclick: (e) => { e.stopPropagation(); act("/api/gamefolder", { game: g.id }); },
       }));
     if (g.customFolder) {
       folderActions.append(el("button", {
         type: "button", class: "small subtle", textContent: "Use default folder",
-        title: "Run this game from the games folder next to the launcher again",
+        title: "Use the default games folder next to LANPartyHost.exe",
         onclick: (e) => { e.stopPropagation(); act("/api/gamefolder", { game: g.id, reset: true }); },
       }));
     }
-    nodes.push(el("span", { class: "setup-hint", title: g.folder }, "Runs from " + g.folder), folderActions);
+    if (sync.state !== "ready") {
+      const btn = locateButton(g);
+      if (btn) folderActions.append(btn);
+    }
+    nodes.push(el("span", { class: "setup-hint", title: g.folder }, "Sharing from " + g.folder), folderActions);
   }
   return nodes;
 }
 
-function renderSyncStatus(g, sync) {
+function renderHostGameStatus(g, sync) {
+  if (sync.state === "ready") {
+    return [el("span", { class: "ready-text" }, "Ready to host & share on LAN")];
+  }
+  const nodes = [el("span", { class: "missing" }, "Not set up on this PC")];
+  if (g.setupHelp) {
+    nodes.push(el("span", { class: "setup-hint" }, g.setupHelp));
+  }
+  return nodes;
+}
+
+function renderClientSyncStatus(g, sync) {
   if (sync.state === "ready") {
     const nodes = [el("span", { class: "ready-text" }, "Ready on this PC")];
     if (g.peerAvailable) {
       nodes.push(el("div", { class: "game-actions" },
         el("button", {
           type: "button", class: "small subtle", textContent: "Verify & repair",
-          title: "Compare this game's files with a LAN copy and re-download any that differ",
+          title: "Compare this game's files with the host and re-download any that differ",
           onclick: (e) => { e.stopPropagation(); act("/api/sync", { game: g.id }); },
         })));
     }
@@ -322,8 +362,9 @@ function renderSyncStatus(g, sync) {
     ];
   }
   if (sync.state === "error") {
-    const nodes = [el("span", { class: "missing" }, "Sync failed: " + (sync.error || "Unknown error"))];
-    if (g.peerAvailable) {
+    const suffix = sync.retriesExhausted ? " (auto-retry paused)" : "";
+    const nodes = [el("span", { class: "missing" }, "Sync failed: " + (sync.error || "Unknown error") + suffix)];
+    if (g.peerAvailable || sync.retriesExhausted) {
       nodes.push(el("div", { class: "game-actions" },
         el("button", {
           type: "button", class: "small", textContent: "Retry sync",
@@ -334,7 +375,7 @@ function renderSyncStatus(g, sync) {
   }
   if (g.peerAvailable) {
     return [
-      el("span", { class: "syncing-text" }, "Missing files · available on LAN"),
+      el("span", { class: "syncing-text" }, "Available from host · syncing automatically"),
       el("div", { class: "game-actions" },
         el("button", {
           type: "button", class: "small", textContent: "Sync now",
@@ -342,11 +383,7 @@ function renderSyncStatus(g, sync) {
         })),
     ];
   }
-  const nodes = [el("span", { class: "missing" }, "Not set up on this PC")];
-  if (g.setupHelp) {
-    nodes.push(el("span", { class: "setup-hint" }, g.setupHelp));
-  }
-  return nodes;
+  return [el("span", { class: "missing" }, "Waiting for host to share " + g.name)];
 }
 
 function renderGames(games, native, inGame) {
@@ -354,7 +391,7 @@ function renderGames(games, native, inGame) {
   const cards = games.map((g) => el("div", {
     class: "game",
     role: "button",
-    tabindex: "0",
+    tabIndex: 0,
     "aria-pressed": String(g.id === selectedGame),
     onclick: () => selectGame(g.id),
     onkeydown: (e) => {
@@ -369,12 +406,13 @@ function renderGames(games, native, inGame) {
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
-  const canHost = !state || state.me.canHost !== false;
+  const canHost = !!(state && state.me.canHost);
+  btn.hidden = !canHost;
   btn.disabled = !native || !canHost || inGame || !selectedGame;
   $("start-note").textContent = !native
-    ? "Games start from PCs running the launcher. Download the launcher above to play."
+    ? "Games start from PCs running the launcher. Download LANPartyClient.exe above to play."
     : inGame ? "A game is running on this PC."
-    : !canHost ? "The host starts the games. When they press Start for everyone, your game opens and joins theirs."
+    : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";
 }
 
@@ -382,7 +420,7 @@ async function act(path, body) {
   $("start-error").textContent = "";
   try {
     await api(path, body);
-    for (const k in rendered) delete rendered[k]; // redraw now, e.g. after the folder picker closes
+    for (const k in rendered) delete rendered[k];
     poll();
   } catch (err) {
     $("start-error").textContent = err.message;
