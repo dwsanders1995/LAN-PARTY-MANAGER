@@ -70,6 +70,38 @@ func TestLinkedLauncherCantStartGames(t *testing.T) {
 	}
 }
 
+func TestClearChat(t *testing.T) {
+	l := newTestLobby("Bystander")
+	cleared := ""
+	l.OnClearChat = func(by string) { cleared = by }
+	sendPacket(l, Packet{Kind: "hello", From: "remote", Name: "Friend", Linked: true}, "107.214.11.45")
+	sendPacket(l, Packet{Kind: "clearchat", From: "remote", MsgID: "c1"}, "107.214.11.45")
+	if cleared != "" {
+		t.Fatal("a launcher that joined by address cleared the chat")
+	}
+	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")
+	sendPacket(l, Packet{Kind: "clearchat", From: "host", MsgID: "c2"}, "192.168.0.33")
+	if cleared != "Dalton" {
+		t.Fatalf("host's clear ignored, got %q", cleared)
+	}
+
+	app := newTestApp(t, nil)
+	h := app.Handler()
+	app.addChat("Kole: hi")
+	rec := postJSON(t, h, "/api/join", "", `{"Name":"Host"}`, "127.0.0.1:5000")
+	var out struct{ Token string }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec := postJSON(t, h, "/api/clearchat", out.Token, `{}`, "127.0.0.1:5000"); rec.Code != http.StatusOK {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body.String())
+	}
+	app.mu.Lock()
+	lines, mark := app.chat, app.chatCleared
+	app.mu.Unlock()
+	if len(lines) != 1 || !strings.Contains(lines[0].Text, "Host cleared the chat") || mark == 0 {
+		t.Fatalf("chat after clear = %+v, cleared at %d", lines, mark)
+	}
+}
+
 func TestKickDoesNotBlockOtherLauncher(t *testing.T) {
 	l := newTestLobby("Bystander")
 	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")
