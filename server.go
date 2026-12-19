@@ -839,6 +839,9 @@ func (a *App) peerWebPort(id string) int {
 	return a.cfg.WebPort
 }
 
+// openGame opens a browser game window; tests replace it.
+var openGame = openGameWindow
+
 // gameURL is the address of a browser game served by the launcher at host.
 func gameURL(host string, port int, name string) string {
 	return fmt.Sprintf("http://%s/arena/?name=%s", net.JoinHostPort(host, fmt.Sprint(port)), url.QueryEscape(name))
@@ -849,7 +852,7 @@ func gameURL(host string, port int, name string) string {
 // window can't be watched, once nobody has been playing for a while.
 func (a *App) hostBrowserGame(name string) {
 	a.arena.Start()
-	window := openGameWindow(gameURL("127.0.0.1", a.port, name))
+	window := openGame(gameURL("127.0.0.1", a.port, name))
 	go func() {
 		if window != nil {
 			opened := time.Now()
@@ -894,7 +897,7 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) st
 	go func() {
 		time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
 		if g.Browser() {
-			window := openGameWindow(gameURL(hostIP, hostPort, a.lobby.Name()))
+			window := openGame(gameURL(hostIP, hostPort, a.lobby.Name()))
 			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", g.Name, hostName, hostIP))
 			opened := time.Now()
 			if window != nil {

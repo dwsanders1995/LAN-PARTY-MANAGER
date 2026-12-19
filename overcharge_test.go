@@ -2,8 +2,10 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOverchargeIsBuiltInAndReady(t *testing.T) {
@@ -47,5 +49,27 @@ func TestBrowserGameIsNotShared(t *testing.T) {
 func TestGameURL(t *testing.T) {
 	if got := gameURL("192.168.1.20", 28080, "Big Al"); got != "http://192.168.1.20:28080/arena/?name=Big+Al" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestClientOpensHostsGame(t *testing.T) {
+	opened := make(chan string, 1)
+	openGame = func(url string) *exec.Cmd { opened <- url; return nil }
+	defer func() { openGame = openGameWindow }()
+
+	app := newTestAppWithRole(t, []Game{overchargeGame()}, RoleClient)
+	app.lobby.peers["host1"] = &Peer{ID: "host1", Name: "Dalton", IP: "192.168.1.20", Role: RoleHost,
+		WebPort: 28080, Hosting: "overcharge", LastSeen: time.Now()}
+	app.sessions["tok"] = &session{token: "tok", name: "Brody", native: true, lastSeen: time.Now()}
+	app.lobby.name = "Brody"
+
+	app.onLaunch(Packet{Kind: "launch", From: "host1", Name: "Dalton", Game: "overcharge"}, "192.168.1.20")
+	select {
+	case url := <-opened:
+		if url != "http://192.168.1.20:28080/arena/?name=Brody" {
+			t.Fatalf("opened %s", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client never opened the host's game")
 	}
 }
