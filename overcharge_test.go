@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +48,7 @@ func TestBrowserGameIsNotShared(t *testing.T) {
 }
 
 func TestGameURL(t *testing.T) {
-	if got := gameURL("192.168.1.20", 28080, "Big Al"); got != "http://192.168.1.20:28080/arena/?name=Big+Al" {
+	if got := gameURL("192.168.1.20", 27970, "Big Al"); got != "http://192.168.1.20:27970/?name=Big+Al" {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -58,6 +59,7 @@ func TestClientOpensHostsGame(t *testing.T) {
 	defer func() { openGame = openGameWindow }()
 
 	app := newTestAppWithRole(t, []Game{overchargeGame()}, RoleClient)
+	app.cfg.ArenaPort = 27970
 	app.lobby.peers["host1"] = &Peer{ID: "host1", Name: "Dalton", IP: "192.168.1.20", Role: RoleHost,
 		WebPort: 28080, Hosting: "overcharge", LastSeen: time.Now()}
 	app.sessions["tok"] = &session{token: "tok", name: "Brody", native: true, lastSeen: time.Now()}
@@ -66,10 +68,23 @@ func TestClientOpensHostsGame(t *testing.T) {
 	app.onLaunch(Packet{Kind: "launch", From: "host1", Name: "Dalton", Game: "overcharge"}, "192.168.1.20")
 	select {
 	case url := <-opened:
-		if url != "http://192.168.1.20:28080/arena/?name=Brody" {
+		if url != "http://192.168.1.20:27970/?name=Brody" {
 			t.Fatalf("opened %s", url)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the client never opened the host's game")
+	}
+}
+
+func TestGameFilesStayOnTheLAN(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:5000": true, "192.168.1.30:5000": true, "10.0.0.8:5000": true,
+		"[fe80::1]:5000": true, "203.0.113.9:5000": false, "8.8.8.8:5000": false,
+	} {
+		r := httptest.NewRequest("GET", "/api/games/manifest", nil)
+		r.RemoteAddr = addr
+		if got := fromLAN(r); got != want {
+			t.Errorf("fromLAN(%s) = %v, want %v", addr, got, want)
+		}
 	}
 }

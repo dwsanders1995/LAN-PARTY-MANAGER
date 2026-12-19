@@ -59,6 +59,7 @@ func main() {
 			app.addChat("* Could not set up the games folder: " + err.Error())
 		}
 		go app.ImportSteamData()
+		go app.ServeArena()
 	} else {
 		app.StartSync()
 	}

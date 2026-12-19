@@ -50,6 +50,10 @@ type Config struct {
 	LobbyAddress string `json:"lobbyAddress"` // host's public address, for players outside the LAN
 	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
 	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
+	// ArenaPort is the TCP port the host serves Overcharge on. It is separate
+	// from WebPort so it can be forwarded for internet players without also
+	// exposing the LAN game-file sync.
+	ArenaPort int `json:"arenaPort"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
@@ -63,6 +67,7 @@ func defaultConfig() Config {
 	return Config{
 		LobbyPort:     28999,
 		WebPort:       28080,
+		ArenaPort:     27970,
 		SetupGuideURL: defaultSetupGuide,
 		Games: []Game{
 			overchargeGame(),
@@ -191,6 +196,9 @@ func loadConfigFrom(path string) (Config, error) {
 	}
 	if cfg.WebPort == 0 {
 		cfg.WebPort = 28080
+	}
+	if cfg.ArenaPort == 0 {
+		cfg.ArenaPort = 27970
 	}
 	return cfg, nil
 }

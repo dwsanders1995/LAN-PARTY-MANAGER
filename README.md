@@ -51,7 +51,7 @@ Overcharge is an open-source free-for-all arena shooter made for this launcher, 
 - **Rules:** First to 20 frags or 10 minutes, then a new match starts after 12 seconds. Bots fill the match up to 4 players and leave as people join.
 - **Weapons:** 1 Pulse Blaster (start weapon), 2 Scattergun, 3 Havoc Launcher (splash, rocket jumps), 4 Arc Caster (short-range beam), 5 Lance (long-range, high damage). Pickups: health, Overcharge Health (+100, up to 200), armor shards, light and heavy armor, ammo.
 - **Controls:** WASD move, Space jump (hold to keep hopping), mouse aim and fire, 1-5 or the wheel to switch weapons, Tab scores, T chat, Esc menu (sensitivity, field of view, volume, invert mouse, fullscreen).
-- **How it works:** `arena/` holds the Go match server (items, damage, frags, projectiles, bots on a nav graph) and `arena/web/` the [three.js](https://threejs.org/) client (MIT, `arena/web/lib/three-LICENSE.txt`). Each player moves on their own PC with the same movement rules as the server and reports their position 30 times a second; the server decides hits, with lag compensation for hitscan weapons. The game is served at `/arena/` on the lobby port (TCP 28080) over a WebSocket.
+- **How it works:** `arena/` holds the Go match server (items, damage, frags, projectiles, bots on a nav graph) and `arena/web/` the [three.js](https://threejs.org/) client (MIT, `arena/web/lib/three-LICENSE.txt`). Each player moves on their own PC with the same movement rules as the server and reports their position 30 times a second; the server decides hits, with lag compensation for hitscan weapons. The Host serves the game on its own port, TCP 27970 (`arenaPort` in `launcher.json`), over HTTP and a WebSocket.
 - **Standalone:** `cmd/overcharge` runs the same game without the launcher: `go run ./cmd/overcharge` serves it on port 27970 and opens it in the browser (flags: `-port`, `-bots`, `-frags`, `-minutes`).
 
 ## Players outside your network (over the internet)
@@ -62,7 +62,8 @@ The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)
 - UDP 27960: Quake III Arena (required for Quake III)
 - UDP 7777-7778: Unreal Tournament (required for Unreal Tournament)
-- TCP 28080: lobby web page and Overcharge (required for Overcharge, otherwise only for browser players outside your network)
+- TCP 27970: Overcharge (required for Overcharge)
+- TCP 28080: lobby web page (optional, for browser players outside your network). Game files are only shared with LAN addresses, so forwarding it doesn't expose them.
 
 LAN game-file sync is meant for PCs on the same network and is skipped when linked remotely.
 
@@ -70,7 +71,7 @@ LAN game-file sync is meant for PCs on the same network and is skipped when link
 
 `launcher.json` is created next to the .exe on first run. On the Host you can customize game folders (`dir`), start maps, max players, ports, or add new games (any game that accepts a connect-to-IP command line). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP; `{urlname}` replaces spaces with `_` for Unreal URLs.
 
-Ports used: TCP 28080 (lobby page, Client download, LAN game sync, Overcharge), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
+Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (Overcharge), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
 
 ## Build
 

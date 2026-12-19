@@ -132,7 +132,6 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
-	mux.Handle("/arena/", http.StripPrefix("/arena", a.arena.Handler()))
 	mux.HandleFunc("GET /download/client.exe", a.handleDownloadClient)
 	mux.HandleFunc("GET /download/launcher.exe", a.handleDownloadClient)
 	mux.HandleFunc("GET /api/info", a.handleInfo)
@@ -235,8 +234,20 @@ func (a *App) handleDownloadClient(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "LANPartyClient.exe", info.ModTime(), f)
 }
 
+// fromLAN reports whether a request comes from this PC or a private network
+// address. Game files are only shared on the LAN, so a forwarded lobby port
+// never hands commercial game data to the internet.
+func fromLAN(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
 func (a *App) handleGamesManifest(w http.ResponseWriter, r *http.Request) {
-	if !a.isHost() {
+	if !a.isHost() || !fromLAN(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -244,7 +255,7 @@ func (a *App) handleGamesManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleGamesFile(w http.ResponseWriter, r *http.Request) {
-	if !a.isHost() {
+	if !a.isHost() || !fromLAN(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -619,15 +630,16 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	// lobby can open it, including browser players
 	play := ""
 	if a.arena.Running() {
-		play = "/arena/?name=" + url.QueryEscape(s.name)
+		// the address this page was opened at, on the game's port
+		host := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+		play = gameURL(strings.Trim(host, "[]"), a.cfg.ArenaPort, s.name)
 	} else {
 		for _, peer := range peers {
 			if g := a.cfg.game(peer.Hosting); g != nil && g.Browser() {
-				port := peer.WebPort
-				if port == 0 {
-					port = a.cfg.WebPort
-				}
-				play = gameURL(peer.IP, port, s.name)
+				play = gameURL(peer.IP, a.cfg.ArenaPort, s.name)
 				break
 			}
 		}
@@ -792,7 +804,7 @@ func (a *App) handleJoinGame(w http.ResponseWriter, r *http.Request) {
 			apiError(w, msg)
 			return
 		}
-		if err := a.joinGame(g, p.Name, p.IP, p.WebPort, 0); err != "" {
+		if err := a.joinGame(g, p.Name, p.IP, a.cfg.ArenaPort, 0); err != "" {
 			apiError(w, err)
 			return
 		}
@@ -823,20 +835,22 @@ func (a *App) onLaunch(p Packet, hostIP string) {
 		a.addChat("* " + msg)
 		return
 	}
-	if err := a.joinGame(g, p.Name, hostIP, a.peerWebPort(p.From), g.JoinDelay); err != "" {
+	if err := a.joinGame(g, p.Name, hostIP, a.cfg.ArenaPort, g.JoinDelay); err != "" {
 		a.addChat("* " + err)
 	}
 }
 
-// peerWebPort returns the lobby page port of the launcher with id, which
-// also serves its browser games.
-func (a *App) peerWebPort(id string) int {
-	for _, p := range a.lobby.Peers() {
-		if p.ID == id && p.WebPort > 0 {
-			return p.WebPort
-		}
+// ServeArena serves Overcharge on its own port (cfg.ArenaPort), apart from
+// the lobby port and its game-file sync. It returns when the port can't be
+// opened.
+func (a *App) ServeArena() {
+	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", a.cfg.ArenaPort))
+	if err != nil {
+		a.addChat(fmt.Sprintf("* Overcharge can't be hosted: port %d is in use (%v)", a.cfg.ArenaPort, err))
+		return
 	}
-	return a.cfg.WebPort
+	srv := &http.Server{Handler: a.arena.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv.Serve(ln)
 }
 
 // openGame opens a browser game window; tests replace it.
@@ -844,7 +858,7 @@ var openGame = openGameWindow
 
 // gameURL is the address of a browser game served by the launcher at host.
 func gameURL(host string, port int, name string) string {
-	return fmt.Sprintf("http://%s/arena/?name=%s", net.JoinHostPort(host, fmt.Sprint(port)), url.QueryEscape(name))
+	return fmt.Sprintf("http://%s/?name=%s", net.JoinHostPort(host, fmt.Sprint(port)), url.QueryEscape(name))
 }
 
 // hostBrowserGame starts an Overcharge match on this PC and opens it in a
@@ -852,7 +866,7 @@ func gameURL(host string, port int, name string) string {
 // window can't be watched, once nobody has been playing for a while.
 func (a *App) hostBrowserGame(name string) {
 	a.arena.Start()
-	window := openGame(gameURL("127.0.0.1", a.port, name))
+	window := openGame(gameURL("127.0.0.1", a.cfg.ArenaPort, name))
 	go func() {
 		if window != nil {
 			opened := time.Now()
