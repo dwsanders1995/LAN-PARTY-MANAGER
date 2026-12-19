@@ -74,8 +74,7 @@ Team Fortress: 2fort CTF  ->  games\quake\
   2. Download the MVDSV server for Windows: https://github.com/QW-Group/mvdsv/releases
      Put mvdsv.exe in games\quake\  (only the host needs it, but it's simplest
      to have it everywhere)
-  3. If you own Quake on Steam, the launcher copies id1\pak0.pak and pak1.pak
-     from it automatically. Otherwise copy the "id1" folder from your own copy
+  3. Copy the "id1" folder (pak0.pak and pak1.pak) from your own Quake install
      into games\quake\
   4. Put the Team Fortress mod in games\quake\fortress\ - it needs
      qwprogs.dat and maps\2fort5.bsp. The server always plays capture the
