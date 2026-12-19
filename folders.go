@@ -20,7 +20,11 @@ func EnsureGameFolders(games []Game) []error {
 			continue
 		}
 		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) > 0 {
+		empty := err == nil && len(entries) == 0
+		if err := g.ensureEngine(); err != nil {
+			errs = append(errs, fmt.Errorf("setting up %s's engine: %w", g.Name, err))
+		}
+		if !empty {
 			continue
 		}
 		note := filepath.Join(dir, "PUT_"+strings.ToUpper(g.ID)+"_HERE.txt")

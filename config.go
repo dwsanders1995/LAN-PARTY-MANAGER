@@ -85,7 +85,7 @@ func defaultConfig() Config {
 						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
 					Program: []string{"quake3.exe"}},
 				SetupHelp: "Press Locate game folder and pick where your own Quake III is installed (the folder with baseq3\\pak0.pk3). " +
-					"Copies on Steam or GOG are found automatically. The launcher uses your copy's quake3.exe, or ioquake3 if it's in this folder.",
+					"Copies on Steam or GOG are found automatically. The launcher brings its own Quake III engine (ioquake3), so only your copy's pak files are needed.",
 			},
 			{
 				ID:        "ut",

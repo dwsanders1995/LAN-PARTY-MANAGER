@@ -514,7 +514,8 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.native {
 			games[i].Folder = g.dir()
-			games[i].CustomFolder = !strings.EqualFold(normPath(g.Dir), normPath(defaultGameDir(g.ID)))
+			def := Game{Dir: defaultGameDir(g.ID)}
+			games[i].CustomFolder = !sameFolder(g.dir(), def.dir())
 		}
 	}
 	a.mu.Lock()
@@ -937,6 +938,9 @@ func (a *App) handleGameFolder(w http.ResponseWriter, r *http.Request) {
 	if err := a.sync.SetGameDir(g.ID, newDir); err != nil {
 		apiError(w, err.Error())
 		return
+	}
+	if err := g.ensureEngine(); err != nil {
+		a.addChat(fmt.Sprintf("* Could not set up %s's engine in %s: %v", g.Name, g.dir(), err))
 	}
 	a.mu.Lock()
 	cfg := a.cfg
