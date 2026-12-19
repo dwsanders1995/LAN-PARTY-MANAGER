@@ -23,7 +23,10 @@ async function api(path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  if (res.status === 401) throw Object.assign(new Error("not in lobby"), { auth: true });
+  if (res.status === 401) {
+    const msg = (await res.text()).trim();
+    throw Object.assign(new Error(msg || "not in lobby"), { auth: true });
+  }
   const ct = res.headers.get("Content-Type") || "";
   const data = ct.includes("json") ? await res.json() : { error: (await res.text()).trim() };
   if (!res.ok) throw new Error(data.error || "Something went wrong.");
@@ -117,7 +120,9 @@ async function poll() {
     if (err.auth) {
       sessionStorage.removeItem("lobbyToken");
       token = "";
-      showLanding("You left the lobby. Enter your name to come back.");
+      showLanding(err.message && err.message !== "not in lobby"
+        ? err.message
+        : "You left the lobby. Enter your name to come back.");
       return;
     }
     $("status").textContent = "Lost contact with the launcher. Retrying...";
@@ -137,7 +142,7 @@ function render() {
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
 
-  if (changed("players", s.players, native, s.inGame, selectedGame)) {
+  if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
   }
   renderChat(s.chat);
@@ -181,6 +186,17 @@ function renderPlayers(players, native, inGame) {
         onclick: () => act("/api/joingame", { hostId: p.hostId }),
       }));
     }
+    if (state.me.canKick && p.kickKey && !p.you) {
+      li.append(el("button", {
+        class: "small subtle", textContent: "Remove",
+        title: `Remove ${p.name} from the lobby for 30 minutes`,
+        onclick: () => {
+          if (confirm(`Remove ${p.name} from the lobby? They can't come back for 30 minutes.`)) {
+            act("/api/kick", { key: p.kickKey });
+          }
+        },
+      }));
+    }
     return li;
   });
   $("player-list").replaceChildren(...items);
@@ -203,7 +219,7 @@ function selectGame(id) {
   localStorage.setItem("lobbyGame", id);
   if (!state) return;
   const native = state.me.native;
-  if (changed("players", state.players, native, state.inGame, selectedGame)) {
+  if (changed("players", state.players, native, state.inGame, selectedGame, state.me.canKick)) {
     renderPlayers(state.players, native, state.inGame);
   }
   if (changed("games", state.games, native, state.inGame, selectedGame)) {
