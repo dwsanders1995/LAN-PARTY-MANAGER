@@ -89,7 +89,7 @@ func (a *App) StopSync() {
 func (a *App) onSyncUpdate(gameID string, finishedReady bool, sourcePeer string) {
 	if finishedReady {
 		if g := a.cfg.game(gameID); g != nil {
-			a.addChat(fmt.Sprintf("* Synced %s game files from %s", g.Name, sourcePeer))
+			a.addChat(fmt.Sprintf("* %s game files are up to date with %s", g.Name, sourcePeer))
 		}
 	}
 	a.lobby.sendHello()

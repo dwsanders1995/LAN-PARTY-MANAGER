@@ -217,7 +217,16 @@ function renderGameStatus(g, native) {
   }
   const sync = g.sync || { state: g.installed ? "ready" : "missing" };
   if (sync.state === "ready") {
-    return [el("span", { class: "ready-text" }, "Ready on this PC")];
+    const nodes = [el("span", { class: "ready-text" }, "Ready on this PC")];
+    if (g.peerAvailable) {
+      nodes.push(el("div", { class: "game-actions" },
+        el("button", {
+          type: "button", class: "small subtle", textContent: "Verify & repair",
+          title: "Compare this game's files with a LAN copy and re-download any that differ",
+          onclick: (e) => { e.stopPropagation(); act("/api/sync", { game: g.id }); },
+        })));
+    }
+    return nodes;
   }
   if (sync.state === "syncing") {
     const pct = sync.bytesTotal > 0 ? Math.min(100, Math.round((sync.bytesDone * 100) / sync.bytesTotal)) : 0;

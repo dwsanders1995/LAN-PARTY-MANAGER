@@ -22,7 +22,7 @@ import (
 
 // GameManifestFile describes one regular file inside a game's folder.
 type GameManifestFile struct {
-	Path   string `json:"path"`   // relative path using forward slashes
+	Path   string `json:"path"` // relative path using forward slashes
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 }
@@ -162,7 +162,7 @@ func (sm *SyncManager) statusLocked(g *Game) GameSyncStatus {
 		return GameSyncStatus{State: "syncing"}
 	}
 	if len(g.MissingFiles(false)) == 0 {
-		if st, ok := sm.statuses[g.ID]; ok && st.State == "ready" {
+		if st, ok := sm.statuses[g.ID]; ok && (st.State == "ready" || st.State == "error") {
 			return *st
 		}
 		return GameSyncStatus{State: "ready"}
@@ -232,20 +232,23 @@ func (sm *SyncManager) autoSync(peers []Peer) {
 		if peer == nil {
 			continue
 		}
-		sm.startSyncGame(g, *peer)
+		sm.startSyncGame(g, *peer, false)
 	}
 }
 
-// TriggerSync manually starts (or retries) syncing a specific game, or all missing games if gameID == "".
+// TriggerSync manually starts (or retries) syncing a specific game, or all games if gameID == "".
+// Unlike background auto-sync, a manual sync is a verify/repair pass: if the game
+// is already marked ready, every local file is still re-hashed (bypassing the
+// mtime/size hash cache) and compared with the peer's manifest SHA-256, and any
+// mismatching file, including same-size corruption, is re-downloaded and
+// atomically replaced.
 func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 	if gameID != "" {
 		g := sm.gameByID(gameID)
 		if g == nil {
 			return 0, errors.New("Unknown game.")
 		}
-		if len(g.MissingFiles(false)) == 0 {
-			return 0, nil
-		}
+		ready := len(g.MissingFiles(false)) == 0
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		delete(sm.cooldown, g.ID)
@@ -255,18 +258,18 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		}
 		peer := findReadyPeer(peers, g.ID)
 		if peer == nil {
+			if ready {
+				return 0, fmt.Errorf("No other launcher on the LAN has %s ready to verify against.", g.Name)
+			}
 			return 0, fmt.Errorf("No launcher on the LAN has %s ready to sync.", g.Name)
 		}
-		sm.startSyncGame(*g, *peer)
+		sm.startSyncGame(*g, *peer, true)
 		return 1, nil
 	}
 
 	started := 0
 	for i := range sm.games {
 		g := sm.games[i]
-		if len(g.MissingFiles(false)) == 0 {
-			continue
-		}
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
 		delete(sm.cooldown, g.ID)
@@ -278,16 +281,16 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		if peer == nil {
 			continue
 		}
-		sm.startSyncGame(g, *peer)
+		sm.startSyncGame(g, *peer, true)
 		started++
 	}
 	if started == 0 {
-		return 0, errors.New("No missing games are currently available to sync from LAN peers.")
+		return 0, errors.New("No games are currently available to sync or verify from LAN peers.")
 	}
 	return started, nil
 }
 
-func (sm *SyncManager) startSyncGame(g Game, peer Peer) {
+func (sm *SyncManager) startSyncGame(g Game, peer Peer, verify bool) {
 	sm.mu.Lock()
 	if sm.active[g.ID] {
 		sm.mu.Unlock()
@@ -310,7 +313,7 @@ func (sm *SyncManager) startSyncGame(g Game, peer Peer) {
 
 	baseURL := fmt.Sprintf("http://%s", net.JoinHostPort(peer.IP, fmt.Sprint(peer.WebPort)))
 	go func() {
-		_ = sm.syncGameFromURLAlreadyActive(g, baseURL, label)
+		_ = sm.syncGameFromURLAlreadyActive(g, baseURL, label, verify)
 	}()
 }
 
@@ -330,10 +333,27 @@ func (sm *SyncManager) SyncGameFromURL(g Game, baseURL, sourceLabel string) erro
 	if sm.onUpdate != nil {
 		sm.onUpdate(g.ID, false, sourceLabel)
 	}
-	return sm.syncGameFromURLAlreadyActive(g, baseURL, sourceLabel)
+	return sm.syncGameFromURLAlreadyActive(g, baseURL, sourceLabel, false)
 }
 
-func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel string) error {
+// InvalidateGameHashes drops cached SHA-256 values for every file under the
+// game's folder so the next manifest rebuild re-hashes them from disk.
+func (sm *SyncManager) InvalidateGameHashes(g *Game) {
+	root, err := filepath.Abs(g.dir())
+	if err != nil {
+		return
+	}
+	prefix := root + string(os.PathSeparator)
+	sm.mu.Lock()
+	for path := range sm.hashCache {
+		if strings.HasPrefix(path, prefix) {
+			delete(sm.hashCache, path)
+		}
+	}
+	sm.mu.Unlock()
+}
+
+func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel string, verify bool) error {
 	fail := func(err error) error {
 		sm.mu.Lock()
 		sm.active[g.ID] = false
@@ -400,7 +420,7 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 
 		// Skip files that already exist with matching size and SHA-256.
 		if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() && info.Size() == f.Size {
-			if sum, herr := sm.hashFileCached(dst, info); herr == nil && sum == f.SHA256 {
+			if sum, herr := sm.hashFile(dst, info, verify); herr == nil && strings.EqualFold(sum, f.SHA256) {
 				filesDone++
 				bytesDone += f.Size
 				sm.updateProgress(g.ID, filesDone, len(gm.Files), bytesDone, totalBytes, sourceLabel)
@@ -422,6 +442,14 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 
 	if missing := g.MissingFiles(false); len(missing) > 0 {
 		return fail(fmt.Errorf("sync finished but required files are still missing"))
+	}
+
+	if verify {
+		// Rebuild the manifest cache from disk so peers see the repaired files.
+		sm.InvalidateGameHashes(&g)
+		if _, _, err := sm.scanGameDir(g.dir()); err != nil {
+			return fail(fmt.Errorf("refreshing manifest cache: %w", err))
+		}
 	}
 
 	sm.mu.Lock()
@@ -664,13 +692,21 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 }
 
 func (sm *SyncManager) hashFileCached(absPath string, info os.FileInfo) (string, error) {
+	return sm.hashFile(absPath, info, false)
+}
+
+// hashFile returns the SHA-256 of absPath. Unless fresh is set, a cached value
+// is reused when the file's size and modification time are unchanged.
+func (sm *SyncManager) hashFile(absPath string, info os.FileInfo, fresh bool) (string, error) {
 	mtime := info.ModTime().UnixNano()
-	sm.mu.Lock()
-	if c, ok := sm.hashCache[absPath]; ok && c.size == info.Size() && c.modTime == mtime {
+	if !fresh {
+		sm.mu.Lock()
+		if c, ok := sm.hashCache[absPath]; ok && c.size == info.Size() && c.modTime == mtime {
+			sm.mu.Unlock()
+			return c.sha256, nil
+		}
 		sm.mu.Unlock()
-		return c.sha256, nil
 	}
-	sm.mu.Unlock()
 
 	f, err := os.Open(absPath)
 	if err != nil {

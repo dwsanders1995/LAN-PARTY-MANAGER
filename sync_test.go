@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +385,124 @@ func TestInboundUDPValidation(t *testing.T) {
 	}
 	if len([]rune(chats[0])) != 320 {
 		t.Errorf("chat rune len = %d, want 320", len([]rune(chats[0])))
+	}
+}
+
+func TestManualVerifyRepairsSameSizeCorruption(t *testing.T) {
+	hostDir := filepath.Join(t.TempDir(), "host-q2")
+	clientDir := filepath.Join(t.TempDir(), "client-q2")
+	original := strings.Repeat("Q2DATA", 4096)
+	hostHash := writeTestFile(t, filepath.Join(hostDir, "baseq2", "pak0.pak"), original)
+	writeTestFile(t, filepath.Join(hostDir, "yquake2.exe"), "yamagi-binary-contents")
+	game := func(dir string) Game {
+		return Game{ID: "quake2", Name: "Quake II", Dir: dir, ClientExe: "yquake2.exe", DataFiles: []string{"baseq2/pak0.pak"}}
+	}
+
+	hostApp := newTestApp(t, []Game{game(hostDir)})
+	hostSrv := httptest.NewServer(hostApp.Handler())
+	defer hostSrv.Close()
+
+	clientApp := newTestApp(t, []Game{game(clientDir)})
+	if err := clientApp.sync.SyncGameFromURL(game(clientDir), hostSrv.URL, "HostPC"); err != nil {
+		t.Fatalf("initial sync failed: %v", err)
+	}
+
+	// Register the host as a ready LAN peer.
+	hostURL, _ := url.Parse(hostSrv.URL)
+	hostIP, portStr, _ := net.SplitHostPort(hostURL.Host)
+	port, _ := strconv.Atoi(portStr)
+	clientApp.lobby.mu.Lock()
+	clientApp.lobby.peers["hostpeer"] = &Peer{ID: "hostpeer", Name: "HostPC", IP: hostIP, WebPort: port,
+		ReadyGames: []string{"quake2"}, LastSeen: time.Now()}
+	clientApp.lobby.mu.Unlock()
+
+	// Prime the manifest cache, then corrupt pak0.pak in place with the same
+	// byte length and restore its mtime so the mtime/size cache would be stale.
+	pak := filepath.Join(clientDir, "baseq2", "pak0.pak")
+	clientApp.sync.BuildManifest()
+	before, err := os.Stat(pak)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := strings.Repeat("BADPAK", 4096)
+	if len(corrupt) != len(original) {
+		t.Fatalf("test setup: corrupt length %d != original %d", len(corrupt), len(original))
+	}
+	if err := os.WriteFile(pak, []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(pak, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if st := clientApp.sync.Status("quake2"); st.State != "ready" {
+		t.Fatalf("corrupted game state = %q, want ready (existence-based readiness)", st.State)
+	}
+
+	// Join as the native player and trigger a manual verify through POST /api/sync.
+	h := clientApp.Handler()
+	joinReq := httptest.NewRequest(http.MethodPost, "/api/join", strings.NewReader(`{"name":"Client"}`))
+	joinReq.RemoteAddr = "127.0.0.1:50010"
+	joinReq.Header.Set("Content-Type", "application/json")
+	joinRec := httptest.NewRecorder()
+	h.ServeHTTP(joinRec, joinReq)
+	if joinRec.Code != http.StatusOK {
+		t.Fatalf("join status = %d: %s", joinRec.Code, joinRec.Body.String())
+	}
+	var joined struct{ Token string }
+	if err := json.NewDecoder(joinRec.Body).Decode(&joined); err != nil {
+		t.Fatal(err)
+	}
+
+	syncReq := httptest.NewRequest(http.MethodPost, "/api/sync", strings.NewReader(`{"game":"quake2"}`))
+	syncReq.RemoteAddr = "127.0.0.1:50010"
+	syncReq.Header.Set("Content-Type", "application/json")
+	syncReq.Header.Set("X-Token", joined.Token)
+	syncRec := httptest.NewRecorder()
+	h.ServeHTTP(syncRec, syncReq)
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/sync on ready game status = %d, want 200: %s", syncRec.Code, syncRec.Body.String())
+	}
+	var started struct{ Started int }
+	if err := json.NewDecoder(syncRec.Body).Decode(&started); err != nil {
+		t.Fatal(err)
+	}
+	if started.Started != 1 {
+		t.Fatalf("POST /api/sync started = %d, want 1 (verify should run on a ready game)", started.Started)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st := clientApp.sync.Status("quake2")
+		if st.State == "ready" && st.FilesTotal == 2 {
+			break
+		}
+		if st.State == "error" {
+			t.Fatalf("verify failed: %s", st.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("verify did not finish, status = %+v", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	got, err := os.ReadFile(pak)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(got)
+	if hex.EncodeToString(sum[:]) != hostHash {
+		t.Fatalf("pak0.pak was not restored to the host SHA-256")
+	}
+	if _, err := os.Stat(pak + ".part"); !os.IsNotExist(err) {
+		t.Errorf("leftover .part file found")
+	}
+
+	// The local manifest cache must report the repaired hash.
+	for _, gm := range clientApp.sync.BuildManifest().Games {
+		for _, f := range gm.Files {
+			if f.Path == "baseq2/pak0.pak" && f.SHA256 != hostHash {
+				t.Errorf("manifest cache still reports %s for repaired pak0.pak", f.SHA256)
+			}
+		}
 	}
 }
