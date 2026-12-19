@@ -25,19 +25,20 @@ h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacin
 .error { color: var(--err); margin: 8px 0 0; min-height: 1em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-input, button { font: inherit; color: inherit; }
+input, button, .btn { font: inherit; color: inherit; }
 input {
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
   padding: 10px 12px; width: 100%;
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-button {
+button, .btn {
+  display: inline-flex; align-items: center; justify-content: center;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
-  padding: 9px 16px; cursor: pointer; white-space: nowrap;
+  padding: 9px 16px; cursor: pointer; white-space: nowrap; text-decoration: none;
 }
-button:hover:not(:disabled) { border-color: var(--muted); }
+button:hover:not(:disabled), .btn:hover { border-color: var(--muted); }
 button:disabled { opacity: .45; cursor: not-allowed; }
-button.primary {
+button.primary, .btn.primary {
   background: linear-gradient(180deg, var(--accent-2), var(--accent)); border: 0;
   color: #1a0f08; font-weight: 600;
 }
@@ -48,13 +49,19 @@ button.small { padding: 4px 10px; font-size: 13px; }
 
 /* Landing */
 .landing { min-height: 100%; display: grid; place-items: center; padding: 24px; }
-.join-card { width: min(380px, 100%); display: grid; gap: 14px; text-align: center; padding: 32px 28px; }
+.join-card { width: min(400px, 100%); display: grid; gap: 14px; text-align: center; padding: 32px 28px; }
 .join-card h1 { font-size: 34px; }
 .logo {
   width: 64px; height: 64px; margin: 0 auto; border-radius: 14px;
   background: linear-gradient(135deg, var(--accent-2), var(--accent));
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
+
+.download-banner {
+  background: #2b2118; border: 1px solid #5a3a22; border-radius: 10px;
+  padding: 14px; display: grid; gap: 8px; text-align: center;
+}
+.download-banner strong { color: var(--accent-2); font-size: 15px; }
 
 .remote-box { text-align: left; display: grid; gap: 8px; }
 .remote-box summary { cursor: pointer; color: var(--muted); font-size: 14px; }
@@ -66,11 +73,16 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .lobby {
   max-width: 1100px; margin: 0 auto; padding: 20px; min-height: 100%;
   display: grid; gap: 14px;
-  grid-template-columns: 300px 1fr;
-  grid-template-rows: auto auto minmax(240px, 1fr) auto auto;
-  grid-template-areas: "top top" "status status" "players chat" "games games" "foot foot";
+  grid-template-columns: 320px 1fr;
+  grid-template-rows: auto auto auto minmax(240px, 1fr) auto auto;
+  grid-template-areas: "top top" "download download" "status status" "players chat" "games games" "foot foot";
 }
 .topbar { grid-area: top; display: flex; justify-content: space-between; align-items: center; }
+.lobby-download {
+  grid-area: download; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  background: #2b2118; border-color: #5a3a22;
+}
+.lobby-download strong { color: var(--accent-2); display: block; margin-bottom: 2px; }
 .status {
   grid-area: status; margin: 0; padding: 10px 14px; border-radius: 10px;
   background: #2b2118; border: 1px solid #5a3a22; color: var(--accent-2);
@@ -94,28 +106,55 @@ footer { grid-area: foot; font-size: 13px; }
 .who span { font-size: 12px; color: var(--muted); }
 .you-tag { font-size: 11px; color: var(--accent-2); margin-left: 4px; font-weight: 400; }
 
+.badge {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px;
+  white-space: nowrap; flex: none;
+}
+.badge.ready { background: rgba(91, 191, 114, .18); color: var(--ok); border: 1px solid rgba(91, 191, 114, .4); }
+.badge.syncing { background: rgba(240, 166, 64, .18); color: var(--accent-2); border: 1px solid rgba(240, 166, 64, .4); }
+.badge.missing { background: rgba(154, 161, 173, .12); color: var(--muted); border: 1px solid var(--line); }
+
 #chat-log { list-style: none; margin: 0 0 10px; padding: 0; flex: 1; overflow-y: auto; min-height: 120px; }
 #chat-log li { padding: 3px 0; word-wrap: break-word; }
 #chat-log time { color: var(--muted); font-size: 12px; margin-right: 8px; }
 #chat-log li.system { color: var(--muted); font-style: italic; }
 .chat-form { display: flex; gap: 8px; }
 
-.game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .game {
   text-align: left; padding: 14px; border-radius: 10px; border: 2px solid var(--line);
-  background: var(--panel-2); display: grid; gap: 4px; white-space: normal;
+  background: var(--panel-2); display: grid; gap: 6px; white-space: normal; cursor: pointer;
 }
+.game:hover { border-color: var(--muted); }
+.game:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .game[aria-pressed="true"] { border-color: var(--accent); background: #2b2118; }
 .game b { font-size: 16px; }
 .game span { font-size: 12px; color: var(--muted); }
+.game span.ready-text { color: var(--ok); }
+.game span.syncing-text { color: var(--accent-2); }
 .game span.missing { color: var(--err); }
+.game span.setup-hint { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.game-actions { margin-top: 2px; }
+
+.progress {
+  height: 6px; border-radius: 99px; background: var(--bg); overflow: hidden;
+  border: 1px solid var(--line);
+}
+.progress-fill {
+  height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width .2s ease;
+}
+
 .start-row { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
 
 @media (max-width: 760px) {
   .lobby {
     grid-template-columns: 1fr;
-    grid-template-areas: "top" "status" "players" "chat" "games" "foot";
+    grid-template-areas: "top" "download" "status" "players" "chat" "games" "foot";
     grid-template-rows: auto;
   }
+  .lobby-download { flex-direction: column; align-items: stretch; text-align: center; }
   .chat { min-height: 320px; }
 }
+button.small.subtle { background: transparent; color: var(--muted); font-size: 12px; padding: 3px 9px; }
+button.small.subtle:hover:not(:disabled) { color: var(--text); }

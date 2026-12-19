@@ -30,11 +30,16 @@ func expand(args []string, name, host string) []string {
 	return out
 }
 
+func normPath(p string) string {
+	return filepath.FromSlash(strings.ReplaceAll(p, `\`, "/"))
+}
+
 func (g *Game) dir() string {
-	if filepath.IsAbs(g.Dir) {
-		return g.Dir
+	d := normPath(g.Dir)
+	if filepath.IsAbs(d) {
+		return d
 	}
-	return filepath.Join(exeDir(), g.Dir)
+	return filepath.Join(exeDir(), d)
 }
 
 // MissingFiles lists the programs and data files this game needs that are not installed.
@@ -44,7 +49,7 @@ func (g *Game) MissingFiles(hosting bool) []string {
 		if exe == "" {
 			return
 		}
-		p := filepath.Join(g.dir(), exe)
+		p := filepath.Join(g.dir(), normPath(exe))
 		if _, err := os.Stat(p); err != nil {
 			missing = append(missing, p)
 		}
@@ -60,7 +65,7 @@ func (g *Game) MissingFiles(hosting bool) []string {
 }
 
 func (g *Game) command(exe string, args []string) *exec.Cmd {
-	cmd := exec.Command(filepath.Join(g.dir(), exe), args...)
+	cmd := exec.Command(filepath.Join(g.dir(), normPath(exe)), args...)
 	cmd.Dir = g.dir()
 	return cmd
 }

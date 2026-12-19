@@ -100,10 +100,14 @@ func configPath() string { return filepath.Join(exeDir(), "launcher.json") }
 
 // loadConfig reads launcher.json, creating it with defaults on first run.
 func loadConfig() (Config, error) {
-	data, err := os.ReadFile(configPath())
+	return loadConfigFrom(configPath())
+}
+
+func loadConfigFrom(path string) (Config, error) {
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		cfg := defaultConfig()
-		return cfg, saveConfig(cfg)
+		return cfg, saveConfigTo(path, cfg)
 	}
 	if err != nil {
 		return Config{}, err
@@ -112,6 +116,9 @@ func loadConfig() (Config, error) {
 	cfg.Games = nil
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, err
+	}
+	if len(cfg.Games) == 0 {
+		cfg.Games = defaultConfig().Games
 	}
 	if cfg.LobbyPort == 0 {
 		cfg.LobbyPort = 28999
@@ -123,11 +130,15 @@ func loadConfig() (Config, error) {
 }
 
 func saveConfig(cfg Config) error {
+	return saveConfigTo(configPath(), cfg)
+}
+
+func saveConfigTo(path string, cfg Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), data, 0o644)
+	return os.WriteFile(path, data, 0o644)
 }
 
 func (c *Config) game(id string) *Game {
@@ -150,6 +161,21 @@ func cleanName(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 15 {
 		s = s[:15]
+	}
+	return s
+}
+
+// truncateRunes trims s to at most max runes without splitting multi-byte UTF-8.
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range s {
+		if count == max {
+			return s[:i]
+		}
+		count++
 	}
 	return s
 }
