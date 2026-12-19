@@ -159,8 +159,15 @@ footer { grid-area: foot; font-size: 13px; }
 button.small.subtle { background: transparent; color: var(--muted); font-size: 12px; padding: 3px 9px; }
 button.small.subtle:hover:not(:disabled) { color: var(--text); }
 
-.guide-line { margin: 6px 0 0; }
-.guide-link { color: var(--accent); }
 .game .setup-hint { overflow-wrap: anywhere; }
 .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .chat-head h2 { margin: 0; }
+
+.title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.badge.host { background: rgba(232, 108, 44, .18); color: var(--accent-2); border: 1px solid rgba(232, 108, 44, .45); }
+.badge.client { background: rgba(154, 161, 173, .14); color: var(--text); border: 1px solid var(--line); }
+.role-tag {
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--accent-2); background: rgba(232, 108, 44, .18); border: 1px solid rgba(232, 108, 44, .4);
+  padding: 1px 6px; border-radius: 99px; margin-left: 6px; vertical-align: middle;
+}

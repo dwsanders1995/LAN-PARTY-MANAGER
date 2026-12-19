@@ -100,9 +100,6 @@ func (g *Game) command(exe string, args []string) *exec.Cmd {
 // Host starts the game as host (and its dedicated server, if it has one),
 // and calls done when the player quits the game.
 func (g *Game) Host(name string, done func(error)) error {
-	if err := g.ensureEngine(); err != nil {
-		return fmt.Errorf("setting up %s: %w", g.Name, err)
-	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
 		server = g.command(g.ServerExe, g.ServerArgs)
@@ -132,9 +129,6 @@ func (g *Game) Host(name string, done func(error)) error {
 
 // Join starts the game and connects to the host.
 func (g *Game) Join(name, host string, done func(error)) error {
-	if err := g.ensureEngine(); err != nil {
-		return fmt.Errorf("setting up %s: %w", g.Name, err)
-	}
 	exe := g.clientExe()
 	client := g.command(exe, expand(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {

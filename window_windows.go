@@ -12,7 +12,11 @@ import (
 // It returns that window's process, or nil when it fell back to the default
 // browser and can't tell when the window closes.
 func openWindow(url string) *exec.Cmd {
-	profile := filepath.Join(os.TempDir(), "LANPartyLauncher-window")
+	profileName := "LANPartyHost-window"
+	if !isHostRole(role) {
+		profileName = "LANPartyClient-window"
+	}
+	profile := filepath.Join(os.TempDir(), profileName)
 	for _, browser := range []string{
 		filepath.Join(os.Getenv("ProgramFiles(x86)"), `Microsoft\Edge\Application\msedge.exe`),
 		filepath.Join(os.Getenv("ProgramFiles"), `Microsoft\Edge\Application\msedge.exe`),
@@ -37,7 +41,7 @@ func openWindow(url string) *exec.Cmd {
 }
 
 func fatal(msg string) {
-	title, _ := syscall.UTF16PtrFromString(appTitle)
+	title, _ := syscall.UTF16PtrFromString(appTitle())
 	text, _ := syscall.UTF16PtrFromString(msg)
 	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x10)

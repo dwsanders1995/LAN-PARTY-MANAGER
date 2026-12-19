@@ -34,7 +34,7 @@ func TestKickFromHostRemovesThisPC(t *testing.T) {
 		t.Fatalf("kick from an unknown launcher was honored")
 	}
 
-	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")
+	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton", Role: RoleHost}, "192.168.0.33")
 	sendPacket(l, Packet{Kind: "kick", From: "host", Target: l.ID, MsgID: "k2"}, "192.168.0.33")
 	sendPacket(l, Packet{Kind: "kick", From: "host", Target: l.ID, MsgID: "k2"}, "192.168.0.33") // repeat
 	if calls != 1 || kickedBy != "Dalton" || kickedPlayer != "" {
@@ -51,7 +51,7 @@ func TestLinkedLauncherCantStartGames(t *testing.T) {
 	if launches != 0 {
 		t.Fatal("followed a launch order from a launcher that joined by address")
 	}
-	sendPacket(l, Packet{Kind: "hello", From: "lan", Name: "Kole"}, "192.168.0.40")
+	sendPacket(l, Packet{Kind: "hello", From: "lan", Name: "Kole", Role: RoleHost}, "192.168.0.40")
 	sendPacket(l, Packet{Kind: "launch", From: "lan", Game: "quake3", MsgID: "l2"}, "192.168.0.40")
 	if launches != 1 {
 		t.Fatal("ignored a launch order from the host's side")
@@ -79,7 +79,7 @@ func TestClearChat(t *testing.T) {
 	if cleared != "" {
 		t.Fatal("a launcher that joined by address cleared the chat")
 	}
-	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")
+	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton", Role: RoleHost}, "192.168.0.33")
 	sendPacket(l, Packet{Kind: "clearchat", From: "host", MsgID: "c2"}, "192.168.0.33")
 	if cleared != "Dalton" {
 		t.Fatalf("host's clear ignored, got %q", cleared)

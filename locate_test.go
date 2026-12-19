@@ -87,13 +87,13 @@ func TestQuake3UsesOwnQuake3Exe(t *testing.T) {
 }
 
 func TestSyncIgnoresPeersOverTheInternet(t *testing.T) {
-	peers := []Peer{{ID: "far", IP: "99.27.90.49", WebPort: 28080, ReadyGames: []string{"quake3"}}}
-	if HasReadyPeer(peers, "quake3") {
-		t.Fatal("a launcher on the internet was offered as a sync source")
+	peers := []Peer{{ID: "far", IP: "99.27.90.49", Role: RoleHost, WebPort: 28080, ReadyGames: []string{"quake3"}}}
+	if HasReadyHost(peers, "quake3") {
+		t.Fatal("a host on the internet was offered as a sync source")
 	}
-	peers = append(peers, Peer{ID: "near", IP: "127.0.0.1", WebPort: 28080, ReadyGames: []string{"quake3"}})
-	if p := findReadyPeer(peers, "quake3"); p == nil || p.ID != "near" {
-		t.Fatalf("findReadyPeer = %+v, want the local launcher", p)
+	peers = append(peers, Peer{ID: "near", IP: "127.0.0.1", Role: RoleHost, WebPort: 28080, ReadyGames: []string{"quake3"}})
+	if p := findReadyHost(peers, "quake3"); p == nil || p.ID != "near" {
+		t.Fatalf("findReadyHost = %+v, want the local host", p)
 	}
 }
 

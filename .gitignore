@@ -10,4 +10,4 @@ bundle/
 *.utx
 *.uax
 *.umx
-
+clientbin/

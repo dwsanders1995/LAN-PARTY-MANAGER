@@ -18,8 +18,13 @@ import (
 )
 
 func newTestLobby(name string) *Lobby {
+	return newTestLobbyWithRole(name, RoleHost)
+}
+
+func newTestLobbyWithRole(name, r string) *Lobby {
 	return &Lobby{
 		ID:    newID(),
+		role:  normalizeRole(r),
 		port:  28999,
 		name:  name,
 		peers: map[string]*Peer{},
@@ -29,14 +34,18 @@ func newTestLobby(name string) *Lobby {
 }
 
 func newTestApp(t *testing.T, games []Game) *App {
+	return newTestAppWithRole(t, games, RoleHost)
+}
+
+func newTestAppWithRole(t *testing.T, games []Game, r string) *App {
 	t.Helper()
 	cfg := Config{
 		LobbyPort: 28999,
 		WebPort:   28080,
 		Games:     games,
 	}
-	lobby := newTestLobby("Tester")
-	app := NewApp(cfg, lobby, cfg.WebPort)
+	lobby := newTestLobbyWithRole("Tester", r)
+	app := NewAppWithRole(cfg, lobby, cfg.WebPort, r)
 	app.saveCfg = func(Config) error { return nil }
 	return app
 }
@@ -165,7 +174,7 @@ func TestEndToEndHTTPSyncAndVerification(t *testing.T) {
 
 	clientGame := Game{ID: "quake2", Name: "Quake II", Dir: clientDir, ClientExe: "yquake2.exe", DataFiles: []string{"baseq2/pak0.pak"}}
 	var updatedReady bool
-	sm := NewSyncManager([]Game{clientGame}, func(gameID string, finishedReady bool, sourcePeer string) {
+	sm := NewSyncManagerWithRole([]Game{clientGame}, RoleClient, func(gameID string, finishedReady bool, sourcePeer string) {
 		if gameID == "quake2" && finishedReady {
 			updatedReady = true
 		}
@@ -213,7 +222,7 @@ func TestEndToEndHTTPSyncAndVerification(t *testing.T) {
 	defer badSrv.Close()
 
 	badGame := Game{ID: "quake2", Name: "Quake II", Dir: badClientDir, ClientExe: "yquake2.exe"}
-	badSM := NewSyncManager([]Game{badGame}, nil)
+	badSM := NewSyncManagerWithRole([]Game{badGame}, RoleClient, nil)
 	if err := badSM.SyncGameFromURL(badGame, badSrv.URL, "BadPeer"); err == nil {
 		t.Fatalf("expected SHA-256 mismatch error, got nil")
 	}
@@ -226,24 +235,35 @@ func TestEndToEndHTTPSyncAndVerification(t *testing.T) {
 }
 
 func TestLauncherDownloadEndpoint(t *testing.T) {
-	app := newTestApp(t, nil)
+	fakeClient := filepath.Join(t.TempDir(), "LANPartyClient.exe")
+	writeTestFile(t, fakeClient, "MZ-fake-client-exe-payload")
+
+	app := newTestAppWithRole(t, nil, RoleHost)
+	app.clientExePath = fakeClient
 	srv := httptest.NewServer(app.Handler())
 	defer srv.Close()
 
-	resp, err := http.Get(srv.URL + "/download/launcher.exe")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("download status = %d, want 200", resp.StatusCode)
-	}
-	cd := resp.Header.Get("Content-Disposition")
-	if !strings.Contains(cd, "LANPartyLauncher.exe") {
-		t.Errorf("Content-Disposition = %q, want LANPartyLauncher.exe", cd)
-	}
-	if resp.ContentLength <= 0 {
-		t.Errorf("Content-Length = %d, want > 0", resp.ContentLength)
+	for _, path := range []string{"/download/client.exe", "/download/launcher.exe"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		_, readErr := buf.ReadFrom(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, resp.StatusCode)
+		}
+		cd := resp.Header.Get("Content-Disposition")
+		if !strings.Contains(cd, "LANPartyClient.exe") {
+			t.Errorf("%s Content-Disposition = %q, want LANPartyClient.exe", path, cd)
+		}
+		if buf.String() != "MZ-fake-client-exe-payload" {
+			t.Errorf("%s body = %q, want fake client payload", path, buf.String())
+		}
 	}
 }
 
@@ -343,6 +363,7 @@ func TestInboundUDPValidation(t *testing.T) {
 		Kind:       "hello",
 		From:       "peer1",
 		Name:       "Dave\";drop_all_long_name",
+		Role:       RoleHost,
 		WebPort:    28080,
 		ReadyGames: []string{"quake2"},
 		Players:    []PlayerInfo{{Name: "Dave\";bad", Status: "In lobby"}},
@@ -402,7 +423,7 @@ func TestManualVerifyRepairsSameSizeCorruption(t *testing.T) {
 	hostSrv := httptest.NewServer(hostApp.Handler())
 	defer hostSrv.Close()
 
-	clientApp := newTestApp(t, []Game{game(clientDir)})
+	clientApp := newTestAppWithRole(t, []Game{game(clientDir)}, RoleClient)
 	if err := clientApp.sync.SyncGameFromURL(game(clientDir), hostSrv.URL, "HostPC"); err != nil {
 		t.Fatalf("initial sync failed: %v", err)
 	}
@@ -412,7 +433,7 @@ func TestManualVerifyRepairsSameSizeCorruption(t *testing.T) {
 	hostIP, portStr, _ := net.SplitHostPort(hostURL.Host)
 	port, _ := strconv.Atoi(portStr)
 	clientApp.lobby.mu.Lock()
-	clientApp.lobby.peers["hostpeer"] = &Peer{ID: "hostpeer", Name: "HostPC", IP: hostIP, WebPort: port,
+	clientApp.lobby.peers["hostpeer"] = &Peer{ID: "hostpeer", Name: "HostPC", Role: RoleHost, IP: hostIP, WebPort: port,
 		ReadyGames: []string{"quake2"}, LastSeen: time.Now()}
 	clientApp.lobby.mu.Unlock()
 
