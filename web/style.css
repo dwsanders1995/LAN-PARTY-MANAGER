@@ -158,3 +158,7 @@ footer { grid-area: foot; font-size: 13px; }
 }
 button.small.subtle { background: transparent; color: var(--muted); font-size: 12px; padding: 3px 9px; }
 button.small.subtle:hover:not(:disabled) { color: var(--text); }
+
+.guide-line { margin: 6px 0 0; }
+.guide-link { color: var(--accent); }
+

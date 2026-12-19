@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,33 +38,9 @@ func steamLibraries() []string {
 	return libs
 }
 
-// ImportFromSteam copies this game's data from the player's Steam library
-// when it is missing from the game folder. It returns the library folder
-// it copied from, or "" when there was nothing to do or nothing found.
-func (g *Game) ImportFromSteam() (string, error) {
-	if g.Steam == nil || !g.missingData() {
-		return "", nil
-	}
-	for _, lib := range steamLibraries() {
-		src := filepath.Join(lib, "steamapps", "common", g.Steam.Folder)
-		if len(g.DataFiles) > 0 {
-			if _, err := os.Stat(filepath.Join(src, g.DataFiles[0])); err != nil {
-				continue
-			}
-		}
-		for _, item := range g.Steam.Copy {
-			if err := copyTree(filepath.Join(src, item), filepath.Join(g.dir(), item)); err != nil {
-				return "", fmt.Errorf("copying %s from Steam: %w", item, err)
-			}
-		}
-		return src, nil
-	}
-	return "", nil
-}
-
 func (g *Game) missingData() bool {
 	for _, f := range g.DataFiles {
-		if _, err := os.Stat(filepath.Join(g.dir(), f)); err != nil {
+		if _, err := os.Stat(filepath.Join(g.dir(), normPath(f))); err != nil {
 			return true
 		}
 	}

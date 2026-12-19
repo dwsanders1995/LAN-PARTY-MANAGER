@@ -28,11 +28,14 @@ type Game struct {
 	Steam *SteamSource `json:"steam,omitempty"`
 }
 
-// SteamSource copies a player's own game data from their Steam library
-// into the game folder, the first time the launcher runs.
+// SteamSource says how to copy a player's own copy of the game into the game
+// folder: found automatically in their Steam library, a GOG install or a
+// usual install folder, or in a folder they pick with "Locate game folder".
 type SteamSource struct {
-	Folder string   `json:"folder"` // folder under steamapps\common, e.g. "Quake 2"
-	Copy   []string `json:"copy"`   // files or folders to copy, relative to Folder and to Dir
+	Folder  string   `json:"folder"`            // folder under steamapps\common, e.g. "Quake 3 Arena"
+	Names   []string `json:"names,omitempty"`   // other folder names the game is often installed as
+	Copy    []string `json:"copy"`              // data files or folders to copy, relative to the install and to Dir
+	Program []string `json:"program,omitempty"` // also copied when this launcher lacks ClientExe and the install has it
 }
 
 type Config struct {
@@ -40,13 +43,20 @@ type Config struct {
 	LobbyAddress string `json:"lobbyAddress"` // host's public address, for players outside the LAN
 	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
 	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
-	Games        []Game `json:"games"`
+	// SetupGuideURL is shown to players joining from outside the host's
+	// network. Empty hides the link.
+	SetupGuideURL string `json:"setupGuideURL"`
+	Games         []Game `json:"games"`
 }
+
+// defaultSetupGuide is the host's folder of setup readme files.
+const defaultSetupGuide = "https://drive.google.com/drive/folders/1dxWhTZZ-BXCAzMeFlABqE0KbWuGfuWq-?usp=drive_link"
 
 func defaultConfig() Config {
 	return Config{
-		LobbyPort: 28999,
-		WebPort:   28080,
+		LobbyPort:     28999,
+		WebPort:       28080,
+		SetupGuideURL: defaultSetupGuide,
 		Games: []Game{
 			{
 				ID:        "quake3",
@@ -62,11 +72,13 @@ func defaultConfig() Config {
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
 				JoinDelay: 5,
 				DataFiles: []string{`baseq3\pak0.pk3`},
-				Steam: &SteamSource{Folder: "Quake 3 Arena", Copy: []string{
-					`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
-					`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`}},
-				SetupHelp: "Put ioquake3 (ioquake3.x86_64.exe) in games\\quake3 and baseq3\\pak0.pk3 from your own Quake III " +
-					"next to it. If you own Quake III on Steam, the launcher copies its files automatically.",
+				Steam: &SteamSource{Folder: "Quake 3 Arena",
+					Names: []string{"Quake III Arena", "Quake III", "Quake3", "Quake 3"},
+					Copy: []string{
+						`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
+						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`}},
+				SetupHelp: "Press Locate game folder and pick where your own Quake III is installed (the folder with baseq3\\pak0.pk3). " +
+					"Copies on Steam or GOG are found automatically. The game program, ioquake3, comes from another launcher on the LAN.",
 			},
 			{
 				ID:        "ut",
@@ -75,14 +87,16 @@ func defaultConfig() Config {
 				ClientExe: `System\UnrealTournament.exe`,
 				// The host runs a listen server on Deck16][ and everyone joins it by IP.
 				// Unreal URLs can't hold spaces, so {urlname} has them swapped for _.
-				HostArgs: []string{`DM-Deck16][?Game=Botpack.DeathMatchPlus?Listen?MaxPlayers=16?FragLimit=25?TimeLimit=15?Name={urlname}`},
-				JoinArgs: []string{"{host}?Name={urlname}"},
+				HostArgs:  []string{`DM-Deck16][?Game=Botpack.DeathMatchPlus?Listen?MaxPlayers=16?FragLimit=25?TimeLimit=15?Name={urlname}`},
+				JoinArgs:  []string{"{host}?Name={urlname}"},
 				JoinDelay: 8,
 				DataFiles: []string{`Maps\DM-Deck16][.unr`, `Textures\GenFX.utx`},
-				Steam: &SteamSource{Folder: "Unreal Tournament", Copy: []string{
-					"Maps", "Textures", "Sounds", "Music"}},
-				SetupHelp: "Put the OldUnreal UT 469 patch (System\\UnrealTournament.exe) in games\\ut and the Maps, Textures, " +
-					"Sounds and Music folders from your own Unreal Tournament next to it. Owners on Steam get those copied automatically.",
+				Steam: &SteamSource{Folder: "Unreal Tournament",
+					Names:   []string{"UnrealTournament", "Unreal Tournament GOTY", "Unreal Tournament Game of the Year Edition"},
+					Copy:    []string{"Maps", "Textures", "Sounds", "Music"},
+					Program: []string{"System", "System400", "Help", "Web"}},
+				SetupHelp: "Press Locate game folder and pick where your own Unreal Tournament is installed (the folder with Maps and System). " +
+					"Copies on Steam or GOG are found automatically.",
 			},
 		},
 	}
@@ -119,6 +133,27 @@ func loadConfigFrom(path string) (Config, error) {
 	}
 	if len(cfg.Games) == 0 {
 		cfg.Games = defaultConfig().Games
+	} else {
+		// launcher.json from an older version: pick up new ways to find each
+		// built-in game's files without touching the player's own settings.
+		defaults := defaultConfig()
+		for i := range cfg.Games {
+			def := defaults.game(cfg.Games[i].ID)
+			if def == nil || def.Steam == nil {
+				continue
+			}
+			g := &cfg.Games[i]
+			if g.Steam == nil {
+				g.Steam = def.Steam
+				continue
+			}
+			if len(g.Steam.Names) == 0 {
+				g.Steam.Names = def.Steam.Names
+			}
+			if len(g.Steam.Program) == 0 {
+				g.Steam.Program = def.Steam.Program
+			}
+		}
 	}
 	if cfg.LobbyPort == 0 {
 		cfg.LobbyPort = 28999
