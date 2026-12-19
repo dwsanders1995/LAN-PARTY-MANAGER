@@ -189,9 +189,9 @@ function renderPlayers(players, native, inGame) {
     if (state.me.canKick && p.kickKey && !p.you) {
       li.append(el("button", {
         class: "small subtle", textContent: "Remove",
-        title: `Remove ${p.name} from the lobby for 30 minutes`,
+        title: `Remove ${p.name} from the lobby`,
         onclick: () => {
-          if (confirm(`Remove ${p.name} from the lobby? They can't come back for 30 minutes.`)) {
+          if (confirm(`Remove ${p.name} from the lobby? They can rejoin any time.`)) {
             act("/api/kick", { key: p.kickKey });
           }
         },

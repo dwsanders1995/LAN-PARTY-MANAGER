@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func sendPacket(l *Lobby, p Packet, ip string) {
@@ -43,34 +42,19 @@ func TestKickFromHostRemovesThisPC(t *testing.T) {
 	}
 }
 
-func TestKickBansOtherLauncher(t *testing.T) {
+func TestKickDoesNotBlockOtherLauncher(t *testing.T) {
 	l := newTestLobby("Bystander")
 	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")
 	sendPacket(l, Packet{Kind: "hello", From: "pest", Name: "Pest"}, "203.0.113.7")
-	if len(l.Peers()) != 2 {
-		t.Fatalf("peers = %d, want 2", len(l.Peers()))
-	}
 	sendPacket(l, Packet{Kind: "kick", From: "host", Target: "pest", MsgID: "k3"}, "192.168.0.33")
+	// The removed launcher is still heard, so its player can rejoin at once.
+	sendPacket(l, Packet{Kind: "hello", From: "pest", Name: "Pest", Players: []PlayerInfo{{Name: "Pest"}}}, "203.0.113.7")
+	found := false
 	for _, p := range l.Peers() {
-		if p.ID == "pest" {
-			t.Fatalf("kicked launcher is still in the lobby")
-		}
+		found = found || (p.ID == "pest" && len(p.Players) == 1)
 	}
-	// Its packets are now ignored, even under a new id from the same address.
-	sendPacket(l, Packet{Kind: "hello", From: "pest", Name: "Pest"}, "203.0.113.7")
-	sendPacket(l, Packet{Kind: "hello", From: "pest2", Name: "Pest"}, "203.0.113.7")
-	if len(l.Peers()) != 1 {
-		t.Fatalf("peers = %d after ban, want 1", len(l.Peers()))
-	}
-	// The ban runs out.
-	l.mu.Lock()
-	for k := range l.bans {
-		l.bans[k] = time.Now().Add(-time.Second)
-	}
-	l.mu.Unlock()
-	sendPacket(l, Packet{Kind: "hello", From: "pest3", Name: "Pest"}, "203.0.113.7")
-	if len(l.Peers()) != 2 {
-		t.Fatalf("peers = %d after ban ended, want 2", len(l.Peers()))
+	if !found {
+		t.Fatalf("removed launcher couldn't rejoin")
 	}
 }
 
@@ -119,13 +103,13 @@ func TestHostRemovesBrowserPlayer(t *testing.T) {
 		t.Fatalf("state after kick = %d %q", st.Code, st.Body.String())
 	}
 
-	// They can't rejoin from the same address.
-	if _, code := join("Pest2", "192.168.0.50:6001"); code != http.StatusForbidden {
-		t.Fatalf("rejoin after kick = %d, want 403", code)
+	// They can rejoin right away.
+	if _, code := join("Pest", "192.168.0.50:6001"); code != 200 {
+		t.Fatalf("rejoin after kick = %d, want 200", code)
 	}
 }
 
-func TestKickedPCCantRejoin(t *testing.T) {
+func TestKickedPCCanRejoin(t *testing.T) {
 	app := newTestApp(t, nil)
 	h := app.Handler()
 	rec := postJSON(t, h, "/api/join", "", `{"Name":"Guest"}`, "127.0.0.1:5000")
@@ -137,7 +121,7 @@ func TestKickedPCCantRejoin(t *testing.T) {
 		t.Fatalf("PC player still in the lobby after being removed")
 	}
 	rec = postJSON(t, h, "/api/join", "", `{"Name":"Guest"}`, "127.0.0.1:5000")
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "Dalton removed you") {
-		t.Fatalf("rejoin = %d %q, want 403", rec.Code, rec.Body.String())
+	if rec.Code != 200 || !app.hasNativePlayer() {
+		t.Fatalf("rejoin = %d %q, want 200", rec.Code, rec.Body.String())
 	}
 }
