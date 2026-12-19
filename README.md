@@ -11,6 +11,21 @@ Supported default games:
 
 Game engines and commercial game data are **not** bundled in this repository. Point the Host at your own game folders (or copy them into `games\` next to `LANPartyHost.exe`), and Clients mirror them automatically.
 
+## Requirements
+
+- **Operating system:** Windows 10 or 11 (64-bit) with Microsoft Edge or Google Chrome installed for the launcher window. *(Mac, Linux, and phones can join the lobby chat in any browser, but games launch on Windows PCs only.)*
+- **Host PC:**
+  - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
+    - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Unreal Tournament:** `System\UnrealTournament.exe` (OldUnreal 469 patch recommended), `Maps\DM-Deck16][.unr`, and `Textures\UTtech1.utx`.
+  - Allow `LANPartyHost.exe` and each game through Windows Firewall (**Private networks**).
+  - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
+- **Client PCs:**
+  - No game files or folder setup required—just `LANPartyClient.exe` and enough free disk space in its folder for the Host's synced games.
+  - Allow `LANPartyClient.exe` and each synced game through Windows Firewall (**Private networks**).
+  - Close any older pre-`v1.5.0` `LANPartyLauncher.exe` holding port `28080` before launching.
+- **Building from source:** Go 1.24 or newer.
+
 ## Getting started
 
 **Host (one PC):**
@@ -36,7 +51,7 @@ Players on a Mac, Linux, or phone can open the Host's address to join the lobby 
   - Never syncs game files from any peer.
   - Posts a warning in chat if a second Host launcher appears on the same LAN.
 - **Client (`LANPartyClient.exe`):**
-  - Always syncs strictly from a LAN peer advertising `role: "host"` (never from another Client).
+  - Always syncs strictly from the connected peer advertising `role: "host"` (never from another Client), whether that Host is on the LAN, a VPN, or linked over the internet.
   - Returns `404` on `/download/*`, `/api/games/manifest`, and `/api/games/file`.
   - Never shows folder pickers, Steam/GOG auto-import, or host admin controls.
   - Preserves local runtime/user files (`*.ini`, `*.cfg`, `*.log`, `q3config*`) during sync so your personal settings aren't overwritten.
@@ -44,15 +59,15 @@ Players on a Mac, Linux, or phone can open the Host's address to join the lobby 
 
 ## Players outside your network (over the internet)
 
-Remote players run `LANPartyClient.exe` with their own copy of the game files. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too.
+Remote players run `LANPartyClient.exe`. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too. A linked remote Client syncs game files from the Host over TCP 28080, just like a Client on the LAN.
 
 The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)
 - UDP 27960: Quake III Arena (required for Quake III)
 - UDP 7777-7778: Unreal Tournament (required for Unreal Tournament)
-- TCP 28080: lobby web page (optional, for browser players outside your network)
+- TCP 28080: lobby page, Client download, and game-file sync (required for remote Clients to sync game files from the Host; also used by browser players outside your network)
 
-LAN game-file sync is meant for PCs on the same network and is skipped when linked remotely.
+Remote game-file sync uses the same TCP port as the lobby page, so forward TCP 28080 (or the Host's configured `webPort`) in addition to UDP 28999 and the game ports.
 
 ## Configuration
 

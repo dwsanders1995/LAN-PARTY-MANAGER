@@ -126,7 +126,7 @@ func (a *App) onSyncUpdate(gameID string, finishedReady bool, sourcePeer string)
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.Handle("/", noStore(http.FileServer(http.FS(static))))
 	mux.HandleFunc("GET /download/client.exe", a.handleDownloadClient)
 	mux.HandleFunc("GET /download/launcher.exe", a.handleDownloadClient)
 	mux.HandleFunc("GET /api/info", a.handleInfo)
@@ -283,10 +283,18 @@ func (a *App) handleSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "started": started})
 }
 
+// noStore disables browser caching so an upgraded launcher never shows stale UI files.
+func noStore(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		h.ServeHTTP(w, r)
+	})
+}
+
 // handleInfo tells the landing page whether it runs on this PC, and what
 // this PC's player used last time.
 func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
-	info := map[string]any{"native": isLoopback(r), "role": a.role}
+	info := map[string]any{"native": isLoopback(r), "role": a.role, "version": version}
 	if isLoopback(r) {
 		a.mu.Lock()
 		info["name"] = a.cfg.PlayerName
@@ -632,6 +640,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	state := map[string]any{
 		"role":        a.role,
+		"version":     version,
 		"host":        hostInfo,
 		"me":          map[string]any{"name": s.name, "native": s.native, "role": a.role, "canKick": canKick, "canHost": canHost},
 		"players":     players,
@@ -693,6 +702,11 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 	missing := g.MissingFiles(hosting)
 	if len(missing) == 0 {
 		return ""
+	}
+	if !isHostRole(a.role) {
+		return fmt.Sprintf("%s hasn't finished syncing from the host to %s yet. Missing: %s. "+
+			"Wait for the sync to finish (or press Retry sync), then try again.",
+			g.Name, hostname(), strings.Join(missing, ", "))
 	}
 	return fmt.Sprintf("%s is not set up on %s. Missing: %s. %s",
 		g.Name, hostname(), strings.Join(missing, ", "), g.SetupHelp)

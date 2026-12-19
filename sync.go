@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -89,6 +90,43 @@ type SyncManager struct {
 	stopOnce   sync.Once
 	manifestMu sync.Mutex
 }
+
+const (
+	manifestTimeout = 15 * time.Second // manifest fetches should fail fast
+	stallTimeout    = 60 * time.Second // abort a file download only if no data arrives for this long
+)
+
+// stallReader closes the response body if no bytes arrive within timeout,
+// so a dead connection fails instead of hanging forever, while slow but
+// progressing large downloads are never cut off by a total timeout.
+type stallReader struct {
+	rc      io.ReadCloser
+	timeout time.Duration
+	timer   *time.Timer
+	stalled atomic.Bool
+}
+
+func newStallReader(rc io.ReadCloser, timeout time.Duration) *stallReader {
+	s := &stallReader{rc: rc, timeout: timeout}
+	s.timer = time.AfterFunc(timeout, func() {
+		s.stalled.Store(true)
+		rc.Close()
+	})
+	return s
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	n, err := s.rc.Read(p)
+	if n > 0 {
+		s.timer.Reset(s.timeout)
+	}
+	if err != nil && s.stalled.Load() {
+		return n, fmt.Errorf("download stalled: no data received for %s", s.timeout)
+	}
+	return n, err
+}
+
+func (s *stallReader) Stop() { s.timer.Stop() }
 
 func NewSyncManager(games []Game, onUpdate func(gameID string, finishedReady bool, sourcePeer string)) *SyncManager {
 	return NewSyncManagerWithRole(games, role, onUpdate)
@@ -249,7 +287,7 @@ func (sm *SyncManager) SyncingGameID() string {
 	return ""
 }
 
-// HasReadyHost reports whether an authoritative LAN Host currently advertises gameID as ready.
+// HasReadyHost reports whether an authoritative Host currently advertises gameID as ready.
 func HasReadyHost(peers []Peer, gameID string) bool {
 	return findReadyHost(peers, gameID) != nil
 }
@@ -276,13 +314,14 @@ func findHostPeer(peers []Peer) *Peer {
 	return best
 }
 
-// findReadyHost returns the lowest-IP LAN Host peer advertising gameID as ready.
-// Clients never sync from other clients or from remote (non-LAN) hosts.
+// findReadyHost returns the lowest-IP Host peer advertising gameID as ready.
+// The Host may be on the LAN, a VPN, or linked over the internet. Clients never
+// sync from other clients.
 func findReadyHost(peers []Peer, gameID string) *Peer {
 	var best *Peer
 	for i := range peers {
 		p := &peers[i]
-		if p.IsHost() && p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) && isLocalAddr(net.ParseIP(p.IP)) {
+		if p.IsHost() && p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) {
 			if best == nil || peerLess(p, best) {
 				best = p
 			}
@@ -318,7 +357,7 @@ func (sm *SyncManager) autoSync(peers []Peer) {
 }
 
 // TriggerSync manually starts (or retries) syncing/verifying a specific game,
-// or all games if gameID == "", strictly from the LAN Host.
+// or all games if gameID == "", strictly from the Host.
 // Unlike background auto-sync, a manual sync resets retry backoff and re-hashes
 // every local file against the host's manifest SHA-256 (repairing same-size corruption).
 func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
@@ -344,7 +383,7 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 			if ready {
 				return 0, fmt.Errorf("The host does not currently have %s ready to verify against.", g.Name)
 			}
-			return 0, fmt.Errorf("Waiting for the host to share %s on the LAN.", g.Name)
+			return 0, fmt.Errorf("Waiting for the host to share %s.", g.Name)
 		}
 		sm.startSyncGame(*g, *host, true)
 		return 1, nil
@@ -631,7 +670,7 @@ func (sm *SyncManager) updateProgress(gameID string, filesDone, filesTotal int, 
 }
 
 func (sm *SyncManager) fetchManifest(baseURL string) (ManifestResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), manifestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/games/manifest", nil)
 	if err != nil {
@@ -668,6 +707,10 @@ func (sm *SyncManager) downloadAndVerify(baseURL, gameID string, f GameManifestF
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+	// No total timeout: large files over the internet can take many minutes.
+	// Instead abort only if the transfer stalls (no bytes received) for too long.
+	body := newStallReader(resp.Body, stallTimeout)
+	defer body.Stop()
 
 	tmp := dst + ".part"
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
@@ -678,7 +721,7 @@ func (sm *SyncManager) downloadAndVerify(baseURL, gameID string, f GameManifestF
 	var written int64
 	buf := make([]byte, 64*1024)
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := body.Read(buf)
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
