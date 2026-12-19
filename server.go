@@ -516,7 +516,8 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 
-	canKick := s.native && !a.lobby.Linked()
+	linked := a.lobby.Linked()
+	canKick := s.native && !linked
 	a.mu.Lock()
 	var chat []chatLine
 	for _, c := range a.chat {
@@ -525,7 +526,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state := map[string]any{
-		"me":      map[string]any{"name": s.name, "native": s.native, "canKick": canKick},
+		"me":      map[string]any{"name": s.name, "native": s.native, "canKick": canKick, "canHost": s.native && !linked},
 		"players": players,
 		"chat":    chat,
 		"games":   games,
@@ -593,6 +594,11 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
 	if s == nil {
+		return
+	}
+	if a.lobby.Linked() {
+		apiError(w, "You joined this lobby by address, so the host starts the games. "+
+			"Ask the host to press Start for everyone and your game will join theirs.")
 		return
 	}
 	var req struct{ Game string }

@@ -428,7 +428,9 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 		// Only accept launch orders from a known active peer matching its registered IP.
 		l.mu.Lock()
 		peer, ok := l.peers[p.From]
-		known := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second
+		// Players who joined by address are behind their own router, so a game
+		// they host can't be reached: only the host's side can start games.
+		known := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
 		if known {
 			peer.LastSeen = time.Now()
 			if p.Name == "" {
