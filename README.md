@@ -13,7 +13,7 @@ The game engines and game data are not bundled; see [Setting up the games](#sett
 ## Getting started
 
 **Host (one PC):**
-1. Download `LANPartyLauncher.exe` from [GitHub Releases](https://github.com/dwsanders1995/LAN-PARTY-MANAGER/releases) (or the zip, which also includes `README.txt` and empty `games\` folders).
+1. Download `LANPartyLauncher.exe` from [GitHub Releases](https://github.com/dwsanders1995/LAN-PARTY-MANAGER/releases).
 2. Put it in its own folder and double-click it. Windows SmartScreen may ask **More info → Run anyway** the first time, because the .exe isn't signed.
 3. If Windows Firewall asks, tick **Private networks** and press **Allow**, for the launcher and for each game.
 4. Type your name and enter the lobby. Set up the games as described below. The lobby shows the address friends can open, for example `http://192.168.1.20:28080`.
@@ -76,7 +76,7 @@ Ports used: TCP 28080 (lobby page, launcher download, LAN game sync), UDP 28999 
 
 ## Releases
 
-Publish a release on GitHub (**Releases → Draft a new release**, with a new tag like `v1.1.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches both `LANPartyLauncher.exe` and `LANPartyLauncher.zip` to the release.
+Publish a release on GitHub (**Releases → Draft a new release**, with a new tag like `v1.1.0`) or push a version tag. `.github/workflows/release.yml` then builds the exe and attaches `LANPartyLauncher.exe` to the release.
 
 ## Build
 
