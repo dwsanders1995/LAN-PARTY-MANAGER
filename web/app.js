@@ -269,6 +269,22 @@ function renderGameStatus(g, native) {
       else nodes.push(el("div", { class: "game-actions" }, btn));
     }
   }
+  if (g.folder && sync.state !== "syncing") {
+    const folderActions = el("div", { class: "game-actions" },
+      el("button", {
+        type: "button", class: "small subtle", textContent: "Change game folder",
+        title: `Pick a different folder on this PC for ${g.name} to run from`,
+        onclick: (e) => { e.stopPropagation(); act("/api/gamefolder", { game: g.id }); },
+      }));
+    if (g.customFolder) {
+      folderActions.append(el("button", {
+        type: "button", class: "small subtle", textContent: "Use default folder",
+        title: "Run this game from the games folder next to the launcher again",
+        onclick: (e) => { e.stopPropagation(); act("/api/gamefolder", { game: g.id, reset: true }); },
+      }));
+    }
+    nodes.push(el("span", { class: "setup-hint", title: g.folder }, "Runs from " + g.folder), folderActions);
+  }
   return nodes;
 }
 

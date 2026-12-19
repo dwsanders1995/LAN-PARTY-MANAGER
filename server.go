@@ -115,6 +115,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
 	mux.HandleFunc("POST /api/locate", a.handleLocate)
+	mux.HandleFunc("POST /api/gamefolder", a.handleGameFolder)
 	mux.HandleFunc("POST /api/sync", a.handleSync)
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
@@ -435,6 +436,8 @@ type gameView struct {
 	SetupHelp     string         `json:"setupHelp,omitempty"`
 	CanLocate     bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
 	Locating      bool           `json:"locating,omitempty"`  // copying from the player's own install
+	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
+	CustomFolder  bool           `json:"customFolder,omitempty"`
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -508,6 +511,10 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			PeerAvailable: HasReadyPeer(peers, g.ID),
 			SetupHelp:     g.SetupHelp,
 			CanLocate:     g.Steam != nil && len(g.DataFiles) > 0,
+		}
+		if s.native {
+			games[i].Folder = g.dir()
+			games[i].CustomFolder = !strings.EqualFold(normPath(g.Dir), normPath(defaultGameDir(g.ID)))
 		}
 	}
 	a.mu.Lock()
@@ -864,6 +871,102 @@ func (a *App) doneLocating(id string) {
 	a.mu.Lock()
 	delete(a.locating, id)
 	a.mu.Unlock()
+}
+
+// handleGameFolder changes which folder on this PC a game runs from: one the
+// player picks (it must hold the game), or back to the default folder next
+// to the launcher. The choice is saved in launcher.json.
+func (a *App) handleGameFolder(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	var req struct {
+		Game, Path string
+		Reset      bool
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	g := a.cfg.game(req.Game)
+	if g == nil {
+		apiError(w, "Unknown game.")
+		return
+	}
+	a.mu.Lock()
+	busy := a.inGame && a.gameName == g.Name
+	a.mu.Unlock()
+	if busy {
+		apiError(w, "Quit "+g.Name+" before changing its folder.")
+		return
+	}
+	if !a.startLocating(g.ID) {
+		apiError(w, "Already copying "+g.Name+" files. Try again when it's done.")
+		return
+	}
+	defer a.doneLocating(g.ID)
+
+	var newDir string
+	if req.Reset {
+		newDir = defaultGameDir(g.ID)
+	} else {
+		dir := strings.TrimSpace(req.Path)
+		if dir == "" {
+			var err error
+			if dir, err = pickFolder("Pick the folder " + g.Name + " should run from"); err != nil {
+				apiError(w, err.Error())
+				return
+			}
+			if dir == "" {
+				writeJSON(w, map[string]any{"ok": true, "cancelled": true})
+				return
+			}
+		}
+		newDir = dir
+		if len(g.DataFiles) > 0 {
+			root, err := g.findGameRoot(dir)
+			if err != nil {
+				apiError(w, fmt.Sprintf("Couldn't find %s in %s. Pick a folder that has %s in it.",
+					g.Name, dir, normPath(g.DataFiles[0])))
+				return
+			}
+			newDir = root
+		}
+	}
+	if err := a.sync.SetGameDir(g.ID, newDir); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	a.mu.Lock()
+	cfg := a.cfg
+	a.mu.Unlock()
+	if a.saveCfg != nil {
+		if err := a.saveCfg(cfg); err != nil {
+			a.addChat("* Could not save launcher.json: " + err.Error())
+		}
+	}
+	if req.Reset {
+		os.MkdirAll(g.dir(), 0o755)
+		a.addChat(fmt.Sprintf("* %s runs from the launcher's games folder again (%s)", g.Name, g.dir()))
+	} else {
+		a.addChat(fmt.Sprintf("* %s now runs from %s", g.Name, g.dir()))
+	}
+	if missing := g.MissingFiles(false); len(missing) > 0 {
+		a.addChat("* That folder is missing: " + strings.Join(missing, ", "))
+	}
+	a.lobby.sendHello()
+	a.sync.Notify()
+	writeJSON(w, map[string]any{"ok": true, "folder": g.dir()})
+}
+
+// defaultGameDir is the folder next to the launcher a built-in game uses.
+func defaultGameDir(id string) string {
+	defaults := defaultConfig()
+	if d := defaults.game(id); d != nil {
+		return d.Dir
+	}
+	return `games\` + id
 }
 
 // handleLocate lets the player at this PC pick the folder where they
