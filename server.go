@@ -3,11 +3,14 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +19,8 @@ import (
 
 //go:embed web
 var webFiles embed.FS
+
+var errUnsupportedMediaType = errors.New("Content-Type must be application/json")
 
 // session is one lobby page: the PC's own player (opened from this computer)
 // or a browser player on another computer.
@@ -37,6 +42,7 @@ type App struct {
 	cfg   Config
 	lobby *Lobby
 	port  int
+	sync  *SyncManager
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -46,22 +52,54 @@ type App struct {
 	status   string // what this PC is doing, shown on its lobby page
 	gameName string // game running on this PC, if any
 
-	onQuit func() // called when this PC's player leaves the lobby
+	saveCfg func(Config) error
+	onQuit  func() // called when this PC's player leaves the lobby
 }
 
 func NewApp(cfg Config, lobby *Lobby, port int) *App {
-	a := &App{cfg: cfg, lobby: lobby, port: port, sessions: map[string]*session{},
-		status: "Waiting in the lobby."}
+	a := &App{
+		cfg:      cfg,
+		lobby:    lobby,
+		port:     port,
+		sessions: map[string]*session{},
+		status:   "Waiting in the lobby.",
+		saveCfg:  saveConfig,
+	}
+	a.sync = NewSyncManager(cfg.Games, a.onSyncUpdate)
 	lobby.LocalPlayers = a.localPlayers
+	lobby.LocalSyncInfo = func() (int, []string, string) {
+		return a.port, a.sync.ReadyGameIDs(), a.sync.SyncingGameID()
+	}
+	lobby.OnChange = a.sync.Notify
 	lobby.OnChat = func(line string) { a.addChat(line) }
 	lobby.OnLaunch = a.onLaunch
 	return a
+}
+
+// StartSync starts the background LAN game-file auto-sync loop.
+func (a *App) StartSync() {
+	a.sync.Start(a.lobby.Peers)
+}
+
+// StopSync stops the background LAN game-file auto-sync loop.
+func (a *App) StopSync() {
+	a.sync.Stop()
+}
+
+func (a *App) onSyncUpdate(gameID string, finishedReady bool, sourcePeer string) {
+	if finishedReady {
+		if g := a.cfg.game(gameID); g != nil {
+			a.addChat(fmt.Sprintf("* %s game files are up to date with %s", g.Name, sourcePeer))
+		}
+	}
+	a.lobby.sendHello()
 }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFiles, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.HandleFunc("GET /download/launcher.exe", a.handleDownloadLauncher)
 	mux.HandleFunc("GET /api/info", a.handleInfo)
 	mux.HandleFunc("POST /api/join", a.handleJoin)
 	mux.HandleFunc("GET /api/state", a.handleState)
@@ -69,6 +107,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/start", a.handleStart)
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
+	mux.HandleFunc("POST /api/sync", a.handleSync)
+	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
+	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
 	return mux
 }
 
@@ -87,8 +128,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func hasJSONContentType(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
+}
+
 func readJSON(r *http.Request, v any) error {
+	if !hasJSONContentType(r) {
+		return errUnsupportedMediaType
+	}
 	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 16<<10)).Decode(v)
+}
+
+func writeJSONReadError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errUnsupportedMediaType) {
+		http.Error(w, err.Error(), http.StatusUnsupportedMediaType)
+		return
+	}
+	http.Error(w, "bad request", http.StatusBadRequest)
 }
 
 // session looks up the caller by token and marks them as still here.
@@ -101,6 +158,81 @@ func (a *App) session(r *http.Request) *session {
 		s.lastSeen = time.Now()
 	}
 	return s
+}
+
+// handleDownloadLauncher serves the running executable so friends on the LAN
+// can grab LANPartyLauncher.exe directly from the host's lobby page.
+func (a *App) handleDownloadLauncher(w http.ResponseWriter, r *http.Request) {
+	exe, err := os.Executable()
+	if err != nil {
+		http.Error(w, "launcher executable unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	info, err := os.Stat(exe)
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "launcher executable unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		http.Error(w, "could not open launcher executable", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="LANPartyLauncher.exe"`)
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, "LANPartyLauncher.exe", info.ModTime(), f)
+}
+
+func (a *App) handleGamesManifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, a.sync.BuildManifest())
+}
+
+func (a *App) handleGamesFile(w http.ResponseWriter, r *http.Request) {
+	gameID := r.URL.Query().Get("game")
+	relPath := r.URL.Query().Get("path")
+	absPath, info, err := a.sync.ResolveGameFile(gameID, relPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "invalid file path", http.StatusBadRequest)
+		return
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		http.Error(w, "could not read game file", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+func (a *App) handleSync(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	var req struct{ Game string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	started, err := a.sync.TriggerSync(strings.TrimSpace(req.Game), a.lobby.Peers())
+	if err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "started": started})
 }
 
 // handleInfo tells the landing page whether it runs on this PC, and what
@@ -117,8 +249,8 @@ func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Name, Address string }
-	if readJSON(r, &req) != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
 		return
 	}
 	name := cleanName(req.Name)
@@ -135,12 +267,21 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
 	a.mu.Lock()
-	a.sessions[s.token] = s
 	if s.native {
+		// Enforce a single native session per PC so repeated local joins
+		// replace the previous local session instead of piling up ghosts.
+		for tok, existing := range a.sessions {
+			if existing.native {
+				delete(a.sessions, tok)
+			}
+		}
 		a.lobby.SetName(name)
 		a.cfg.PlayerName, a.cfg.LobbyAddress = name, address
-		saveConfig(a.cfg)
+		if a.saveCfg != nil {
+			a.saveCfg(a.cfg)
+		}
 	}
+	a.sessions[s.token] = s
 	a.mu.Unlock()
 	where := "from a browser"
 	if s.native {
@@ -151,6 +292,10 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
+	if !hasJSONContentType(r) {
+		http.Error(w, errUnsupportedMediaType.Error(), http.StatusUnsupportedMediaType)
+		return
+	}
 	s := a.session(r)
 	if s == nil {
 		return
@@ -165,19 +310,24 @@ func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
 }
 
 type playerView struct {
-	Name     string `json:"name"`
-	Status   string `json:"status"`
-	Where    string `json:"where"`
-	Web      bool   `json:"web"`
-	You      bool   `json:"you"`
-	HostID   string `json:"hostId,omitempty"` // set on the PC player of a launcher that is hosting
-	HostGame string `json:"hostGame,omitempty"`
+	Name       string   `json:"name"`
+	Status     string   `json:"status"`
+	Where      string   `json:"where"`
+	Web        bool     `json:"web"`
+	You        bool     `json:"you"`
+	HostID     string   `json:"hostId,omitempty"` // set on the PC player of a launcher that is hosting
+	HostGame   string   `json:"hostGame,omitempty"`
+	ReadyGames []string `json:"readyGames,omitempty"`
+	Syncing    string   `json:"syncing,omitempty"`
 }
 
 type gameView struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Installed bool   `json:"installed"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Installed     bool           `json:"installed"`
+	Sync          GameSyncStatus `json:"sync"`
+	PeerAvailable bool           `json:"peerAvailable"`
+	SetupHelp     string         `json:"setupHelp,omitempty"`
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -189,11 +339,18 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	var since int
 	fmt.Sscan(r.URL.Query().Get("since"), &since)
 
+	localReady := a.sync.ReadyGameIDs()
+	localSyncing := a.sync.SyncingGameID()
+	peers := a.lobby.Peers()
+
 	var players []playerView
 	for _, p := range a.localPlayers() {
 		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname()}
 		if p.Web {
 			v.Where = "browser via " + hostname()
+		} else {
+			v.ReadyGames = localReady
+			v.Syncing = localSyncing
 		}
 		players = append(players, v)
 	}
@@ -205,11 +362,14 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.Unlock()
-	for _, peer := range a.lobby.Peers() {
+	for _, peer := range peers {
 		for i, p := range peer.Players {
 			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP}
 			if p.Web {
 				v.Where = "browser via " + peer.IP
+			} else {
+				v.ReadyGames = peer.ReadyGames
+				v.Syncing = peer.Syncing
 			}
 			if i == 0 && !p.Web && peer.Hosting != "" {
 				v.HostID, v.HostGame = peer.ID, peer.Hosting
@@ -221,7 +381,15 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	games := make([]gameView, len(a.cfg.Games))
 	for i := range a.cfg.Games {
 		g := &a.cfg.Games[i]
-		games[i] = gameView{ID: g.ID, Name: g.Name, Installed: len(g.MissingFiles(true)) == 0}
+		st := a.sync.Status(g.ID)
+		games[i] = gameView{
+			ID:            g.ID,
+			Name:          g.Name,
+			Installed:     st.State == "ready",
+			Sync:          st,
+			PeerAvailable: HasReadyPeer(peers, g.ID),
+			SetupHelp:     g.SetupHelp,
+		}
 	}
 
 	a.mu.Lock()
@@ -248,15 +416,16 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 	s := a.session(r)
-	var req struct{ Text string }
-	if s == nil || readJSON(r, &req) != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if s == nil {
+		http.Error(w, "not in lobby", http.StatusUnauthorized)
 		return
 	}
-	text := strings.TrimSpace(req.Text)
-	if len(text) > 300 {
-		text = text[:300]
+	var req struct{ Text string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
 	}
+	text := truncateRunes(strings.TrimSpace(req.Text), 300)
 	if text == "" {
 		return
 	}
@@ -297,8 +466,12 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
 	var req struct{ Game string }
-	if s == nil || readJSON(r, &req) != nil {
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
 		return
 	}
 	g := a.cfg.game(req.Game)
@@ -330,8 +503,12 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleJoinGame(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
 	var req struct{ HostID string }
-	if s == nil || readJSON(r, &req) != nil {
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
 		return
 	}
 	for _, p := range a.lobby.Peers() {
@@ -362,6 +539,12 @@ func (a *App) onLaunch(p Packet, hostIP string) {
 	g := a.cfg.game(p.Game)
 	if g == nil {
 		a.addChat(fmt.Sprintf("* %s started a game this PC doesn't know (%s)", p.Name, p.Game))
+		return
+	}
+	a.mu.Lock()
+	busy := a.inGame
+	a.mu.Unlock()
+	if busy {
 		return
 	}
 	a.addChat(fmt.Sprintf("* %s started %s for everyone", p.Name, g.Name))
@@ -513,6 +696,7 @@ func lobbyURLs(port int) []string {
 // ImportSteamData copies game data from the player's own Steam library for
 // any game that is missing it, and posts what happened in the chat.
 func (a *App) ImportSteamData() {
+	copied := false
 	for i := range a.cfg.Games {
 		g := &a.cfg.Games[i]
 		if g.Steam == nil || !g.missingData() {
@@ -523,7 +707,11 @@ func (a *App) ImportSteamData() {
 		case err != nil:
 			a.addChat("* Could not copy " + g.Name + " files from Steam: " + err.Error())
 		case src != "":
+			copied = true
 			a.addChat("* Copied " + g.Name + " game files from your Steam library (" + src + ")")
 		}
+	}
+	if copied {
+		a.lobby.sendHello()
 	}
 }

@@ -1,8 +1,8 @@
 name: Release
 
-# Builds LANPartyLauncher.exe and attaches LANPartyLauncher.zip to a release.
-# Either publish a release on GitHub (Releases > Draft a new release) and the zip
-# is added to it, or push a tag like v1.0.0 and a release is created for it.
+# Builds LANPartyLauncher.exe and attaches it to a release.
+# Either publish a release on GitHub (Releases > Draft a new release) and the exe
+# is added to it, or push a tag like v1.1.0 and a release is created for it.
 on:
   push:
     tags: ["v*"]
@@ -30,24 +30,16 @@ jobs:
       - name: Build Windows exe
         run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o build/LANPartyLauncher.exe .
 
-      - name: Package
-        run: |
-          PKG=pkg/LANPartyLauncher
-          mkdir -p "$PKG"
-          cp -r dist/. "$PKG/"
-          cp build/LANPartyLauncher.exe "$PKG/"
-          # Windows line endings so the text files read well in Notepad
-          find "$PKG" -name '*.txt' -exec sed -i 's/$/\r/' {} +
-          (cd pkg && zip -r ../LANPartyLauncher.zip LANPartyLauncher)
-
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="Download **LANPartyLauncher.exe** and put it in its own folder on the host PC, where the game files live (or will be added). Run it and type your name. Everyone else on the LAN can open **http://<host-ip>:28080** in a browser and click **Download LANPartyLauncher.exe**, or run the .exe directly. Their launcher finds the host and syncs the game files automatically, checking each file with SHA-256. If a game looks ready but files seem damaged, click **Verify & repair** on that game in the lobby. Players on a Mac, Linux, or phone can open the same address to join the lobby and chat in a browser."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" LANPartyLauncher.zip build/LANPartyLauncher.exe --clobber
+            gh release upload "$GITHUB_REF_NAME" build/LANPartyLauncher.exe --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" LANPartyLauncher.zip build/LANPartyLauncher.exe \
+          gh release create "$GITHUB_REF_NAME" build/LANPartyLauncher.exe \
             --title "LAN Party Launcher $GITHUB_REF_NAME" \
-            --notes "Download **LANPartyLauncher.zip** (includes README.txt and the games folder layout) or grab the standalone **LANPartyLauncher.exe**. Unzip, follow README.txt to add the game files (Quake II and Team Fortress 2fort CTF). Copy the folder to every Windows PC. Mac and other players join the lobby from a browser at the address shown in the lobby."
+            --notes "$NOTES"
