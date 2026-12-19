@@ -43,6 +43,9 @@ func main() {
 		// No WriteTimeout: large LAN game-file downloads can stream for minutes.
 	}
 	go srv.Serve(ln)
+	for _, err := range EnsureGameFolders(cfg.Games) {
+		app.addChat("* Could not set up the games folder: " + err.Error())
+	}
 	go func() {
 		app.ImportSteamData()
 		app.StartSync()
