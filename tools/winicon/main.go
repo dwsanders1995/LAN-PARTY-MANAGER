@@ -22,6 +22,7 @@ import (
 const (
 	rtIcon      = 3
 	rtGroupIcon = 14
+	rtManifest  = 24
 	langEnUS    = 0x0409
 )
 
@@ -32,6 +33,8 @@ type icon struct {
 
 func main() {
 	out := flag.String("o", "rsrc_windows_amd64.syso", "output .syso file")
+	manifestPath := flag.String("manifest", "", "application manifest to embed")
+	icoPath := flag.String("ico", "", "also write the icon as a .ico file")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		log.Fatal("usage: winicon -o out.syso icon.png...")
@@ -52,8 +55,20 @@ func main() {
 		icons = append(icons, icon{cfg.Width, cfg.Height, data})
 	}
 	sort.Slice(icons, func(i, j int) bool { return icons[i].w < icons[j].w })
-	if err := os.WriteFile(*out, buildCOFF(icons), 0o644); err != nil {
+	var manifest []byte
+	if *manifestPath != "" {
+		var err error
+		if manifest, err = os.ReadFile(*manifestPath); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(*out, buildCOFF(icons, manifest), 0o644); err != nil {
 		log.Fatal(err)
+	}
+	if *icoPath != "" {
+		if err := os.WriteFile(*icoPath, icoFile(icons), 0o644); err != nil {
+			log.Fatal(err)
+		}
 	}
 	fmt.Printf("wrote %s with %d icon sizes\n", *out, len(icons))
 }
@@ -83,16 +98,44 @@ func groupIcon(icons []icon) []byte {
 	return b.Bytes()
 }
 
+// icoFile writes the icon sizes as a .ico file with PNG images.
+func icoFile(icons []icon) []byte {
+	var b bytes.Buffer
+	w := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
+	w(uint16(0))
+	w(uint16(1))
+	w(uint16(len(icons)))
+	off := 6 + 16*len(icons)
+	for _, ic := range icons {
+		w(uint8(ic.w % 256))
+		w(uint8(ic.h % 256))
+		w(uint8(0))
+		w(uint8(0))
+		w(uint16(1))
+		w(uint16(32))
+		w(uint32(len(ic.data)))
+		w(uint32(off))
+		off += len(ic.data)
+	}
+	for _, ic := range icons {
+		b.Write(ic.data)
+	}
+	return b.Bytes()
+}
+
 // buildCOFF lays out a .rsrc section (resource directory tree, data entries
 // and data) inside an AMD64 COFF object with one relocation per data entry.
-func buildCOFF(icons []icon) []byte {
+func buildCOFF(icons []icon, manifest []byte) []byte {
 	var leaves []leaf
 	for i, ic := range icons {
 		leaves = append(leaves, leaf{rtIcon, uint32(i + 1), ic.data})
 	}
 	leaves = append(leaves, leaf{rtGroupIcon, 1, groupIcon(icons)})
-
 	types := []uint32{rtIcon, rtGroupIcon}
+	if manifest != nil {
+		leaves = append(leaves, leaf{rtManifest, 1, manifest})
+		types = append(types, rtManifest)
+	}
 	byType := map[uint32][]leaf{}
 	for _, l := range leaves {
 		byType[l.typ] = append(byType[l.typ], l)
