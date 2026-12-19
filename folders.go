@@ -14,6 +14,9 @@ func EnsureGameFolders(games []Game) []error {
 	var errs []error
 	for i := range games {
 		g := &games[i]
+		if g.Browser() {
+			continue
+		}
 		dir := g.dir()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			errs = append(errs, fmt.Errorf("creating %s: %w", dir, err))

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overcharge</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <div id="crosshair"></div>
+  <div id="hitmarker"></div>
+  <div id="vignette"></div>
+  <div id="topbar">
+    <span id="clock">10:00</span>
+    <span id="standing"></span>
+  </div>
+  <ol id="feed"></ol>
+  <div id="center-msg"></div>
+  <div id="pickup-msg"></div>
+  <div id="stats">
+    <div class="stat"><span class="icon hp-icon"></span><b id="hp">100</b></div>
+    <div class="stat"><span class="icon ar-icon"></span><b id="ar">0</b></div>
+  </div>
+  <div id="ammo-box"><span id="wname"></span><b id="ammo">0</b></div>
+  <ol id="weapons"></ol>
+  <ol id="chatlog"></ol>
+  <form id="chatform" hidden><input id="chatinput" maxlength="120" autocomplete="off" placeholder="Say something, Enter to send"></form>
+  <div id="death" hidden>
+    <h2 id="death-title">Fragged</h2>
+    <p>Click to respawn</p>
+  </div>
+</div>
+
+<div id="scoreboard" hidden>
+  <h2 id="sb-title">Scores</h2>
+  <p id="sb-sub"></p>
+  <table>
+    <thead><tr><th></th><th>Player</th><th>Frags</th><th>Deaths</th></tr></thead>
+    <tbody id="sb-rows"></tbody>
+  </table>
+</div>
+
+<div id="menu">
+  <div class="panel">
+    <h1>OVER<span>CHARGE</span></h1>
+    <p class="tag">Free-for-all arena · first to <span id="limit">20</span> frags</p>
+    <label>Name <input id="name" maxlength="15" autocomplete="nickname"></label>
+    <button id="play" class="primary">Play</button>
+    <p id="menu-msg" role="alert"></p>
+    <details>
+      <summary>Settings</summary>
+      <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="6" step="0.1"> <output id="sens-v"></output></label>
+      <label>Field of view <input id="fov" type="range" min="80" max="120" step="1"> <output id="fov-v"></output></label>
+      <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"> <output id="vol-v"></output></label>
+      <label class="check"><input id="invert" type="checkbox"> Invert mouse</label>
+      <button id="fullscreen" type="button">Toggle fullscreen</button>
+    </details>
+    <div class="keys">
+      <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span>
+      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>5</kbd> / wheel weapons</span>
+      <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
+    </div>
+    <p class="hint">Strafe-jump: hold a strafe key and turn the mouse the same way while hopping to build speed.</p>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>

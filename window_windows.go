@@ -17,13 +17,7 @@ func openWindow(url string) *exec.Cmd {
 		profileName = "LANPartyClient-window"
 	}
 	profile := filepath.Join(os.TempDir(), profileName)
-	for _, browser := range []string{
-		filepath.Join(os.Getenv("ProgramFiles(x86)"), `Microsoft\Edge\Application\msedge.exe`),
-		filepath.Join(os.Getenv("ProgramFiles"), `Microsoft\Edge\Application\msedge.exe`),
-		filepath.Join(os.Getenv("ProgramFiles"), `Google\Chrome\Application\chrome.exe`),
-		filepath.Join(os.Getenv("ProgramFiles(x86)"), `Google\Chrome\Application\chrome.exe`),
-		filepath.Join(os.Getenv("LocalAppData"), `Google\Chrome\Application\chrome.exe`),
-	} {
+	for _, browser := range browserPaths() {
 		if _, err := os.Stat(browser); err != nil {
 			continue
 		}
@@ -38,6 +32,39 @@ func openWindow(url string) *exec.Cmd {
 	}
 	exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 	return nil
+}
+
+// openGameWindow opens a browser game in its own fullscreen Edge (or Chrome)
+// app window. It uses a separate browser profile from the lobby window, so
+// the window gets its own process and closing it ends the game. It returns
+// nil when it fell back to the default browser.
+func openGameWindow(url string) *exec.Cmd {
+	profile := filepath.Join(os.TempDir(), "LANPartyLauncher-game")
+	for _, browser := range browserPaths() {
+		if _, err := os.Stat(browser); err != nil {
+			continue
+		}
+		cmd := exec.Command(browser, "--app="+url, "--user-data-dir="+profile,
+			"--start-fullscreen", "--no-first-run", "--no-default-browser-check",
+			"--autoplay-policy=no-user-gesture-required",
+			"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+			"--disable-backgrounding-occluded-windows")
+		if cmd.Start() == nil {
+			return cmd
+		}
+	}
+	exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	return nil
+}
+
+func browserPaths() []string {
+	return []string{
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), `Microsoft\Edge\Application\msedge.exe`),
+		filepath.Join(os.Getenv("ProgramFiles"), `Microsoft\Edge\Application\msedge.exe`),
+		filepath.Join(os.Getenv("ProgramFiles"), `Google\Chrome\Application\chrome.exe`),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), `Google\Chrome\Application\chrome.exe`),
+		filepath.Join(os.Getenv("LocalAppData"), `Google\Chrome\Application\chrome.exe`),
+	}
 }
 
 func fatal(msg string) {

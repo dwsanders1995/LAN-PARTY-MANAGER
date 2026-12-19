@@ -23,6 +23,12 @@ func openWindow(url string) *exec.Cmd {
 	return nil
 }
 
+// openGameWindow opens a browser game in the default browser.
+func openGameWindow(url string) *exec.Cmd {
+	openWindow(url)
+	return nil
+}
+
 func fatal(msg string) {
 	fmt.Fprintln(os.Stderr, msg)
 	os.Exit(1)

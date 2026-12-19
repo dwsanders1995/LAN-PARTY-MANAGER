@@ -6,6 +6,7 @@ A Windows LAN party launcher split into two purpose-built executables from the s
 - **`LANPartyClient.exe` (Client):** Runs on every other PC. Zero folder setup required—automatically discovers the Host on the LAN, mirrors the Host's game folders into its own local `games\` directory, and launches games when the Host starts a match.
 
 Supported default games:
+- **Overcharge: Arena Free-for-all**, an original arena shooter built into the launcher. It runs in a browser window, so there is nothing to install or sync. See [Overcharge](#overcharge).
 - **Quake III Arena: Free-for-all** on [ioquake3](https://ioquake3.org/), The Longest Yard (q3dm17)
 - **Unreal Tournament: Deathmatch** on the [OldUnreal 469 patch](https://github.com/OldUnreal/UnrealTournamentPatches), Deck16][
 
@@ -42,6 +43,17 @@ Players on a Mac, Linux, or phone can open the Host's address to join the lobby 
   - Preserves local runtime/user files (`*.ini`, `*.cfg`, `*.log`, `q3config*`) during sync so your personal settings aren't overwritten.
   - Uses capped exponential backoff (30s, 1m, 2m, 5m; pauses after 4 failures) with a manual **Retry sync** button and **Verify & repair** against the Host.
 
+## Overcharge
+
+Overcharge is an open-source free-for-all arena shooter made for this launcher, in the style of the classic arena shooters: fast movement, strafe-jumping, launch pads and rocket jumps. Its map (Foundry), weapons, models and sounds are all original; every sound is synthesized in the browser.
+
+- **Starting a match:** On the Host, pick **Overcharge** and press **Start for everyone**. The Host's launcher runs the match server, and every launcher PC opens the game in its own fullscreen browser window. Anyone in the lobby from a browser (Mac, Linux, another Windows PC) gets a **Play in browser** button instead. The match ends when the Host closes their game window.
+- **Rules:** First to 20 frags or 10 minutes, then a new match starts after 12 seconds. Bots fill the match up to 4 players and leave as people join.
+- **Weapons:** 1 Pulse Blaster (start weapon), 2 Scattergun, 3 Havoc Launcher (splash, rocket jumps), 4 Arc Caster (short-range beam), 5 Lance (long-range, high damage). Pickups: health, Overcharge Health (+100, up to 200), armor shards, light and heavy armor, ammo.
+- **Controls:** WASD move, Space jump (hold to keep hopping), mouse aim and fire, 1-5 or the wheel to switch weapons, Tab scores, T chat, Esc menu (sensitivity, field of view, volume, invert mouse, fullscreen).
+- **How it works:** `arena/` holds the Go match server (items, damage, frags, projectiles, bots on a nav graph) and `arena/web/` the [three.js](https://threejs.org/) client (MIT, `arena/web/lib/three-LICENSE.txt`). Each player moves on their own PC with the same movement rules as the server and reports their position 30 times a second; the server decides hits, with lag compensation for hitscan weapons. The game is served at `/arena/` on the lobby port (TCP 28080) over a WebSocket.
+- **Standalone:** `cmd/overcharge` runs the same game without the launcher: `go run ./cmd/overcharge` serves it on port 27970 and opens it in the browser (flags: `-port`, `-bots`, `-frags`, `-minutes`).
+
 ## Players outside your network (over the internet)
 
 Remote players run `LANPartyClient.exe` with their own copy of the game files. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too.
@@ -50,7 +62,7 @@ The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)
 - UDP 27960: Quake III Arena (required for Quake III)
 - UDP 7777-7778: Unreal Tournament (required for Unreal Tournament)
-- TCP 28080: lobby web page (optional, for browser players outside your network)
+- TCP 28080: lobby web page and Overcharge (required for Overcharge, otherwise only for browser players outside your network)
 
 LAN game-file sync is meant for PCs on the same network and is skipped when linked remotely.
 
@@ -58,7 +70,7 @@ LAN game-file sync is meant for PCs on the same network and is skipped when link
 
 `launcher.json` is created next to the .exe on first run. On the Host you can customize game folders (`dir`), start maps, max players, ports, or add new games (any game that accepts a connect-to-IP command line). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP; `{urlname}` replaces spaces with `_` for Unreal URLs.
 
-Ports used: TCP 28080 (lobby page, Client download, LAN game sync), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
+Ports used: TCP 28080 (lobby page, Client download, LAN game sync, Overcharge), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
 
 ## Build
 

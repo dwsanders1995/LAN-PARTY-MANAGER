@@ -191,6 +191,11 @@ function render() {
     : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
   $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
+  // a browser game is running: anyone can open it, and a launcher player
+  // whose game window closed can go back in
+  const playBanner = $("play-banner");
+  playBanner.hidden = !s.play || (native && s.inGame);
+  if (s.play) $("play-link").href = s.play;
 
   if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
@@ -293,6 +298,9 @@ function locateButton(g) {
 }
 
 function renderGameStatus(g, native) {
+  if (g.browser) {
+    return [el("span", { class: "ready-text" }, "Built in · plays in the browser, nothing to install")];
+  }
   if (!native) {
     return [el("span", {}, (g.installed || g.peerAvailable) ? "Ready on launcher PCs" : "Plays on launcher PCs")];
   }

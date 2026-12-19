@@ -11,8 +11,12 @@ import (
 // In argument lists, {name} is replaced with the player's name and
 // {host} with the IP address of the player hosting the game.
 type Game struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind "browser" is a game built into the launcher: the host's launcher
+	// serves it and every player opens it in a browser window. It has no
+	// files, so Dir, ClientExe and the argument lists are unused.
+	Kind      string `json:"kind,omitempty"`
 	Dir       string `json:"dir"`       // folder holding the game, relative to the launcher
 	ClientExe string `json:"clientExe"` // game program, relative to Dir
 	// AltClientExes are other programs that run the game, tried in order when
@@ -61,6 +65,7 @@ func defaultConfig() Config {
 		WebPort:       28080,
 		SetupGuideURL: defaultSetupGuide,
 		Games: []Game{
+			overchargeGame(),
 			{
 				ID:        "quake3",
 				Name:      "Quake III Arena: Free-for-all",
@@ -107,6 +112,16 @@ func defaultConfig() Config {
 	}
 }
 
+// overchargeGame is Overcharge, the arena shooter built into the launcher
+// (see arena/).
+func overchargeGame() Game {
+	return Game{ID: "overcharge", Name: "Overcharge: Arena Free-for-all", Kind: "browser", JoinDelay: 2,
+		SetupHelp: "Built into the launcher. It runs in a browser window, so there is nothing to install."}
+}
+
+// Browser reports whether the game is built in and runs in a browser.
+func (g *Game) Browser() bool { return g.Kind == "browser" }
+
 func exeDir() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -139,6 +154,11 @@ func loadConfigFrom(path string) (Config, error) {
 	if len(cfg.Games) == 0 {
 		cfg.Games = defaultConfig().Games
 	} else {
+		// Overcharge needs no files, so add it to launcher.json files that
+		// predate it.
+		if cfg.game("overcharge") == nil {
+			cfg.Games = append([]Game{overchargeGame()}, cfg.Games...)
+		}
 		// launcher.json from an older version: pick up new ways to find each
 		// built-in game's files without touching the player's own settings.
 		defaults := defaultConfig()
