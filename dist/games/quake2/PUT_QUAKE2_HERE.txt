@@ -1,1 +1,0 @@
-Put yquake2.exe and the baseq2 folder here. See README.txt.

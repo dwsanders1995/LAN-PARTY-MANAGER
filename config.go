@@ -49,38 +49,40 @@ func defaultConfig() Config {
 		WebPort:   28080,
 		Games: []Game{
 			{
-				ID:        "quake2",
-				Name:      "Quake II: Free-for-all",
-				Dir:       `games\quake2`,
-				ClientExe: "yquake2.exe",
-				// Free-for-all deathmatch only: dmflags 0 turns off the model and
-				// skin team modes, and coop is forced off.
-				HostArgs: []string{"+set", "name", "{name}", "+set", "deathmatch", "1",
-					"+set", "coop", "0", "+set", "dmflags", "0", "+set", "maxclients", "16",
-					"+set", "fraglimit", "25", "+map", "q2dm1"},
+				ID:        "quake3",
+				Name:      "Quake III Arena: Free-for-all",
+				Dir:       `games\quake3`,
+				ClientExe: "ioquake3.x86_64.exe",
+				// The host runs a listen server: free-for-all (g_gametype 0) on
+				// The Longest Yard. sv_strictAuth 0 lets players in without a CD key
+				// check, since id's key server is long gone.
+				HostArgs: []string{"+set", "name", "{name}", "+set", "sv_hostname", "{name}",
+					"+set", "g_gametype", "0", "+set", "sv_maxclients", "16", "+set", "fraglimit", "25",
+					"+set", "timelimit", "15", "+set", "sv_strictAuth", "0", "+map", "q3dm17"},
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
-				JoinDelay: 4,
-				DataFiles: []string{`baseq2\pak0.pak`},
-				Steam: &SteamSource{Folder: "Quake 2", Copy: []string{
-					`baseq2\pak0.pak`, `baseq2\pak1.pak`, `baseq2\pak2.pak`, `baseq2\players`}},
-				SetupHelp: "Put Yamagi Quake II (yquake2.exe) in games\\quake2. If you own Quake II on Steam, " +
-					"the launcher copies its files automatically; otherwise copy the baseq2 folder from your own copy next to it.",
+				JoinDelay: 5,
+				DataFiles: []string{`baseq3\pak0.pk3`},
+				Steam: &SteamSource{Folder: "Quake 3 Arena", Copy: []string{
+					`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
+					`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`}},
+				SetupHelp: "Put ioquake3 (ioquake3.x86_64.exe) in games\\quake3 and baseq3\\pak0.pk3 from your own Quake III " +
+					"next to it. If you own Quake III on Steam, the launcher copies its files automatically.",
 			},
 			{
-				ID:        "tf",
-				Name:      "Team Fortress: 2fort CTF",
-				Dir:       `games\quake`,
-				ClientExe: "ezquake.exe",
-				ServerExe: "mvdsv.exe",
-				// Capture the flag on 2fort5 only: samelevel keeps the server on 2fort5
-				// when a round ends instead of rotating to another map.
-				ServerArgs: []string{"-game", "fortress", "+maxclients", "16", "+set", "samelevel", "1",
-					"+set", "timelimit", "30", "+set", "fraglimit", "0", "+map", "2fort5"},
-				HostArgs:  []string{"-game", "fortress", "+name", "{name}", "+connect", "127.0.0.1"},
-				JoinArgs:  []string{"-game", "fortress", "+name", "{name}", "+connect", "{host}"},
-				JoinDelay: 4,
-				SetupHelp: "Put ezquake.exe and mvdsv.exe in games\\quake and the Team Fortress mod in games\\quake\\fortress. " +
-					"If you own Quake on Steam, the launcher copies its id1 files automatically; otherwise copy id1 from your own copy.",
+				ID:        "ut",
+				Name:      "Unreal Tournament: Deathmatch",
+				Dir:       `games\ut`,
+				ClientExe: `System\UnrealTournament.exe`,
+				// The host runs a listen server on Deck16][ and everyone joins it by IP.
+				// Unreal URLs can't hold spaces, so {urlname} has them swapped for _.
+				HostArgs: []string{`DM-Deck16][?Game=Botpack.DeathMatchPlus?Listen?MaxPlayers=16?FragLimit=25?TimeLimit=15?Name={urlname}`},
+				JoinArgs: []string{"{host}?Name={urlname}"},
+				JoinDelay: 8,
+				DataFiles: []string{`Maps\DM-Deck16][.unr`, `Textures\GenFX.utx`},
+				Steam: &SteamSource{Folder: "Unreal Tournament", Copy: []string{
+					"Maps", "Textures", "Sounds", "Music"}},
+				SetupHelp: "Put the OldUnreal UT 469 patch (System\\UnrealTournament.exe) in games\\ut and the Maps, Textures, " +
+					"Sounds and Music folders from your own Unreal Tournament next to it. Owners on Steam get those copied automatically.",
 			},
 		},
 	}

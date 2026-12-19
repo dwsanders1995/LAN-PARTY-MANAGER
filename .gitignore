@@ -1,2 +1,13 @@
 build/
 launcher.json
+bundle/
+# Commercial game data never goes in this repository
+*.iso
+*.pk3
+*.pak
+*.unr
+*.uz
+*.utx
+*.uax
+*.umx
+

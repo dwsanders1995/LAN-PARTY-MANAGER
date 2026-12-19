@@ -9,10 +9,22 @@ import (
 	"time"
 )
 
+// expand fills in {name}, {urlname} (the name with spaces as _, for
+// Unreal-style URLs that end at a space) and {host}.
 func expand(args []string, name, host string) []string {
+	urlName := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ':
+			return '_'
+		case '?', '#', '=':
+			return -1
+		}
+		return r
+	}, name)
 	out := make([]string, len(args))
 	for i, a := range args {
 		a = strings.ReplaceAll(a, "{name}", name)
+		a = strings.ReplaceAll(a, "{urlname}", urlName)
 		out[i] = strings.ReplaceAll(a, "{host}", host)
 	}
 	return out

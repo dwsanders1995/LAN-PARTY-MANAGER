@@ -50,4 +50,4 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" LANPartyLauncher.zip build/LANPartyLauncher.exe \
             --title "LAN Party Launcher $GITHUB_REF_NAME" \
-            --notes "Download **LANPartyLauncher.zip** (includes README.txt and the games folder layout) or grab the standalone **LANPartyLauncher.exe**. Unzip, follow README.txt to add the game files (Quake II and Team Fortress 2fort CTF). Copy the folder to every Windows PC. Mac and other players join the lobby from a browser at the address shown in the lobby."
+            --notes "Download **LANPartyLauncher.zip** (includes README.txt and the games folder layout) or grab the standalone **LANPartyLauncher.exe**. Unzip, follow README.txt to add the game files (Quake III Arena and Unreal Tournament). Copy the folder to every Windows PC. Mac and other players join the lobby from a browser at the address shown in the lobby."

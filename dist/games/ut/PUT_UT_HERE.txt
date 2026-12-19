@@ -1,0 +1,1 @@
+Put the OldUnreal 469 System folder and your Maps, Textures, Sounds and Music folders here. See README.txt.
