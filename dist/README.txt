@@ -88,6 +88,13 @@ in the source repository does all of the above for you.
 The lobby shows "Ready on this PC" under each game once its files are found,
 and a green "Ready" badge next to every player who has the selected game.
 
+REMOVING SOMEONE FROM THE LOBBY
+------------------------------
+On the host PC (the launcher everyone else joins), press "Remove" next to a
+player's name. They're dropped from the lobby and can't come back for 30
+minutes. Players who joined by typing the host's address, and browser
+players, can't remove anyone.
+
 CHANGING THINGS
 ---------------
 launcher.json is created next to the .exe on first run. In it you can change

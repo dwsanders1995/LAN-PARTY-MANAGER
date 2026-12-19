@@ -18,7 +18,7 @@ const magic = "LANLOBBY1"
 // Packet is the single message type broadcast between launchers on the LAN.
 type Packet struct {
 	Magic      string       `json:"m"`
-	Kind       string       `json:"k"` // "hello", "chat", "launch", "bye"
+	Kind       string       `json:"k"` // "hello", "chat", "launch", "kick", "bye"
 	From       string       `json:"f"` // sender id
 	Name       string       `json:"n"`
 	Host       string       `json:"h,omitempty"` // hello: id of the game this launcher is hosting, if any
@@ -26,6 +26,9 @@ type Packet struct {
 	ReadyGames []string     `json:"r,omitempty"` // hello: game IDs ready on this launcher
 	Syncing    string       `json:"s,omitempty"` // hello: game ID currently syncing on this launcher, if any
 	Players    []PlayerInfo `json:"p,omitempty"` // hello: everyone in the lobby through this launcher
+	Linked     bool         `json:"l,omitempty"` // hello: this launcher joined another lobby by address, so it is not a host
+	Target     string       `json:"x,omitempty"` // kick: id of the launcher whose player is removed
+	Player     string       `json:"y,omitempty"` // kick: name of a browser player on Target; empty removes the PC's player
 	Text       string       `json:"t,omitempty"` // chat text
 	Game       string       `json:"g,omitempty"` // launch: game id
 	MsgID      string       `json:"i,omitempty"` // chat and launch: id used to drop duplicates
@@ -50,8 +53,12 @@ type Peer struct {
 	ReadyGames []string
 	Syncing    string
 	Players    []PlayerInfo
+	Linked     bool // joined this lobby by address from outside the LAN
 	LastSeen   time.Time
 }
+
+// KickBan is how long a removed launcher is ignored by the lobby.
+const KickBan = 30 * time.Minute
 
 // HasReadyGame reports whether this peer advertises gameID as ready.
 func (p Peer) HasReadyGame(gameID string) bool {
@@ -80,13 +87,15 @@ type Lobby struct {
 	seen    map[string]time.Time
 	remote  *net.UDPAddr         // lobby address this player linked to, if any
 	links   map[string]time.Time // launchers outside the LAN that talk to us, by "ip:port"
+	bans    map[string]time.Time // removed launchers, by "id:<id>" and "ip:<ip>", until the time given
 
-	LocalPlayers  func() []PlayerInfo                                         // who is in the lobby through this launcher
-	LocalSyncInfo func() (webPort int, readyGames []string, syncing string)   // sync status advertised in hello packets
+	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
+	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
 
 	OnChange func()                        // player list changed
 	OnChat   func(line string)             // chat line received
 	OnLaunch func(p Packet, hostIP string) // someone started a game for everyone
+	OnKicked func(player, by string)       // a host removed this PC's player (player "") or a browser player here
 }
 
 func newID() string {
@@ -204,9 +213,66 @@ func (l *Lobby) Launch(gameID string) {
 	}()
 }
 
+// Linked reports whether this launcher joined another lobby by address.
+// Only launchers that are not linked count as hosts and can remove players.
+func (l *Lobby) Linked() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.remote != nil
+}
+
+// Kick removes a player from the lobby: the PC player of launcher targetID
+// (player "") or the browser player called player on that launcher. When the
+// PC player is removed, this launcher ignores that launcher for KickBan, and
+// so does every other launcher that hears the order.
+func (l *Lobby) Kick(targetID, player string) {
+	if player == "" {
+		l.banPeer(targetID)
+	}
+	id := newID()
+	l.markSeen(id)
+	go func() {
+		for i := 0; i < 3; i++ {
+			l.send(Packet{Kind: "kick", Target: targetID, Player: player, MsgID: id})
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
+}
+
+// banPeer ignores a launcher (by id and address) for KickBan and drops it
+// from the player list.
+func (l *Lobby) banPeer(id string) {
+	l.mu.Lock()
+	if l.bans == nil {
+		l.bans = map[string]time.Time{}
+	}
+	until := time.Now().Add(KickBan)
+	l.bans["id:"+id] = until
+	if p, ok := l.peers[id]; ok {
+		if p.IP != "" {
+			l.bans["ip:"+p.IP] = until
+			for k := range l.links {
+				if host, _, err := net.SplitHostPort(k); err == nil && host == p.IP {
+					delete(l.links, k)
+				}
+			}
+		}
+		delete(l.peers, id)
+	}
+	l.mu.Unlock()
+	l.changed()
+}
+
+func (l *Lobby) banned(id, ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	return now.Before(l.bans["id:"+id]) || (ip != "" && now.Before(l.bans["ip:"+ip]))
+}
+
 func (l *Lobby) sendHello() {
 	l.mu.Lock()
-	p := Packet{Kind: "hello", Host: l.hosting}
+	p := Packet{Kind: "hello", Host: l.hosting, Linked: l.remote != nil}
 	l.mu.Unlock()
 	if l.LocalPlayers != nil {
 		p.Players = l.LocalPlayers()
@@ -310,6 +376,8 @@ func sanitizePacket(p *Packet) {
 	p.Host = truncateRunes(strings.TrimSpace(p.Host), 64)
 	p.Game = truncateRunes(strings.TrimSpace(p.Game), 64)
 	p.Syncing = truncateRunes(strings.TrimSpace(p.Syncing), 64)
+	p.Target = truncateRunes(strings.TrimSpace(p.Target), 64)
+	p.Player = cleanName(p.Player)
 	if p.WebPort < 0 || p.WebPort > 65535 {
 		p.WebPort = 0
 	}
@@ -360,14 +428,19 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 	ip := addr.IP.String()
 	if p.Origin != "" {
 		ip = p.Origin // relayed by a host: use the original sender's address
-	} else {
+	}
+	if l.banned(p.From, ip) || l.banned("", addr.IP.String()) {
+		return // removed from the lobby by a host: neither heard nor relayed
+	}
+	if p.Origin == "" {
 		fromLink := !isLocalAddr(addr.IP)
 		if fromLink {
 			l.mu.Lock()
 			l.links[addr.String()] = time.Now()
 			l.mu.Unlock()
 		}
-		if l.hasLinks() && (p.Kind != "chat" && p.Kind != "launch" || !l.wasSeen(p.MsgID)) {
+		once := p.Kind == "chat" || p.Kind == "launch" || p.Kind == "kick"
+		if l.hasLinks() && (!once || !l.wasSeen(p.MsgID)) {
 			l.relay(p, addr, fromLink)
 		}
 	}
@@ -411,6 +484,29 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 		if l.markSeen(p.MsgID) && l.OnLaunch != nil {
 			l.OnLaunch(p, ip)
 		}
+	case "kick":
+		// Only a host can remove players: a known active peer at its registered
+		// address that has not itself joined by address from outside.
+		l.mu.Lock()
+		peer, ok := l.peers[p.From]
+		host := ok && peer.IP == ip && time.Since(peer.LastSeen) <= 5*time.Second && !peer.Linked
+		by := ""
+		if host {
+			by = peer.Name
+		}
+		l.mu.Unlock()
+		if !host || p.Target == "" || !l.markSeen(p.MsgID) {
+			return
+		}
+		if p.Target == l.ID {
+			if l.OnKicked != nil {
+				l.OnKicked(p.Player, by)
+			}
+			return
+		}
+		if p.Player == "" {
+			l.banPeer(p.Target)
+		}
 	}
 }
 
@@ -423,6 +519,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 	}
 	changed := !ok || peer.Name != p.Name || peer.IP != ip ||
 		(p.Kind == "hello" && (peer.Hosting != p.Host ||
+			peer.Linked != p.Linked ||
 			peer.WebPort != p.WebPort ||
 			peer.Syncing != p.Syncing ||
 			!reflect.DeepEqual(peer.ReadyGames, p.ReadyGames) ||
@@ -430,6 +527,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 	peer.Name, peer.IP, peer.LastSeen = p.Name, ip, time.Now()
 	if p.Kind == "hello" {
 		peer.Hosting = p.Host
+		peer.Linked = p.Linked
 		peer.WebPort = p.WebPort
 		peer.ReadyGames = p.ReadyGames
 		peer.Syncing = p.Syncing
@@ -458,6 +556,11 @@ func (l *Lobby) expirePeers() {
 	for k, t := range l.links {
 		if time.Since(t) > 15*time.Second {
 			delete(l.links, k)
+		}
+	}
+	for k, until := range l.bans {
+		if time.Now().After(until) {
+			delete(l.bans, k)
 		}
 	}
 	l.mu.Unlock()

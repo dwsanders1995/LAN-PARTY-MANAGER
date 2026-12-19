@@ -28,6 +28,7 @@ type session struct {
 	token    string
 	name     string
 	native   bool // opened on this PC, so it can start games installed here
+	ip       string
 	lastSeen time.Time
 }
 
@@ -52,18 +53,25 @@ type App struct {
 	status   string // what this PC is doing, shown on its lobby page
 	gameName string // game running on this PC, if any
 
+	kickedPages map[string]string    // token of a removed lobby page -> message it shows
+	webBans     map[string]time.Time // browser players removed by this PC's host, by IP
+	kickedUntil time.Time            // a host removed this PC's player; it can't rejoin before then
+	kickedBy    string
+
 	saveCfg func(Config) error
 	onQuit  func() // called when this PC's player leaves the lobby
 }
 
 func NewApp(cfg Config, lobby *Lobby, port int) *App {
 	a := &App{
-		cfg:      cfg,
-		lobby:    lobby,
-		port:     port,
-		sessions: map[string]*session{},
-		status:   "Waiting in the lobby.",
-		saveCfg:  saveConfig,
+		cfg:         cfg,
+		lobby:       lobby,
+		port:        port,
+		sessions:    map[string]*session{},
+		status:      "Waiting in the lobby.",
+		saveCfg:     saveConfig,
+		kickedPages: map[string]string{},
+		webBans:     map[string]time.Time{},
 	}
 	a.sync = NewSyncManager(cfg.Games, a.onSyncUpdate)
 	lobby.LocalPlayers = a.localPlayers
@@ -73,6 +81,7 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 	lobby.OnChange = a.sync.Notify
 	lobby.OnChat = func(line string) { a.addChat(line) }
 	lobby.OnLaunch = a.onLaunch
+	lobby.OnKicked = a.onKicked
 	return a
 }
 
@@ -107,6 +116,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/start", a.handleStart)
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
+	mux.HandleFunc("POST /api/kick", a.handleKick)
 	mux.HandleFunc("POST /api/sync", a.handleSync)
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
@@ -259,13 +269,27 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := strings.TrimSpace(req.Address)
+	ip := remoteIP(r)
+	a.mu.Lock()
+	kickedUntil, kickedBy := a.kickedUntil, a.kickedBy
+	webBanned := !isLoopback(r) && time.Now().Before(a.webBans[ip])
+	a.mu.Unlock()
+	if isLoopback(r) && time.Now().Before(kickedUntil) {
+		http.Error(w, fmt.Sprintf("%s removed you from the lobby. You can rejoin in %d minutes.",
+			kickedBy, int(time.Until(kickedUntil).Minutes())+1), http.StatusForbidden)
+		return
+	}
+	if webBanned {
+		http.Error(w, "The host removed you from this lobby. Try again later.", http.StatusForbidden)
+		return
+	}
 	if isLoopback(r) {
 		if err := a.lobby.SetRemote(address); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
-	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
+	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), ip: ip, lastSeen: time.Now()}
 	a.mu.Lock()
 	if s.native {
 		// Enforce a single native session per PC so repeated local joins
@@ -309,6 +333,114 @@ func (a *App) handleLeave(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// handleKick lets the host (the player at a launcher PC that did not join
+// another lobby by address) remove someone from the lobby.
+func (a *App) handleKick(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	var req struct{ Key string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if a.lobby.Linked() {
+		apiError(w, "Only the host can remove players. You joined this lobby by address.")
+		return
+	}
+	parts := strings.Split(req.Key, "\x00")
+	switch {
+	case len(parts) == 2 && parts[0] == "local":
+		if !a.removeWebPlayer(parts[1], s.name) {
+			apiError(w, "That player already left.")
+			return
+		}
+	case len(parts) == 3 && parts[0] == "peer":
+		var target *Peer
+		for _, p := range a.lobby.Peers() {
+			if p.ID == parts[1] {
+				target = &p
+				break
+			}
+		}
+		name := parts[2]
+		if target == nil || (name == "" && len(target.Players) == 0) {
+			apiError(w, "That player already left.")
+			return
+		}
+		if name == "" {
+			name = target.Players[0].Name
+		}
+		a.lobby.Kick(target.ID, parts[2])
+		a.announce(fmt.Sprintf("* %s removed %s from the lobby", s.name, name))
+	default:
+		apiError(w, "Unknown player.")
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// removeWebPlayer drops a browser player on this launcher, keeps them out
+// for KickBan, and tells their page why. It reports whether they were here.
+func (a *App) removeWebPlayer(name, by string) bool {
+	a.mu.Lock()
+	found := false
+	for tok, sess := range a.sessions {
+		if sess.native || sess.name != name {
+			continue
+		}
+		delete(a.sessions, tok)
+		a.kickedPages[tok] = by + " removed you from the lobby."
+		if sess.ip != "" {
+			a.webBans[sess.ip] = time.Now().Add(KickBan)
+		}
+		found = true
+	}
+	a.mu.Unlock()
+	if found {
+		a.announce(fmt.Sprintf("* %s removed %s from the lobby", by, name))
+	}
+	return found
+}
+
+// onKicked runs when a host removes this PC's player (player "") or one of
+// the browser players on this launcher.
+func (a *App) onKicked(player, by string) {
+	if player != "" {
+		a.mu.Lock()
+		for tok, sess := range a.sessions {
+			if !sess.native && sess.name == player {
+				delete(a.sessions, tok)
+				a.kickedPages[tok] = by + " removed you from the lobby."
+				if sess.ip != "" {
+					a.webBans[sess.ip] = time.Now().Add(KickBan)
+				}
+			}
+		}
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Lock()
+	for tok := range a.sessions {
+		delete(a.sessions, tok)
+		a.kickedPages[tok] = by + " removed you from the lobby."
+	}
+	a.kickedUntil = time.Now().Add(KickBan)
+	a.kickedBy = by
+	a.mu.Unlock()
+	a.lobby.SetRemote("")
+	a.addChat("* " + by + " removed you from the lobby")
+}
+
 type playerView struct {
 	Name       string   `json:"name"`
 	Status     string   `json:"status"`
@@ -319,6 +451,7 @@ type playerView struct {
 	HostGame   string   `json:"hostGame,omitempty"`
 	ReadyGames []string `json:"readyGames,omitempty"`
 	Syncing    string   `json:"syncing,omitempty"`
+	KickKey    string   `json:"kickKey,omitempty"` // what /api/kick needs to remove this player
 }
 
 type gameView struct {
@@ -333,7 +466,13 @@ type gameView struct {
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	s := a.session(r)
 	if s == nil {
-		http.Error(w, "not in lobby", http.StatusUnauthorized)
+		a.mu.Lock()
+		msg, kicked := a.kickedPages[r.Header.Get("X-Token")]
+		a.mu.Unlock()
+		if !kicked {
+			msg = "not in lobby"
+		}
+		http.Error(w, msg, http.StatusUnauthorized)
 		return
 	}
 	var since int
@@ -348,6 +487,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname()}
 		if p.Web {
 			v.Where = "browser via " + hostname()
+			v.KickKey = "local\x00" + p.Name
 		} else {
 			v.ReadyGames = localReady
 			v.Syncing = localSyncing
@@ -367,7 +507,11 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP}
 			if p.Web {
 				v.Where = "browser via " + peer.IP
+				v.KickKey = "peer\x00" + peer.ID + "\x00" + p.Name
 			} else {
+				if i == 0 {
+					v.KickKey = "peer\x00" + peer.ID + "\x00"
+				}
 				v.ReadyGames = peer.ReadyGames
 				v.Syncing = peer.Syncing
 			}
@@ -392,6 +536,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	canKick := s.native && !a.lobby.Linked()
 	a.mu.Lock()
 	var chat []chatLine
 	for _, c := range a.chat {
@@ -400,7 +545,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state := map[string]any{
-		"me":      map[string]any{"name": s.name, "native": s.native},
+		"me":      map[string]any{"name": s.name, "native": s.native, "canKick": canKick},
 		"players": players,
 		"chat":    chat,
 		"games":   games,
