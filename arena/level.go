@@ -5,12 +5,12 @@ import "math"
 // Vec is a 3D vector. Y is up. One unit is about one meter.
 type Vec struct{ X, Y, Z float64 }
 
-func (a Vec) Add(b Vec) Vec         { return Vec{a.X + b.X, a.Y + b.Y, a.Z + b.Z} }
-func (a Vec) Sub(b Vec) Vec         { return Vec{a.X - b.X, a.Y - b.Y, a.Z - b.Z} }
-func (a Vec) Mul(s float64) Vec     { return Vec{a.X * s, a.Y * s, a.Z * s} }
-func (a Vec) Dot(b Vec) float64     { return a.X*b.X + a.Y*b.Y + a.Z*b.Z }
-func (a Vec) Len() float64          { return math.Sqrt(a.Dot(a)) }
-func (a Vec) Dist(b Vec) float64    { return a.Sub(b).Len() }
+func (a Vec) Add(b Vec) Vec          { return Vec{a.X + b.X, a.Y + b.Y, a.Z + b.Z} }
+func (a Vec) Sub(b Vec) Vec          { return Vec{a.X - b.X, a.Y - b.Y, a.Z - b.Z} }
+func (a Vec) Mul(s float64) Vec      { return Vec{a.X * s, a.Y * s, a.Z * s} }
+func (a Vec) Dot(b Vec) float64      { return a.X*b.X + a.Y*b.Y + a.Z*b.Z }
+func (a Vec) Len() float64           { return math.Sqrt(a.Dot(a)) }
+func (a Vec) Dist(b Vec) float64     { return a.Sub(b).Len() }
 func (a Vec) FlatDist(b Vec) float64 { return math.Hypot(a.X-b.X, a.Z-b.Z) }
 func (a Vec) Norm() Vec {
 	l := a.Len()
