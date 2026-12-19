@@ -42,6 +42,34 @@ func TestKickFromHostRemovesThisPC(t *testing.T) {
 	}
 }
 
+func TestLinkedLauncherCantStartGames(t *testing.T) {
+	l := newTestLobby("Host")
+	launches := 0
+	l.OnLaunch = func(Packet, string) { launches++ }
+	sendPacket(l, Packet{Kind: "hello", From: "remote", Name: "Friend", Linked: true}, "107.214.11.45")
+	sendPacket(l, Packet{Kind: "launch", From: "remote", Game: "quake3", MsgID: "l1"}, "107.214.11.45")
+	if launches != 0 {
+		t.Fatal("followed a launch order from a launcher that joined by address")
+	}
+	sendPacket(l, Packet{Kind: "hello", From: "lan", Name: "Kole"}, "192.168.0.40")
+	sendPacket(l, Packet{Kind: "launch", From: "lan", Game: "quake3", MsgID: "l2"}, "192.168.0.40")
+	if launches != 1 {
+		t.Fatal("ignored a launch order from the host's side")
+	}
+
+	app := newTestApp(t, []Game{{ID: "quake3", Name: "Quake III", Dir: t.TempDir()}})
+	h := app.Handler()
+	rec := postJSON(t, h, "/api/join", "", `{"Name":"Friend"}`, "127.0.0.1:5000")
+	var out struct{ Token string }
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	app.lobby.mu.Lock()
+	app.lobby.remote = &net.UDPAddr{IP: net.ParseIP("99.27.90.49"), Port: 28999}
+	app.lobby.mu.Unlock()
+	if rec := postJSON(t, h, "/api/start", out.Token, `{"Game":"quake3"}`, "127.0.0.1:5000"); !strings.Contains(rec.Body.String(), "host starts the games") {
+		t.Fatalf("start from a linked launcher = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestKickDoesNotBlockOtherLauncher(t *testing.T) {
 	l := newTestLobby("Bystander")
 	sendPacket(l, Packet{Kind: "hello", From: "host", Name: "Dalton"}, "192.168.0.33")

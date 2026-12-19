@@ -162,7 +162,7 @@ function render() {
     renderPlayers(s.players, native, s.inGame);
   }
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame)) {
+  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost)) {
     renderGames(s.games, native, s.inGame);
   }
 
@@ -345,10 +345,13 @@ function renderGames(games, native, inGame) {
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
-  btn.disabled = !native || inGame || !selectedGame;
+  const canHost = !state || state.me.canHost !== false;
+  btn.disabled = !native || !canHost || inGame || !selectedGame;
   $("start-note").textContent = !native
     ? "Games start from PCs running the launcher. Download the launcher above to play."
-    : inGame ? "A game is running on this PC." : "You host the game. Everyone in the lobby joins you.";
+    : inGame ? "A game is running on this PC."
+    : !canHost ? "The host starts the games. When they press Start for everyone, your game opens and joins theirs."
+    : "You host the game. Everyone in the lobby joins you.";
 }
 
 async function act(path, body) {
