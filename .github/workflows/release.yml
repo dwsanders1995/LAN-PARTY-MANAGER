@@ -40,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="**Host PC:** Download **LANPartyHost.exe**, put it in its own folder, run it, and point each game at your game folder (or place files in `games\`). Everyone else on the LAN can open **http://<host-ip>:28080** in a browser and click **Download LANPartyClient.exe** (or download **LANPartyClient.exe** directly from this release). Clients automatically find the Host on the LAN, mirror the Host's game folders into their own `games\` directory (while preserving local `.ini`/`.cfg`/`.log` files), verify SHA-256 hashes, and join when the Host clicks **Start for everyone**."
+          NOTES="**Host PC:** Download **LANPartyHost.exe**, put it in its own folder, run it, and point each game at your game folder (or place files in \`games\\\`). Everyone else on the LAN can open **http://<host-ip>:28080** in a browser and click **Download LANPartyClient.exe** (or download **LANPartyClient.exe** directly from this release). Clients automatically find the Host on the LAN, mirror the Host's game folders into their own \`games\\\` directory (while preserving local \`.ini\`/\`.cfg\`/\`.log\` files), verify SHA-256 hashes, and join when the Host clicks **Start for everyone**."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" build/LANPartyHost.exe build/LANPartyClient.exe --clobber
             gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
