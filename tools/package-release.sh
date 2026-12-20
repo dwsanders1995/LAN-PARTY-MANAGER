@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Builds the release folder layout and zip:
+#
+#   LAN LAUNCHER V1.6.1/
+#     README.txt
+#     LAUNCHER/   LANPartyHost.exe, LANPartyClient.exe, Overcharge.exe
+#     GAMES/      one folder per game, each with a note saying what goes in it
+#
+# Usage: tools/package-release.sh <version> <folder with the exes> <output zip>
+set -euo pipefail
+version="$1"; bin="$2"; out="$3"
+name="LAN LAUNCHER ${version^^}"
+work="$(mktemp -d)"
+root="$work/$name"
+mkdir -p "$root/LAUNCHER" "$root/GAMES"
+cp "$bin/LANPartyHost.exe" "$bin/LANPartyClient.exe" "$root/LAUNCHER/"
+[ -f "$bin/Overcharge.exe" ] && cp "$bin/Overcharge.exe" "$root/LAUNCHER/"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+sed "s/{VERSION}/${version^^}/g" "$here/dist/README.txt" | sed 's/$/\r/' > "$root/README.txt"
+
+note() { # folder, game, what goes in it
+  printf 'Put %s in this folder.\r\n\r\n%s\r\n\r\nThe launcher checks this folder on its own every 15 seconds, or press "Scan and verify" in the lobby.\r\n' "$2" "$3" > "$root/GAMES/$1/PUT_GAME_HERE.txt"
+}
+for d in BURNOUT_3 COD_2 COD_4 DIABLO_2 HALO NFSU2 QUAKE_3 TWISTED_METAL_BLACK; do mkdir -p "$root/GAMES/$d"; done
+note BURNOUT_3 "Burnout 3: Takedown" "An emulator (PCSX2: pcsx2-qt.exe) and your own disc image (.iso or .chd). The launcher opens the emulator with the disc image it finds here."
+note COD_2 "Call of Duty 2" "Your Call of Duty 2 install folder, with CoD2MP_s.exe (it can be in a subfolder)."
+note COD_4 "Call of Duty 4: Modern Warfare" "Your Call of Duty 4 install folder, with iw3mp.exe (it can be in a subfolder)."
+note DIABLO_2 "Diablo II" "Your Diablo II install folder, with Game.exe or Diablo II.exe."
+note HALO "Halo: Combat Evolved" "Your Halo PC or Halo Custom Edition install folder, with halo.exe or haloce.exe."
+note NFSU2 "Need for Speed: Underground 2" "Your Need for Speed Underground 2 install folder, with speed2.exe."
+note QUAKE_3 "Quake III Arena" "ioquake3.x86_64.exe (or quake3.exe) and the baseq3 folder with pak0.pk3."
+note TWISTED_METAL_BLACK "Twisted Metal: Black" "An emulator (PCSX2: pcsx2-qt.exe) and your own disc image (.iso or .chd). The launcher opens the emulator with the disc image it finds here."
+
+rm -f "$out"
+out_abs="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
+(cd "$work" && zip -qr -X "$out_abs" "$name")
+rm -rf "$work"
+echo "wrote $out"

@@ -10,27 +10,42 @@
 <canvas id="view"></canvas>
 
 <div id="hud" hidden>
-  <div id="crosshair"></div>
-  <div id="hitmarker"></div>
-  <div id="vignette"></div>
-  <div id="topbar">
-    <span id="clock">10:00</span>
-    <span id="standing"></span>
-  </div>
+  <div id="huds"></div>
+  <div id="topbar"><span id="clock">10:00</span></div>
   <ol id="feed"></ol>
-  <div id="center-msg"></div>
-  <div id="pickup-msg"></div>
-  <div id="stats">
-    <div class="stat"><span class="icon hp-icon"></span><b id="hp">100</b></div>
-    <div class="stat"><span class="icon ar-icon"></span><b id="ar">0</b></div>
-  </div>
-  <div id="ammo-box"><span id="wname"></span><b id="ammo">0</b></div>
-  <ol id="weapons"></ol>
   <ol id="chatlog"></ol>
   <form id="chatform" hidden><input id="chatinput" maxlength="120" autocomplete="off" placeholder="Say something, Enter to send"></form>
-  <div id="death" hidden>
-    <h2 id="death-title">Fragged</h2>
-    <p>Click to respawn</p>
+</div>
+
+<template id="hud-tpl">
+  <div class="phud">
+    <div class="crosshair"></div>
+    <div class="hitmarker"></div>
+    <div class="vignette"></div>
+    <div class="pname"></div>
+    <div class="standing"></div>
+    <div class="center-msg"></div>
+    <div class="pickup-msg"></div>
+    <div class="stats">
+      <div class="stat"><span class="icon hp-icon"></span><b class="hp">100</b></div>
+      <div class="stat"><span class="icon ar-icon"></span><b class="ar">0</b></div>
+    </div>
+    <div class="ammo-box"><span class="wname"></span><b class="ammo">0</b></div>
+    <ol class="weapons"></ol>
+    <div class="death" hidden>
+      <h2 class="death-title">Fragged</h2>
+      <p class="death-hint">Click to respawn</p>
+    </div>
+    <div class="idle" hidden>Click to keep playing · Esc for the menu</div>
+  </div>
+</template>
+
+<div id="ended" hidden>
+  <div class="panel">
+    <h1>GAME <span>OVER</span></h1>
+    <p id="ended-msg" class="ended-msg">The host ended the game.</p>
+    <p class="hint">Everyone has been sent back to the lobby. You can close this window.</p>
+    <button id="ended-close" type="button">Close window</button>
   </div>
 </div>
 
@@ -47,10 +62,15 @@
   <div class="panel">
     <h1>OVER<span>CHARGE</span></h1>
     <p class="tag">Free-for-all arena · first to <span id="limit">20</span> frags</p>
-    <label>Name <input id="name" maxlength="15" autocomplete="nickname"></label>
+    <label id="name-row">Name <input id="name" maxlength="15" autocomplete="nickname"></label>
+    <div id="players-box" class="players-box" hidden>
+      <p class="hint">Players on this PC</p>
+      <ol id="players-list"></ol>
+    </div>
     <button id="play" class="primary">Play</button>
     <p id="menu-msg" role="alert"></p>
     <div id="host-box" class="host-box" hidden>
+      <p class="host-title">Host settings <span>apply to everyone</span></p>
       <label>Bots
         <select id="bots">
           <option value="0">No bots</option>
@@ -60,20 +80,71 @@
           <option value="8">Fill up to 8 players</option>
         </select>
       </label>
-      <p class="hint">Only the host sees this. Bots leave as people join, and come back to fill empty slots.</p>
+      <details id="rules-box" class="rules-box">
+        <summary>Weapons, respawn and health</summary>
+        <label>Start with
+          <select id="r-start">
+            <option value="blaster">Pulse Blaster only</option>
+            <option value="all">Every weapon</option>
+          </select>
+        </label>
+        <div class="checks">
+          <span>Weapons in the arena</span>
+          <label class="check"><input type="checkbox" id="r-w-scatter"> Scattergun</label>
+          <label class="check"><input type="checkbox" id="r-w-havoc"> Havoc Launcher</label>
+          <label class="check"><input type="checkbox" id="r-w-arc"> Arc Caster</label>
+          <label class="check"><input type="checkbox" id="r-w-lance"> Lance</label>
+        </div>
+        <label>Weapon damage
+          <select id="r-damage">
+            <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100% (normal)</option>
+            <option value="1.5">150%</option><option value="2">200%</option><option value="4">One-shot (400%)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="r-ammo"> Infinite ammo</label>
+        <label>Respawn delay
+          <select id="r-respawn">
+            <option value="0">Instant</option><option value="1">1 second (normal)</option><option value="3">3 seconds</option>
+            <option value="5">5 seconds</option><option value="10">10 seconds</option>
+          </select>
+        </label>
+        <label>Starting health
+          <select id="r-health">
+            <option value="25">25</option><option value="50">50</option><option value="100">100 (normal)</option>
+            <option value="150">150</option><option value="200">200</option>
+          </select>
+        </label>
+        <label>Starting armor
+          <select id="r-armor">
+            <option value="0">0 (normal)</option><option value="50">50</option><option value="100">100</option><option value="200">200</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="r-hp-pickups"> Health pickups</label>
+        <label class="check"><input type="checkbox" id="r-ar-pickups"> Armor pickups</label>
+        <button id="r-default" type="button">Back to normal rules</button>
+      </details>
+      <button id="end-game" type="button" class="danger">End game</button>
+      <p class="hint">Only the host sees this. End game sends every player out of the match and back to the lobby.</p>
     </div>
     <details>
       <summary>Settings</summary>
       <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="6" step="0.1"> <output id="sens-v"></output></label>
+      <label>Controller look speed <input id="padsens" type="range" min="0.3" max="3" step="0.1"> <output id="padsens-v"></output></label>
       <label>Field of view <input id="fov" type="range" min="80" max="120" step="1"> <output id="fov-v"></output></label>
       <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"> <output id="vol-v"></output></label>
       <label class="check"><input id="invert" type="checkbox"> Invert mouse</label>
+      <label class="check"><input id="padinvert" type="checkbox"> Invert controller look</label>
       <button id="fullscreen" type="button">Toggle fullscreen</button>
     </details>
     <div class="keys">
       <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span>
       <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>5</kbd> / wheel weapons</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
+    </div>
+    <div class="keys">
+      <span><kbd>Left stick</kbd> move</span><span><kbd>Right stick</kbd> aim</span><span><kbd>RT</kbd>/<kbd>R2</kbd> fire</span>
+      <span><kbd>A</kbd>/<kbd>&#x2715;</kbd> jump</span><span><kbd>LB</kbd> <kbd>RB</kbd> / <kbd>Y</kbd> weapons</span>
+      <span><kbd>View</kbd> scores</span><span><kbd>Menu</kbd>/<kbd>Options</kbd> menu</span>
     </div>
     <p class="hint">Strafe-jump: hold a strafe key and turn the mouse the same way while hopping to build speed.</p>
   </div>
