@@ -48,6 +48,11 @@ func main() {
 		fatal(err.Error())
 	}
 	app := NewApp(cfg, lobby, cfg.WebPort)
+	if app.isHost() {
+		app.boardFile = boardPath()
+		app.board = loadBoard(app.boardFile)
+		sortBoard(app.board)
+	}
 	quit := make(chan struct{}, 1)
 	app.onQuit = func() { quit <- struct{}{} }
 
@@ -68,6 +73,7 @@ func main() {
 	} else {
 		app.StartSync()
 	}
+	go app.WatchGames()
 
 	lobby.Start()
 	go func() {

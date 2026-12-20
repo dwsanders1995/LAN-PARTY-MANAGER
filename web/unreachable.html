@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can't reach the host</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="landing">
+  <div class="card join-card unreachable">
+    <h1>Can't reach the host</h1>
+    <p id="what" class="muted"></p>
+    <ul class="fix-list">
+      <li>On the host PC, allow <b>LANPartyHost.exe</b> through Windows Firewall for <b>Private networks</b> (Windows Security, Firewall, Allow an app).</li>
+      <li>Make sure both PCs are on the same network, and the host's lobby still shows the game running.</li>
+      <li id="remote-tip">Playing over the internet? The host forwards <b>TCP <span class="port"></span></b> on their router to the host PC.</li>
+    </ul>
+    <button id="retry" class="primary" type="button">Try again</button>
+    <p id="retry-msg" class="muted small-text"></p>
+  </div>
+</main>
+<script>
+"use strict";
+const q = new URLSearchParams(location.search);
+const host = q.get("host") || "the host";
+const port = Number(q.get("port")) || 27970;
+document.getElementById("what").textContent =
+  `This PC couldn't connect to the host's game at ${host} on port ${port}, so the game window has nothing to show.`;
+for (const s of document.querySelectorAll(".port")) s.textContent = String(port);
+const to = q.get("to") || "";
+document.getElementById("retry").addEventListener("click", () => {
+  const msg = document.getElementById("retry-msg");
+  if (!/^http:\/\//.test(to)) { location.reload(); return; }
+  msg.textContent = "Trying again...";
+  // any answer at all means the host's game port is reachable now
+  fetch(to, { mode: "no-cors", cache: "no-store" })
+    .then(() => { location.href = to; })
+    .catch(() => { msg.textContent = "Still can't reach it. Check the steps above, then try again."; });
+});
+</script>
+</body>
+</html>

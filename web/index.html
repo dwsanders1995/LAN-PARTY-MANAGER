@@ -10,7 +10,7 @@
 <body>
 <main id="landing" class="landing" hidden>
   <form id="join-form" class="card join-card">
-    <div class="logo" aria-hidden="true"></div>
+    <div class="logo"><svg class="pad-svg" viewBox="0 0 64 40" aria-hidden="true"><path d="M17 2h30c8 0 13 6 15 14l2 12c1 7-5 12-11 8l-7-6H18l-7 6C5 40-1 35 0 28l2-12C4 8 9 2 17 2z" fill="url(#pg)"/><defs><linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cc4ff"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs><path d="M14 15h4v-4h4v4h4v4h-4v4h-4v-4h-4z" fill="#0b1626"/><circle cx="45" cy="13" r="2.6" fill="#0b1626"/><circle cx="51" cy="18" r="2.6" fill="#0b1626"/><circle cx="39" cy="18" r="2.6" fill="#0b1626"/><circle cx="45" cy="23" r="2.6" fill="#0b1626"/></svg></div>
     <h1 id="landing-title">LAN Party</h1>
     <div id="download-banner" class="download-banner" hidden>
       <strong>Playing on a Windows PC?</strong>
@@ -35,13 +35,23 @@
   <header class="topbar">
     <div>
       <div class="title-row">
+        <span class="title-icon"><svg class="pad-svg" viewBox="0 0 64 40" aria-hidden="true"><path d="M17 2h30c8 0 13 6 15 14l2 12c1 7-5 12-11 8l-7-6H18l-7 6C5 40-1 35 0 28l2-12C4 8 9 2 17 2z" fill="url(#pg2)"/><defs><linearGradient id="pg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cc4ff"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs><path d="M14 15h4v-4h4v4h4v4h-4v4h-4v-4h-4z" fill="#0b1626"/><circle cx="45" cy="13" r="2.6" fill="#0b1626"/><circle cx="51" cy="18" r="2.6" fill="#0b1626"/><circle cx="39" cy="18" r="2.6" fill="#0b1626"/><circle cx="45" cy="23" r="2.6" fill="#0b1626"/></svg></span>
         <h1 id="lobby-title">Lobby</h1>
         <span id="role-pill" class="badge" hidden></span>
         <span id="host-status" class="badge" hidden></span>
+        <span id="pad-badge" class="badge pad" hidden></span>
       </div>
       <p class="muted" id="me-line"></p>
     </div>
-    <button id="leave-btn" class="ghost">Leave</button>
+    <div class="top-actions">
+      <div id="ip-box" class="ip-box" hidden>
+        <span class="ip-label">Clients connect to</span>
+        <code id="host-ip"></code>
+        <button id="copy-ip" type="button" class="small">Copy</button>
+        <span id="ip-more" class="ip-more"></span>
+      </div>
+      <button id="leave-btn" class="ghost">Leave</button>
+    </div>
   </header>
 
   <section id="lobby-download-banner" class="card lobby-download" hidden>
@@ -62,10 +72,38 @@
     <a id="play-link" class="btn primary" target="_blank" rel="noopener">Play in browser</a>
   </section>
 
+  <div class="side">
   <section class="card players">
     <h2>Players <span id="player-count" class="pill"></span></h2>
     <ul id="player-list"></ul>
+    <div id="local-box" class="local-box" hidden>
+      <p id="local-hint" class="muted small-text"></p>
+      <form id="local-join" class="local-join" hidden>
+        <label for="local-name" id="local-join-label">New player's name</label>
+        <div class="local-join-row">
+          <input id="local-name" maxlength="15" autocomplete="off" placeholder="Name">
+          <button type="submit" class="small primary" id="local-join-btn">Join</button>
+          <button type="button" class="small subtle" id="local-cancel">Cancel</button>
+        </div>
+      </form>
+      <button id="local-kbm" type="button" class="small subtle" hidden>Add keyboard &amp; mouse player</button>
+    </div>
   </section>
+
+  <section class="card board">
+    <div class="chat-head">
+      <h2>Scoreboard</h2>
+      <button id="board-reset" type="button" class="small subtle" hidden>Reset</button>
+    </div>
+    <ol id="board-list" class="board-list"></ol>
+    <p id="board-empty" class="muted small-text">No wins yet. Overcharge winners are added automatically; the host records the winners of other games.</p>
+    <form id="win-form" class="win-form" hidden>
+      <select id="win-player" aria-label="Winner"></select>
+      <select id="win-game" aria-label="Game"></select>
+      <button type="submit" class="small">Record win</button>
+    </form>
+  </section>
+  </div>
 
   <section class="card chat">
     <div class="chat-head">
@@ -81,7 +119,11 @@
   </section>
 
   <section class="card games">
-    <h2 id="games-heading">Games</h2>
+    <div class="games-head">
+      <h2 id="games-heading">Games</h2>
+      <span id="scan-note" class="muted small-text"></span>
+      <button id="scan-btn" type="button" class="small">Scan and verify</button>
+    </div>
     <div id="game-list" class="game-list"></div>
     <div class="start-row">
       <button id="start-btn" class="primary" hidden>Start for everyone</button>

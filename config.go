@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"lanlauncher/arena"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +24,19 @@ type Game struct {
 	// AltClientExes are other programs that run the game, tried in order when
 	// ClientExe is missing (such as the original quake3.exe from a player's own copy).
 	AltClientExes []string `json:"altClientExes,omitempty"`
-	HostArgs      []string `json:"hostArgs"`   // client arguments for the player who hosts
-	JoinArgs      []string `json:"joinArgs"`   // client arguments for everyone who joins
-	ServerExe     string   `json:"serverExe"`  // optional dedicated server started by the host first
-	ServerArgs    []string `json:"serverArgs"` // arguments for ServerExe
-	JoinDelay     int      `json:"joinDelaySeconds"`
-	SetupHelp     string   `json:"setupHelp"` // shown when the game files are missing
+	// FindAnyExe lets the launcher find the game's program anywhere in its
+	// folder (a few levels down) when none of the named programs is there,
+	// so players can drop their install in as it is.
+	FindAnyExe bool `json:"findAnyExe,omitempty"`
+	// RomExts are disc image types for games played through an emulator:
+	// {rom} in the arguments becomes the first such file in the folder.
+	RomExts    []string `json:"romExts,omitempty"`
+	HostArgs   []string `json:"hostArgs"`   // client arguments for the player who hosts
+	JoinArgs   []string `json:"joinArgs"`   // client arguments for everyone who joins
+	ServerExe  string   `json:"serverExe"`  // optional dedicated server started by the host first
+	ServerArgs []string `json:"serverArgs"` // arguments for ServerExe
+	JoinDelay  int      `json:"joinDelaySeconds"`
+	SetupHelp  string   `json:"setupHelp"` // shown when the game files are missing
 
 	// DataFiles are game data files (relative to Dir) every player needs.
 	DataFiles []string `json:"dataFiles"`
@@ -57,6 +66,9 @@ type Config struct {
 	// OverchargeBots is how many players bots fill an Overcharge match up
 	// to; 0 means no bots. The host can change it from the game's menu.
 	OverchargeBots int `json:"overchargeBots"`
+	// OverchargeRules are the host's match settings (weapons, respawn,
+	// health), changed from the game's Esc menu.
+	OverchargeRules *arena.Rules `json:"overchargeRules,omitempty"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
@@ -75,50 +87,182 @@ func defaultConfig() Config {
 		SetupGuideURL:  defaultSetupGuide,
 		Games: []Game{
 			overchargeGame(),
+			quake3Game(),
 			{
-				ID:        "quake3",
-				Name:      "Quake III Arena: Free-for-all",
-				Dir:       `games\quake3`,
-				ClientExe: "ioquake3.x86_64.exe",
-				// Quake III 1.32 (Steam, GOG, CD) speaks the same network protocol
-				// as ioquake3, so a player's own quake3.exe works too.
-				AltClientExes: []string{"quake3.exe"},
-				// The host runs a listen server: free-for-all (g_gametype 0) on
-				// The Longest Yard. sv_strictAuth 0 lets players in without a CD key
-				// check, since id's key server is long gone.
-				HostArgs: []string{"+set", "name", "{name}", "+set", "sv_hostname", "{name}",
-					"+set", "g_gametype", "0", "+set", "sv_maxclients", "16", "+set", "fraglimit", "25",
-					"+set", "timelimit", "15", "+set", "sv_strictAuth", "0", "+map", "q3dm17"},
+				ID: "cod2", Name: "Call of Duty 2", Dir: gameDir("COD_2"), FindAnyExe: true,
+				ClientExe: "CoD2MP_s.exe", AltClientExes: []string{"CoD2MP.exe", "CoD2SP_s.exe"},
+				// the host starts a listen server and everyone connects to it
+				HostArgs: []string{"+set", "name", "{name}", "+set", "sv_hostname", "{name}", "+set", "sv_punkbuster", "0",
+					"+set", "g_gametype", "dm", "+map", "mp_toujane"},
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
-				JoinDelay: 5,
-				DataFiles: []string{`baseq3\pak0.pk3`},
-				Steam: &SteamSource{Folder: "Quake 3 Arena",
-					Names: []string{"Quake III Arena", "Quake III", "Quake3", "Quake 3"},
-					Copy: []string{
-						`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
-						`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
-					Program: []string{"quake3.exe"}},
-				SetupHelp: "Choose the folder on the host PC where Quake III is installed (containing ioquake3.x86_64.exe or quake3.exe and baseq3\\pak0.pk3).",
+				JoinDelay: 12,
+				SetupHelp: "Put your Call of Duty 2 install (with CoD2MP_s.exe) in the GAMES\\COD_2 folder.",
 			},
 			{
-				ID:        "ut",
-				Name:      "Unreal Tournament: Deathmatch",
-				Dir:       `games\ut`,
-				ClientExe: `System\UnrealTournament.exe`,
-				// The host runs a listen server on Deck16][ and everyone joins it by IP.
-				// Unreal URLs can't hold spaces, so {urlname} has them swapped for _.
-				HostArgs:  []string{`DM-Deck16][?Game=Botpack.DeathMatchPlus?Listen?MaxPlayers=16?FragLimit=25?TimeLimit=15?Name={urlname}`},
-				JoinArgs:  []string{"{host}?Name={urlname}"},
-				JoinDelay: 8,
-				DataFiles: []string{`Maps\DM-Deck16][.unr`, `Textures\GenFX.utx`},
-				Steam: &SteamSource{Folder: "Unreal Tournament",
-					Names:   []string{"UnrealTournament", "Unreal Tournament GOTY", "Unreal Tournament Game of the Year Edition"},
-					Copy:    []string{"Maps", "Textures", "Sounds", "Music"},
-					Program: []string{"System", "System400", "Help", "Web"}},
-				SetupHelp: "Choose the folder on the host PC where Unreal Tournament is installed (containing System\\UnrealTournament.exe, Maps, and Textures).",
+				ID: "cod4", Name: "Call of Duty 4: Modern Warfare", Dir: gameDir("COD_4"), FindAnyExe: true,
+				ClientExe: "iw3mp.exe",
+				HostArgs: []string{"+set", "name", "{name}", "+set", "sv_hostname", "{name}", "+set", "sv_punkbuster", "0",
+					"+set", "g_gametype", "dm", "+map", "mp_crash"},
+				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
+				JoinDelay: 15,
+				SetupHelp: "Put your Call of Duty 4 install (with iw3mp.exe) in the GAMES\\COD_4 folder.",
 			},
+			{
+				ID: "diablo2", Name: "Diablo II", Dir: gameDir("DIABLO_2"), FindAnyExe: true,
+				ClientExe: "Game.exe", AltClientExes: []string{"Diablo II.exe", "D2R.exe"},
+				SetupHelp: "Put your Diablo II install (with Game.exe or Diablo II.exe) in the GAMES\\DIABLO_2 folder. Everyone's game opens; the host creates a TCP/IP game and the others join it.",
+			},
+			{
+				ID: "halo", Name: "Halo: Combat Evolved", Dir: gameDir("HALO"), FindAnyExe: true,
+				ClientExe: "haloce.exe", AltClientExes: []string{"halo.exe"},
+				SetupHelp: "Put your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. Everyone's game opens; the host creates a LAN game and the others join it.",
+			},
+			{
+				ID: "nfsu2", Name: "Need for Speed: Underground 2", Dir: gameDir("NFSU2"), FindAnyExe: true,
+				ClientExe: "speed2.exe",
+				SetupHelp: "Put your Need for Speed Underground 2 install (with speed2.exe) in the GAMES\\NFSU2 folder. Everyone's game opens; the host creates a LAN race and the others join it.",
+			},
+			ps2Game("burnout3", "Burnout 3: Takedown", "BURNOUT_3", "xemu.exe"),
+			ps2Game("twistedmetal", "Twisted Metal: Black", "TWISTED_METAL_BLACK"),
 		},
 	}
+}
+
+// quake3Game is Quake III Arena on ioquake3 (or the player's own quake3.exe).
+func quake3Game() Game {
+	return Game{
+		ID:        "quake3",
+		Name:      "Quake III Arena: Free-for-all",
+		Dir:       gameDir("QUAKE_3"),
+		ClientExe: "ioquake3.x86_64.exe",
+		// Quake III 1.32 (Steam, GOG, CD) speaks the same network protocol
+		// as ioquake3, so a player's own quake3.exe works too.
+		AltClientExes: []string{"quake3.exe", "ioquake3.exe"},
+		// The host runs a listen server: free-for-all (g_gametype 0) on
+		// The Longest Yard. sv_strictAuth 0 lets players in without a CD key
+		// check, since id's key server is long gone.
+		HostArgs: []string{"+set", "name", "{name}", "+set", "sv_hostname", "{name}",
+			"+set", "g_gametype", "0", "+set", "sv_maxclients", "16", "+set", "fraglimit", "25",
+			"+set", "timelimit", "15", "+set", "sv_strictAuth", "0", "+map", "q3dm17"},
+		JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
+		JoinDelay: 5,
+		DataFiles: []string{`baseq3\pak0.pk3`},
+		Steam: &SteamSource{Folder: "Quake 3 Arena",
+			Names: []string{"Quake III Arena", "Quake III", "Quake3", "Quake 3"},
+			Copy: []string{
+				`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
+				`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
+			Program: []string{"quake3.exe"}},
+		SetupHelp: "Put Quake III in the GAMES\\QUAKE_3 folder (ioquake3.x86_64.exe or quake3.exe, and baseq3\\pak0.pk3), or choose the folder where it is installed.",
+	}
+}
+
+// ps2Game is a console game played through an emulator (PCSX2) kept in its
+// GAMES folder with the player's own disc image. The disc image found in the
+// folder is passed to the emulator.
+func ps2Game(id, name, folder string, extraExes ...string) Game {
+	return Game{
+		ID: id, Name: name, Dir: gameDir(folder), FindAnyExe: true,
+		ClientExe:     "pcsx2-qt.exe",
+		AltClientExes: append([]string{"pcsx2.exe", "pcsx2x64.exe", "pcsx2-avx2.exe", "pcsx2-qtx64.exe", "pcsx2-qtx64-avx2.exe"}, extraExes...),
+		RomExts:       []string{".iso", ".chd", ".cso", ".zso", ".bin", ".img", ".gz"},
+		HostArgs:      []string{"{rom}"},
+		JoinArgs:      []string{"{rom}"},
+		SetupHelp: fmt.Sprintf("Put an emulator (such as PCSX2) and your own %s disc image (.iso or .chd) in the GAMES\\%s folder. "+
+			"The launcher opens the emulator with the disc image it finds there.", name, folder),
+	}
+}
+
+// gameDir is the default folder of a game: GAMES\<folder> beside the
+// LAUNCHER folder in a release ("LAN LAUNCHER V1.6.1\LAUNCHER" and
+// "LAN LAUNCHER V1.6.1\GAMES"), or a GAMES folder next to the launcher.
+func gameDir(folder string) string {
+	return gamesRoot() + `\` + folder
+}
+
+// gamesRoot is where the GAMES folder is, relative to the launcher.
+func gamesRoot() string {
+	dir := exeDir()
+	if strings.EqualFold(filepath.Base(dir), "LAUNCHER") {
+		return `..\GAMES`
+	}
+	if info, err := os.Stat(filepath.Join(filepath.Dir(dir), "GAMES")); err == nil && info.IsDir() {
+		if _, err := os.Stat(filepath.Join(dir, "GAMES")); err != nil {
+			return `..\GAMES`
+		}
+	}
+	return "GAMES"
+}
+
+// oldDefaultDirs are game folders older versions used by default; a
+// launcher.json still pointing there moves to the GAMES folder.
+var oldDefaultDirs = map[string]string{"quake3": `games\quake3`, "ut": `games\ut`}
+
+// mergeGames brings a launcher.json game list from an older version up to
+// date: every built-in game is listed, in the built-in order, keeping the
+// player's own folder and settings, followed by games the player added.
+// Unreal Tournament is no longer built in; it stays only if the player set
+// its folder.
+func mergeGames(loaded []Game) []Game {
+	defaults := defaultConfig().Games
+	if len(loaded) == 0 {
+		return defaults
+	}
+	byID := map[string]*Game{}
+	for i := range loaded {
+		byID[loaded[i].ID] = &loaded[i]
+	}
+	var out []Game
+	used := map[string]bool{}
+	for _, def := range defaults {
+		g := byID[def.ID]
+		if g == nil {
+			out = append(out, def)
+			continue
+		}
+		used[def.ID] = true
+		if old, ok := oldDefaultDirs[g.ID]; ok && (g.Dir == "" || strings.EqualFold(normPath(g.Dir), normPath(old))) {
+			g.Dir = def.Dir
+		}
+		if g.Name == "" {
+			g.Name = def.Name
+		}
+		if len(g.AltClientExes) == 0 || strings.EqualFold(g.ClientExe, def.ClientExe) {
+			g.AltClientExes = def.AltClientExes
+		}
+		if strings.EqualFold(g.ClientExe, def.ClientExe) || g.ClientExe == "" {
+			g.FindAnyExe = def.FindAnyExe
+		}
+		if len(g.RomExts) == 0 {
+			g.RomExts = def.RomExts
+		}
+		g.Kind = def.Kind
+		g.SetupHelp = def.SetupHelp
+		if def.Steam != nil {
+			if g.Steam == nil {
+				g.Steam = def.Steam
+			} else {
+				if len(g.Steam.Names) == 0 {
+					g.Steam.Names = def.Steam.Names
+				}
+				if len(g.Steam.Program) == 0 {
+					g.Steam.Program = def.Steam.Program
+				}
+			}
+		}
+		out = append(out, *g)
+	}
+	for _, g := range loaded {
+		if used[g.ID] {
+			continue
+		}
+		if old, ok := oldDefaultDirs[g.ID]; ok && g.ID == "ut" && (g.Dir == "" || strings.EqualFold(normPath(g.Dir), normPath(old))) {
+			continue // the old built-in Unreal Tournament entry, never set up
+		}
+		used[g.ID] = true
+		out = append(out, g)
+	}
+	return out
 }
 
 // overchargeGame is Overcharge, the arena shooter built into the launcher
@@ -160,41 +304,7 @@ func loadConfigFrom(path string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, err
 	}
-	if len(cfg.Games) == 0 {
-		cfg.Games = defaultConfig().Games
-	} else {
-		// Overcharge needs no files, so add it to launcher.json files that
-		// predate it.
-		if cfg.game("overcharge") == nil {
-			cfg.Games = append([]Game{overchargeGame()}, cfg.Games...)
-		}
-		// launcher.json from an older version: pick up new ways to find each
-		// built-in game's files without touching the player's own settings.
-		defaults := defaultConfig()
-		for i := range cfg.Games {
-			def := defaults.game(cfg.Games[i].ID)
-			if def == nil {
-				continue
-			}
-			g := &cfg.Games[i]
-			if len(g.AltClientExes) == 0 && strings.EqualFold(g.ClientExe, def.ClientExe) {
-				g.AltClientExes = def.AltClientExes
-			}
-			if def.Steam == nil {
-				continue
-			}
-			if g.Steam == nil {
-				g.Steam = def.Steam
-				continue
-			}
-			if len(g.Steam.Names) == 0 {
-				g.Steam.Names = def.Steam.Names
-			}
-			if len(g.Steam.Program) == 0 {
-				g.Steam.Program = def.Steam.Program
-			}
-		}
-	}
+	cfg.Games = mergeGames(cfg.Games)
 	if cfg.LobbyPort == 0 {
 		cfg.LobbyPort = 28999
 	}

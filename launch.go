@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,31 +43,187 @@ func (g *Game) dir() string {
 	return filepath.Join(exeDir(), d)
 }
 
-// clientExe returns the game program to run: ClientExe, or the first of
-// AltClientExes that is installed when ClientExe isn't.
+// clientExe returns the game program to run, relative to the game folder:
+// ClientExe, or the first of AltClientExes that is installed, found in the
+// folder itself or a few folders down (players often drop the whole install
+// folder in), or, for FindAnyExe games, any program in the folder.
 func (g *Game) clientExe() string {
-	for _, exe := range append([]string{g.ClientExe}, g.AltClientExes...) {
-		if exe == "" {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(g.dir(), normPath(exe))); err == nil {
-			return exe
-		}
+	if exe := detectGame(g).exe; exe != "" {
+		return exe
 	}
 	return g.ClientExe
 }
 
 // hasClient reports whether dir holds any program that runs this game.
 func (g *Game) hasClient(dir string) bool {
-	for _, exe := range append([]string{g.ClientExe}, g.AltClientExes...) {
-		if exe == "" {
-			continue
-		}
+	for _, exe := range g.exeNames() {
 		if _, err := os.Stat(filepath.Join(dir, normPath(exe))); err == nil {
 			return true
 		}
 	}
 	return false
+}
+
+func (g *Game) exeNames() []string {
+	var out []string
+	for _, exe := range append([]string{g.ClientExe}, g.AltClientExes...) {
+		if exe != "" {
+			out = append(out, exe)
+		}
+	}
+	return out
+}
+
+// detection is what a scan of a game folder found.
+type detection struct {
+	exe string // program, relative to the game folder ("" if none)
+	rom string // disc image, absolute ("" if none or not needed)
+	at  time.Time
+}
+
+var (
+	detectMu    sync.Mutex
+	detectCache = map[string]detection{}
+	lastScan    time.Time
+)
+
+// detectTTL is how long a folder scan is trusted before it is redone.
+const detectTTL = 20 * time.Second
+
+// rescanGames forgets every folder scan, so the next look checks the disk.
+func rescanGames() {
+	detectMu.Lock()
+	detectCache = map[string]detection{}
+	lastScan = time.Now()
+	detectMu.Unlock()
+}
+
+// lastGameScan is when the game folders were last scanned.
+func lastGameScan() time.Time {
+	detectMu.Lock()
+	defer detectMu.Unlock()
+	return lastScan
+}
+
+func detectGame(g *Game) detection {
+	if g.Browser() {
+		return detection{}
+	}
+	dir := g.dir()
+	// the named programs at their usual place are cheap to check every time
+	exact := ""
+	for _, exe := range g.exeNames() {
+		if info, err := os.Stat(filepath.Join(dir, normPath(exe))); err == nil && info.Mode().IsRegular() {
+			exact = exe
+			break
+		}
+	}
+	if exact != "" && len(g.RomExts) == 0 {
+		return detection{exe: exact, at: time.Now()}
+	}
+	key := strings.ToLower(dir) + "|" + strings.ToLower(strings.Join(g.exeNames(), "|"))
+	detectMu.Lock()
+	d, ok := detectCache[key]
+	detectMu.Unlock()
+	if ok && time.Since(d.at) < detectTTL {
+		if exact != "" {
+			d.exe = exact
+		}
+		return d
+	}
+	d = scanGameDir(dir, g.exeNames(), g.FindAnyExe, g.RomExts)
+	d.at = time.Now()
+	if exact != "" {
+		d.exe = exact
+	}
+	detectMu.Lock()
+	detectCache[key] = d
+	if lastScan.IsZero() || d.at.After(lastScan) {
+		lastScan = d.at
+	}
+	detectMu.Unlock()
+	return d
+}
+
+// skipExe reports programs that are installers or helpers, never the game.
+func skipExe(name string) bool {
+	n := strings.ToLower(name)
+	for _, s := range []string{"unins", "setup", "install", "redist", "vcredist", "dxsetup", "dxwebsetup", "directx",
+		"crash", "update", "patch", "config", "punkbuster", "pbsvc", "uninst", "register", "activation", "launcher_helper", "dotnet", "physx", "oalinst"} {
+		if strings.Contains(n, s) {
+			return true
+		}
+	}
+	return false
+}
+
+const scanDepth = 3
+
+// scanGameDir looks for the game's program (and disc image) in dir and up to
+// scanDepth folders below it.
+func scanGameDir(dir string, names []string, anyExe bool, romExts []string) detection {
+	var d detection
+	// named programs at their exact place first (keeps paths like System\UnrealTournament.exe)
+	for _, exe := range names {
+		if info, err := os.Stat(filepath.Join(dir, normPath(exe))); err == nil && info.Mode().IsRegular() {
+			d.exe = exe
+			break
+		}
+	}
+	wantName := map[string]int{}
+	for i, exe := range names {
+		wantName[strings.ToLower(filepath.Base(normPath(exe)))] = i
+	}
+	bestNamed, bestNamedRank := "", len(names)
+	anyFound, anyDepth := "", scanDepth+1
+	isRom := func(name string) bool {
+		n := strings.ToLower(name)
+		for _, ext := range romExts {
+			if strings.HasSuffix(n, strings.ToLower(ext)) {
+				return true
+			}
+		}
+		return false
+	}
+	var walk func(abs, rel string, depth int)
+	walk = func(abs, rel string, depth int) {
+		entries, err := os.ReadDir(abs)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			name := e.Name()
+			relPath := name
+			if rel != "" {
+				relPath = rel + string(filepath.Separator) + name
+			}
+			if e.IsDir() {
+				if depth < scanDepth {
+					walk(filepath.Join(abs, name), relPath, depth+1)
+				}
+				continue
+			}
+			lower := strings.ToLower(name)
+			if rank, ok := wantName[lower]; ok && rank < bestNamedRank {
+				bestNamed, bestNamedRank = relPath, rank
+			}
+			if anyExe && strings.HasSuffix(lower, ".exe") && !skipExe(name) && depth < anyDepth {
+				anyFound, anyDepth = relPath, depth
+			}
+			if d.rom == "" && len(romExts) > 0 && isRom(name) {
+				d.rom = filepath.Join(abs, name)
+			}
+		}
+	}
+	walk(dir, "", 0)
+	switch {
+	case d.exe != "":
+	case bestNamed != "":
+		d.exe = bestNamed
+	case anyFound != "":
+		d.exe = anyFound
+	}
+	return d
 }
 
 // MissingFiles lists the programs and data files this game needs that are not installed.
@@ -95,9 +252,44 @@ func (g *Game) MissingFiles(hosting bool) []string {
 }
 
 func (g *Game) command(exe string, args []string) *exec.Cmd {
-	cmd := exec.Command(filepath.Join(g.dir(), normPath(exe)), args...)
+	full := filepath.Join(g.dir(), normPath(exe))
+	cmd := exec.Command(full, args...)
 	cmd.Dir = g.dir()
+	// a program found inside the player's install folder runs from there
+	named := false
+	for _, n := range append(g.exeNames(), g.ServerExe) {
+		if n != "" && strings.EqualFold(normPath(n), normPath(exe)) {
+			named = true
+		}
+	}
+	if !named {
+		cmd.Dir = filepath.Dir(full)
+	}
 	return cmd
+}
+
+// expandFor fills in the placeholders for this game, including {rom}, the
+// disc image found in its folder. Arguments naming {rom} are dropped when
+// there is no disc image.
+func (g *Game) expandFor(args []string, name, host string) []string {
+	rom := ""
+	for _, a := range args {
+		if strings.Contains(a, "{rom}") {
+			rom = detectGame(g).rom
+			break
+		}
+	}
+	var kept []string
+	for _, a := range args {
+		if strings.Contains(a, "{rom}") {
+			if rom == "" {
+				continue
+			}
+			a = strings.ReplaceAll(a, "{rom}", rom)
+		}
+		kept = append(kept, a)
+	}
+	return expand(kept, name, host)
 }
 
 // Host starts the game as host (and its dedicated server, if it has one),
@@ -112,7 +304,7 @@ func (g *Game) Host(name string, done func(error)) error {
 		time.Sleep(1500 * time.Millisecond) // let the server open its port
 	}
 	exe := g.clientExe()
-	client := g.command(exe, expand(g.HostArgs, name, "127.0.0.1"))
+	client := g.command(exe, g.expandFor(g.HostArgs, name, "127.0.0.1"))
 	if err := client.Start(); err != nil {
 		if server != nil {
 			server.Process.Kill()
@@ -133,7 +325,7 @@ func (g *Game) Host(name string, done func(error)) error {
 // Join starts the game and connects to the host.
 func (g *Game) Join(name, host string, done func(error)) error {
 	exe := g.clientExe()
-	client := g.command(exe, expand(g.JoinArgs, name, host))
+	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {
 		return fmt.Errorf("starting %s: %w", exe, err)
 	}

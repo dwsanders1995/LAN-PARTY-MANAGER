@@ -33,6 +33,7 @@ type session struct {
 	name     string
 	native   bool // opened on this PC, so it can start games installed here
 	lastSeen time.Time
+	joined   time.Time
 }
 
 type chatLine struct {
@@ -63,6 +64,11 @@ type App struct {
 	kickedPages map[string]string // token of a removed lobby page -> message it shows
 	locating    map[string]bool   // games whose files are being copied from the player's own install
 
+	locals    []localPlayer // people playing on this PC; the first entered the lobby
+	board     []BoardRow    // scoreboard, kept by the host
+	boardFile string        // where the scoreboard is saved ("" keeps it in memory)
+	arenaGen  int           // counts Overcharge matches hosted here
+
 	saveCfg func(Config) error
 	onQuit  func() // called when this PC's player leaves the lobby
 }
@@ -87,7 +93,32 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
 	arenaCfg := arena.DefaultConfig()
 	arenaCfg.MinPlayers = cfg.OverchargeBots
+	if cfg.OverchargeRules != nil {
+		arenaCfg.Rules = *cfg.OverchargeRules
+	}
 	a.arena = arena.New(arenaCfg)
+	a.arena.OnRulesChange = func(r arena.Rules) {
+		a.mu.Lock()
+		a.cfg.OverchargeRules = &r
+		cfg := a.cfg
+		a.mu.Unlock()
+		if a.saveCfg != nil {
+			a.saveCfg(cfg)
+		}
+	}
+	a.arena.OnMatchEnd = func(winner string, human bool) {
+		if human {
+			a.recordMatchWin(winner)
+		}
+	}
+	a.arena.OnEndRequested = func(by string) {
+		a.endBrowserGame(by + " (the host) ended the game.")
+	}
+	lobby.LocalBoard = func() []BoardRow {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return append([]BoardRow(nil), a.board...)
+	}
 	a.arena.OnBotsChange = func(n int) {
 		a.mu.Lock()
 		a.cfg.OverchargeBots = n
@@ -132,6 +163,7 @@ func (a *App) StopSync() {
 
 func (a *App) onSyncUpdate(gameID string, finishedReady bool, sourcePeer string) {
 	if finishedReady {
+		rescanGames()
 		if g := a.cfg.game(gameID); g != nil {
 			a.addChat(fmt.Sprintf("* %s game files are up to date with %s", g.Name, sourcePeer))
 		}
@@ -159,6 +191,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sync", a.handleSync)
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
+	mux.HandleFunc("POST /api/locals", a.handleLocals)
+	mux.HandleFunc("POST /api/scan", a.handleScan)
+	mux.HandleFunc("POST /api/score", a.handleScore)
 	return mux
 }
 
@@ -343,7 +378,7 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now()}
+	s := &session{token: newID() + newID(), name: name, native: isLoopback(r), lastSeen: time.Now(), joined: time.Now()}
 	a.mu.Lock()
 	if s.native {
 		// Enforce a single native session per PC so repeated local joins
@@ -354,6 +389,7 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.lobby.SetName(name)
+		a.setFirstLocal(name)
 		a.cfg.PlayerName, a.cfg.LobbyAddress = name, address
 		if a.saveCfg != nil {
 			a.saveCfg(a.cfg)
@@ -523,6 +559,10 @@ type playerView struct {
 	ReadyGames []string `json:"readyGames,omitempty"`
 	Syncing    string   `json:"syncing,omitempty"`
 	KickKey    string   `json:"kickKey,omitempty"` // what /api/kick needs to remove this player
+	Up         int      `json:"up"`                // seconds connected to the lobby
+	Dev        string   `json:"dev,omitempty"`     // a launcher PC player's device: "kbm" or "pad"
+	Slot       int      `json:"slot,omitempty"`    // this PC's local player number minus one (extra players only)
+	Local      bool     `json:"local,omitempty"`   // plays on the same PC as the page
 }
 
 type gameView struct {
@@ -537,6 +577,9 @@ type gameView struct {
 	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
 	CustomFolder  bool           `json:"customFolder,omitempty"`
 	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
+	Found         bool           `json:"found"`             // the game's program is in its folder on this PC
+	Exe           string         `json:"exe,omitempty"`     // the program found, relative to its folder
+	FolderName    string         `json:"folderName,omitempty"`
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -560,8 +603,14 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 
 	isHost := a.isHost()
 	var players []playerView
+	localSlot := 0
 	for _, p := range a.localPlayers() {
-		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname()}
+		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname(), Up: p.Up, Dev: p.Dev}
+		if !p.Web {
+			v.Local = s.native
+			v.Slot = localSlot
+			localSlot++
+		}
 		if p.Web {
 			v.Where = "browser via " + hostname()
 			v.KickKey = "local\x00" + p.Name
@@ -582,7 +631,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	for _, peer := range peers {
 		for i, p := range peer.Players {
-			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP}
+			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP, Up: p.Up, Dev: p.Dev}
 			if p.Web {
 				v.Where = "browser via " + peer.IP
 				v.KickKey = "peer\x00" + peer.ID + "\x00" + p.Name
@@ -611,6 +660,11 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			Installed: st.State == "ready",
 			Sync:      st,
 			Browser:   g.Browser(),
+		}
+		if !g.Browser() {
+			gv.Found = len(g.MissingFiles(false)) == 0
+			gv.Exe = detectGame(g).exe
+			gv.FolderName = filepath.Base(g.dir())
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
@@ -643,6 +697,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			host = h
 		}
 		play = gameURL(strings.Trim(host, "[]"), a.cfg.ArenaPort, s.name)
+		if s.native {
+			play = a.gameURLWithLocals(strings.Trim(host, "[]"), a.cfg.ArenaPort, s.name)
+		}
 	} else {
 		for _, peer := range peers {
 			if g := a.cfg.game(peer.Hosting); g != nil && g.Browser() {
@@ -672,8 +729,18 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	urls := []string{}
+	ips := []string{}
 	if isHost {
 		urls = lobbyURLs(a.port)
+		ips = lanIPs()
+	}
+	locals := make([]localPlayer, 0, len(a.locals))
+	if s.native {
+		locals = append(locals, a.locals...)
+	}
+	scan := ""
+	if t := lastGameScan(); !t.IsZero() {
+		scan = t.Format("3:04:05 PM")
 	}
 	state := map[string]any{
 		"role":        a.role,
@@ -689,9 +756,15 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"pc":          hostname(),
 		"linked":      a.cfg.LobbyAddress,
 		"urls":        urls,
+		"ips":         ips,
 		"play":        play,
+		"locals":      locals,
+		"maxLocals":   maxLocalPlayers,
+		"canScore":    canHost,
+		"lastScan":    scan,
 	}
 	a.mu.Unlock()
+	state["board"] = a.boardRows(peers)
 	writeJSON(w, state)
 }
 
@@ -879,7 +952,17 @@ func gameURL(host string, port int, name string) string {
 // window can't be watched, once nobody has been playing for a while.
 func (a *App) hostBrowserGame(name string) {
 	a.arena.Start()
-	window := openGame(gameURL("127.0.0.1", a.cfg.ArenaPort, name))
+	a.mu.Lock()
+	a.arenaGen++
+	gen := a.arenaGen
+	a.mu.Unlock()
+	window := openGame(a.gameURLWithLocals("127.0.0.1", a.cfg.ArenaPort, name))
+	// still is whether this match is the one this window belongs to
+	still := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.arenaGen == gen
+	}
 	go func() {
 		if window != nil {
 			opened := time.Now()
@@ -887,28 +970,35 @@ func (a *App) hostBrowserGame(name string) {
 			// An instant exit means the browser handed the window to a copy
 			// already running, so it can't be watched.
 			if time.Since(opened) > 5*time.Second {
-				a.endBrowserGame()
+				if still() {
+					a.endBrowserGame("The host closed the game.")
+				}
 				return
 			}
 		}
 		for range time.Tick(5 * time.Second) {
-			if !a.arena.Running() {
+			if !a.arena.Running() || !still() {
 				return
 			}
 			if n, last := a.arena.Humans(); n == 0 && !last.IsZero() && time.Since(last) > 90*time.Second {
-				a.endBrowserGame()
+				a.endBrowserGame("Everyone left, so the match ended.")
 				return
 			}
 		}
 	}()
 }
 
-func (a *App) endBrowserGame() {
+// endBrowserGame ends the Overcharge match hosted here: every player is
+// sent out of the match with msg.
+func (a *App) endBrowserGame(msg string) {
 	if !a.arena.Running() {
 		return
 	}
-	a.arena.Stop()
-	a.addChat("* The Overcharge match has ended")
+	a.arena.StopWithMessage(msg)
+	a.mu.Lock()
+	a.arenaGen++
+	a.mu.Unlock()
+	a.announce("* The Overcharge match has ended. " + msg)
 	a.gameEnded(nil)
 }
 
@@ -924,7 +1014,12 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) st
 	go func() {
 		time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
 		if g.Browser() {
-			window := openGame(gameURL(hostIP, hostPort, a.lobby.Name()))
+			target := a.gameURLWithLocals(hostIP, hostPort, a.lobby.Name())
+			if !reachCheck(hostIP, hostPort, 8*time.Second) {
+				a.addChat(fmt.Sprintf("* Can't reach %s's game on port %d. The host needs to allow it through the firewall (or forward TCP %d for players outside the network).", hostName, hostPort, hostPort))
+				target = a.unreachableURL(hostIP, hostPort, target)
+			}
+			window := openGame(target)
 			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", g.Name, hostName, hostIP))
 			opened := time.Now()
 			if window != nil {
@@ -989,9 +1084,15 @@ func (a *App) localPlayers() []PlayerInfo {
 			if a.inGame {
 				status = "Playing " + a.gameName
 			}
-			native = append(native, PlayerInfo{Name: s.name, Status: status})
+			if len(a.locals) == 0 {
+				native = append(native, PlayerInfo{Name: s.name, Status: status, Up: int(time.Since(s.joined).Seconds()), Dev: "kbm"})
+				continue
+			}
+			for _, lp := range a.locals {
+				native = append(native, PlayerInfo{Name: lp.Name, Status: status, Up: int(time.Since(lp.joined).Seconds()), Dev: lp.Dev})
+			}
 		} else {
-			web = append(web, PlayerInfo{Name: s.name, Status: "In lobby (browser)", Web: true})
+			web = append(web, PlayerInfo{Name: s.name, Status: "In lobby (browser)", Web: true, Up: int(time.Since(s.joined).Seconds())})
 		}
 	}
 	sort.Slice(web, func(i, j int) bool { return web[i].Name < web[j].Name })
@@ -1169,6 +1270,7 @@ func (a *App) handleGameFolder(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err.Error())
 		return
 	}
+	rescanGames()
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
@@ -1249,6 +1351,7 @@ func (a *App) handleLocate(w http.ResponseWriter, r *http.Request) {
 	a.addChat(fmt.Sprintf("* Copying %s game files from %s...", g.Name, root))
 	go func() {
 		defer a.doneLocating(g.ID)
+		defer rescanGames()
 		if _, err := g.ImportFromFolder(root); err != nil {
 			a.addChat("* Could not copy " + g.Name + " files: " + err.Error())
 			return

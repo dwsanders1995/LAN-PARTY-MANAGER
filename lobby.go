@@ -34,6 +34,15 @@ type Packet struct {
 	Game       string       `json:"g,omitempty"`  // launch: game id
 	MsgID      string       `json:"i,omitempty"`  // chat, launch, kick, clearchat: id used to drop duplicates
 	Origin     string       `json:"a,omitempty"`  // set when relayed: the original sender's IP
+	Board      []BoardRow   `json:"sb,omitempty"` // hello from a host: the lobby scoreboard
+}
+
+// BoardRow is one player on the lobby scoreboard: matches won, overall
+// and per game.
+type BoardRow struct {
+	Name  string         `json:"n"`
+	Wins  int            `json:"w"`
+	Games map[string]int `json:"g,omitempty"`
 }
 
 // PlayerInfo is one person in the lobby: the person at a launcher PC,
@@ -42,6 +51,8 @@ type PlayerInfo struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Web    bool   `json:"web"`
+	Up     int    `json:"up,omitempty"` // seconds since they joined the lobby
+	Dev    string `json:"d,omitempty"`  // a local player's device: "kbm" or "pad"
 }
 
 // Peer is another launcher on the LAN.
@@ -56,6 +67,7 @@ type Peer struct {
 	Syncing    string
 	Players    []PlayerInfo
 	Linked     bool // joined this lobby by address from outside the LAN
+	Board      []BoardRow
 	LastSeen   time.Time
 }
 
@@ -95,6 +107,7 @@ type Lobby struct {
 
 	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
 	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
+	LocalBoard    func() []BoardRow                                         // host's scoreboard, advertised in hello packets
 
 	OnChange     func()                        // player list changed
 	OnChat       func(line string)             // chat line received
@@ -207,6 +220,9 @@ func (l *Lobby) Peers() []Peer {
 		if len(p.Players) > 0 {
 			cp.Players = append([]PlayerInfo(nil), p.Players...)
 		}
+		if len(p.Board) > 0 {
+			cp.Board = append([]BoardRow(nil), p.Board...)
+		}
 		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -281,6 +297,9 @@ func (l *Lobby) sendHello() {
 	}
 	if l.LocalSyncInfo != nil {
 		p.WebPort, p.ReadyGames, p.Syncing = l.LocalSyncInfo()
+	}
+	if l.LocalBoard != nil && p.Role == RoleHost && !p.Linked {
+		p.Board = l.LocalBoard()
 	}
 	l.send(p)
 }
@@ -406,13 +425,37 @@ func sanitizePacket(p *Packet) {
 		if name == "" {
 			continue
 		}
+		dev := ""
+		if pl.Dev == "kbm" || pl.Dev == "pad" {
+			dev = pl.Dev
+		}
 		cleanPlayers = append(cleanPlayers, PlayerInfo{
 			Name:   name,
 			Status: truncateRunes(strings.TrimSpace(pl.Status), 80),
 			Web:    pl.Web,
+			Up:     max(0, min(pl.Up, 10*365*24*3600)),
+			Dev:    dev,
 		})
 	}
 	p.Players = cleanPlayers
+	if len(p.Board) > 64 {
+		p.Board = p.Board[:64]
+	}
+	board := make([]BoardRow, 0, len(p.Board))
+	for _, r := range p.Board {
+		name := cleanName(r.Name)
+		if name == "" {
+			continue
+		}
+		games := map[string]int{}
+		for id, n := range r.Games {
+			if len(games) < 32 {
+				games[truncateRunes(strings.TrimSpace(id), 64)] = max(0, n)
+			}
+		}
+		board = append(board, BoardRow{Name: name, Wins: max(0, r.Wins), Games: games})
+	}
+	p.Board = board
 	if p.Kind == "chat" {
 		p.Text = truncateRunes(strings.TrimSpace(p.Text), 320)
 	}
@@ -540,7 +583,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 			peer.WebPort != p.WebPort ||
 			peer.Syncing != p.Syncing ||
 			!reflect.DeepEqual(peer.ReadyGames, p.ReadyGames) ||
-			!reflect.DeepEqual(peer.Players, p.Players)))
+			!reflect.DeepEqual(withoutUptime(peer.Players), withoutUptime(p.Players))))
 	peer.Name, peer.IP, peer.LastSeen = p.Name, ip, time.Now()
 	if p.Kind == "hello" {
 		peer.Role = p.Role
@@ -550,6 +593,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 		peer.ReadyGames = p.ReadyGames
 		peer.Syncing = p.Syncing
 		peer.Players = p.Players
+		peer.Board = p.Board
 	}
 	nowHost := peer.IsHost()
 	peerCopy := *peer
@@ -561,6 +605,17 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 	if changed {
 		l.changed()
 	}
+}
+
+// withoutUptime copies players with their connection time left out, which
+// changes every second and isn't a change to the lobby.
+func withoutUptime(ps []PlayerInfo) []PlayerInfo {
+	out := make([]PlayerInfo, len(ps))
+	for i, p := range ps {
+		p.Up = 0
+		out[i] = p
+	}
+	return out
 }
 
 func (l *Lobby) expirePeers() {

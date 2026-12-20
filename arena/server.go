@@ -36,10 +36,11 @@ type Config struct {
 	TimeLimit  time.Duration
 	MinPlayers int // bots fill the match up to this many players
 	MaxPlayers int
+	Rules      Rules
 }
 
 func DefaultConfig() Config {
-	return Config{FragLimit: 20, TimeLimit: 10 * time.Minute, MinPlayers: 4, MaxPlayers: 16}
+	return Config{FragLimit: 20, TimeLimit: 10 * time.Minute, MinPlayers: 4, MaxPlayers: 16, Rules: DefaultRules()}
 }
 
 type histEntry struct {
@@ -161,6 +162,56 @@ type Server struct {
 	// OnBotsChange is called (without the lock held) when the host changes
 	// how many players bots fill the match up to.
 	OnBotsChange func(n int)
+	// OnRulesChange is called (without the lock held) when the host changes
+	// the match settings.
+	OnRulesChange func(r Rules)
+	// OnMatchEnd is called (without the lock held) when a match is won;
+	// human is false when a bot won.
+	OnMatchEnd func(winner string, human bool)
+	// OnEndRequested is called (without the lock held) when the host picks
+	// End game in the menu. by is the host's name. Without it the server
+	// stops the match itself.
+	OnEndRequested func(by string)
+}
+
+// SetRules changes the match settings for everyone.
+func (s *Server) SetRules(r Rules) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setRules(r)
+}
+
+func (s *Server) setRules(r Rules) {
+	s.cfg.Rules = r.clean()
+	for _, it := range s.items {
+		if !s.cfg.Rules.itemOn(it.Kind) {
+			it.avail = false
+		} else if !it.avail && it.respawnAt == 0 {
+			it.avail = true
+		}
+	}
+	for _, p := range s.players {
+		for w := range p.Has {
+			if p.Has[w] && !s.cfg.Rules.weaponOn(w) {
+				p.Has[w] = false
+				p.Ammo[w] = 0
+				if p.W == w {
+					p.W = WBlaster
+					if p.c != nil {
+						s.sendTo(p.c, map[string]any{"t": "wsel", "w": WBlaster})
+					}
+				}
+			}
+		}
+	}
+	s.broadcast(map[string]any{"t": "rules", "rules": s.cfg.Rules})
+}
+
+// Rules returns the match settings.
+func (s *Server) Rules() Rules {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Rules
 }
 
 // SetBots sets how many players bots fill the match up to; 0 means no bots.
@@ -190,6 +241,10 @@ func isLoopbackAddr(addr string) bool {
 
 func New(cfg Config) *Server {
 	L := Foundry()
+	cfg.Rules = cfg.Rules.clean()
+	if cfg.Rules.StartHealth == 0 {
+		cfg.Rules = DefaultRules()
+	}
 	return &Server{
 		cfg:     cfg,
 		level:   L,
@@ -236,7 +291,10 @@ func (s *Server) Start() {
 }
 
 // Stop ends the match and disconnects everyone.
-func (s *Server) Stop() {
+func (s *Server) Stop() { s.StopWithMessage("The host ended the game.") }
+
+// StopWithMessage ends the match and sends everyone out of it with msg.
+func (s *Server) StopWithMessage(msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.running {
@@ -245,7 +303,7 @@ func (s *Server) Stop() {
 	s.running = false
 	close(s.stop)
 	for c := range s.clients {
-		s.sendTo(c, map[string]any{"t": "closed", "msg": "The host ended the match."})
+		s.sendTo(c, map[string]any{"t": "closed", "msg": msg, "ended": true})
 		c.close()
 	}
 	s.clients = map[*client]bool{}
@@ -292,6 +350,7 @@ type inMsg struct {
 	VT    float64    `json:"vt"`
 	SN    int        `json:"sn"`
 	N     int        `json:"n"`
+	Rules *Rules     `json:"rules"`
 }
 
 func cleanName(n string) string {
@@ -434,8 +493,27 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		p.Vel = Vec{m.V[0], m.V[1], m.V[2]}
 		p.OnGround = m.G
 	case "respawn":
-		if !p.Alive && s.now() >= p.diedAt+1 && !s.matchOver {
+		if !p.Alive && s.now() >= p.diedAt+s.cfg.Rules.RespawnDelay && !s.matchOver {
 			s.respawn(p)
+		}
+	case "rules":
+		if p.c == nil || !p.c.host || m.Rules == nil {
+			return
+		}
+		s.setRules(*m.Rules)
+		s.broadcastChat("", p.Name+" changed the match settings")
+		if fn := s.OnRulesChange; fn != nil {
+			r := s.cfg.Rules
+			go fn(r)
+		}
+	case "end":
+		if p.c == nil || !p.c.host {
+			return
+		}
+		if fn := s.OnEndRequested; fn != nil {
+			go fn(p.Name)
+		} else {
+			go s.StopWithMessage(p.Name + " (the host) ended the game.")
 		}
 	case "bots":
 		if p.c == nil || !p.c.host {
@@ -466,7 +544,7 @@ func (s *Server) welcome(p *Player) map[string]any {
 	return map[string]any{
 		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
 		"phys": Physics(), "time": s.now(), "fragLimit": s.cfg.FragLimit,
-		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers,
+		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers, "rules": s.cfg.Rules,
 	}
 }
 
@@ -520,7 +598,7 @@ func (s *Server) resetMatch() {
 	s.projs = nil
 	s.items = s.items[:0]
 	for _, sp := range s.level.Items {
-		s.items = append(s.items, &item{ItemSpot: sp, avail: true})
+		s.items = append(s.items, &item{ItemSpot: sp, avail: s.cfg.Rules.itemOn(sp.Kind)})
 	}
 	for _, p := range s.players {
 		p.Frags, p.Deaths = 0, 0
@@ -551,10 +629,22 @@ func (s *Server) respawn(p *Player) {
 
 	p.Pos, p.Vel, p.OnGround = pick.Pos, Vec{}, true
 	p.Yaw, p.Pitch = pick.Yaw, 0
-	p.HP, p.Armor = 100, 0
+	r := &s.cfg.Rules
+	p.HP, p.Armor = float64(r.StartHealth), float64(r.StartArmor)
 	p.Has = [NumWeapons]bool{WBlaster: true}
 	p.Ammo = [NumWeapons]int{WBlaster: Weapons[WBlaster].Start}
 	p.W = WBlaster
+	if r.StartWeapons == "all" {
+		for w := range Weapons {
+			if r.weaponOn(w) {
+				p.Has[w] = true
+				p.Ammo[w] = Weapons[w].Start
+			}
+		}
+		if p.bot != nil {
+			p.W = bestWeapon(p)
+		}
+	}
 	p.Alive = true
 	p.Fire = false
 	p.nextFire = s.now() + 0.3
@@ -636,9 +726,9 @@ func (s *Server) step(dt float64) {
 	}
 	for _, p := range s.players {
 		if !p.Alive {
-			auto := 3.0
+			auto := s.cfg.Rules.RespawnDelay + 2
 			if p.bot != nil {
-				auto = 2.0
+				auto = s.cfg.Rules.RespawnDelay + 1
 			}
 			if now >= p.diedAt+auto && !s.matchOver {
 				s.respawn(p)
@@ -723,6 +813,10 @@ func (s *Server) endMatch() {
 	s.restartAt = s.now() + 12
 	if best != nil {
 		s.winner = best.Name
+		if fn := s.OnMatchEnd; fn != nil {
+			name, human := best.Name, best.bot == nil
+			go fn(name, human)
+		}
 	}
 	s.projs = nil
 	s.scoreDirty = true
@@ -803,7 +897,9 @@ func (s *Server) fire(p *Player, now float64) {
 	}
 	w := &Weapons[p.W]
 	p.nextFire = now + w.Refire
-	p.Ammo[p.W]--
+	if !s.cfg.Rules.InfiniteAmmo {
+		p.Ammo[p.W]--
+	}
 	eye := p.eye()
 	dir := aimDir(p.Yaw, p.Pitch)
 	rewind := now
@@ -947,6 +1043,9 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	if !p.Alive || s.matchOver {
 		return
 	}
+	if weapon >= 0 {
+		dmg *= s.cfg.Rules.Damage
+	}
 	if knock.Len() > 0.01 {
 		if p.bot != nil {
 			p.Vel = p.Vel.Add(knock)
@@ -997,6 +1096,9 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 func (s *Server) stepItems(now float64) {
 	for _, it := range s.items {
 		if !it.avail {
+			if !s.cfg.Rules.itemOn(it.Kind) {
+				continue
+			}
 			if now >= it.respawnAt {
 				it.avail = true
 				s.broadcast(map[string]any{"t": "fx", "k": "item", "a": vecJSON(it.Pos)})
