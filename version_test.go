@@ -144,3 +144,41 @@ func TestProbeRunningLauncher(t *testing.T) {
 		t.Errorf("closed port: %+v, want probeUnreachable", got)
 	}
 }
+
+func TestOneExeLauncher(t *testing.T) {
+	// a one-exe launcher of the same version is "the same launcher", in any role
+	for _, got := range []string{RoleAsk, RoleHost, RoleClient} {
+		want := RoleAsk
+		if got != RoleAsk {
+			want = got
+		}
+		if k := classifyRunning(got, "v1.7.2", want, "v1.7.2").kind; k != probeSame {
+			t.Fatalf("%s: kind %v", got, k)
+		}
+	}
+	if k := classifyRunning(RoleAsk, "v1.7.1", RoleAsk, "v1.7.2").kind; k != probeDifferent {
+		t.Fatal("another version counted as the same launcher")
+	}
+
+	choice := make(chan string, 1)
+	h := chooserHandler("client", choice)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/choose", nil))
+	if !strings.Contains(rec.Body.String(), `"last":"client"`) {
+		t.Fatalf("last = %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(rec.Body.String(), "Join a party") {
+		t.Fatal("no start screen")
+	}
+	if rec := postJSON(t, h, "/api/choose", "", `{"Role":"host"}`, "10.0.0.9:5000"); rec.Code == 200 {
+		t.Fatal("another PC picked this PC's role")
+	}
+	if rec := postJSON(t, h, "/api/choose", "", `{"Role":"host"}`, "127.0.0.1:5000"); rec.Code != 200 {
+		t.Fatalf("choose = %d %s", rec.Code, rec.Body.String())
+	}
+	if r := <-choice; r != RoleHost {
+		t.Fatalf("chose %q", r)
+	}
+}

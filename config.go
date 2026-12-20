@@ -74,6 +74,9 @@ type Config struct {
 	SpotifyPlaylist string `json:"spotifyPlaylist,omitempty"`
 	SpotifyClientID string `json:"spotifyClientId,omitempty"`
 	SpotifyRefresh  string `json:"spotifyRefresh,omitempty"`
+	// LastRole is what the player picked last time the launcher started
+	// (host or client); the start screen picks it again for them.
+	LastRole string `json:"lastRole,omitempty"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`

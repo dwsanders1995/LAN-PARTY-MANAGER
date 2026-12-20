@@ -1,7 +1,8 @@
 name: Release
 
-# Builds LANPartyClient.exe and LANPartyHost.exe (with LANPartyClient.exe embedded
-# for LAN download) and attaches both to a GitHub Release.
+# Builds the launcher (LANParty-<version>.exe, one exe for host and client)
+# and Overcharge-<version>.exe, packages the release zip, and attaches them
+# to a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -26,22 +27,17 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build Windows Client exe
+      - name: Build the launcher exe (one exe for host and client)
         env:
           VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
         run: |
-          mkdir -p build clientbin
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=client -X main.version=$VERSION" -o build/LANPartyClient.exe .
-          cp build/LANPartyClient.exe clientbin/LANPartyClient.exe
-
-      - name: Build Windows Host exe (with embedded Client)
-        env:
-          VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
-        run: |
-          GOOS=windows GOARCH=amd64 go build -trimpath -tags embedclient -ldflags "-H windowsgui -s -w -X main.role=host -X main.version=$VERSION" -o build/LANPartyHost.exe .
+          mkdir -p build
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=ask -X main.version=$VERSION" -o "build/LANParty-$VERSION.exe" .
 
       - name: Build standalone Overcharge exe
-        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o build/Overcharge.exe ./cmd/overcharge
+        env:
+          VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
+        run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "build/Overcharge-$VERSION.exe" ./cmd/overcharge
 
       - name: Package the release folder (LAUNCHER and GAMES)
         env:
@@ -52,12 +48,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="**Download LAN-LAUNCHER-${GITHUB_REF_NAME^^}.zip** and unzip it: it holds the **LAUNCHER** folder (LANPartyHost.exe, LANPartyClient.exe, Overcharge.exe) and the **GAMES** folder with one folder per game (BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK). Put each game's files in its GAMES folder; the lobby shows which games it found (it checks every 15 seconds, or press **Scan and verify**). **Host PC:** run LANPartyHost.exe; the lobby shows the local (LAN) and public (internet) addresses clients connect to, each with a Copy button. **Everyone else:** run LANPartyClient.exe, or open **http://<host-ip>:28080** and download it. Up to 4 players per PC (keyboard and mouse plus controllers: each extra player presses Start on their Xbox or PlayStation controller in the lobby and types a name); Overcharge plays in split screen. The lobby keeps a scoreboard of match winners and shows how long each player has been connected. Music: share a Spotify playlist with everyone, or link Spotify Premium for song requests with requester names, Now playing, vote-to-skip and mute. Overcharge: hold Shift to run, and host settings for run speed, double jump, gravity, weapons, respawn and health, a host-only End game, and a crown on the leader. The single exes are attached too."
+          NOTES="**Download LAN-LAUNCHER-${GITHUB_REF_NAME^^}.zip** and unzip it: it holds the **LAUNCHER** folder (LANParty-${GITHUB_REF_NAME}.exe and Overcharge-${GITHUB_REF_NAME}.exe) and the **GAMES** folder with one folder per game (BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK). Put each game's files in its GAMES folder; the lobby shows which games it found (it checks every 15 seconds, or press **Scan and verify**). **One launcher for everyone:** run LANParty-${GITHUB_REF_NAME}.exe and pick **Host a party** or **Join a party** (it remembers your last pick, and you can change it each time you open it). **Host PC:** the lobby shows the local (LAN) and public (internet) addresses clients connect to, each with a Copy button. **Everyone else:** pick Join, or open **http://<host-ip>:28080** and download the launcher. Up to 4 players per PC (keyboard and mouse plus controllers: each extra player presses Start on their Xbox or PlayStation controller in the lobby and types a name); Overcharge plays in split screen. The lobby keeps a scoreboard of match winners and shows how long each player has been connected. Music (in its own right-hand panel): the host can search and play songs or playlists right away, with play/pause/next/previous; share a Spotify playlist with everyone, or link Spotify Premium for song requests with requester names, Now playing, vote-to-skip and mute. Overcharge: hold Shift to run, and host settings for run speed, double jump, gravity, weapons, respawn and health, a host-only End game, and a crown on the leader. Lobby panels can be resized and minimized. The single exes are attached too."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANPartyHost.exe build/LANPartyClient.exe build/Overcharge.exe --clobber
+            gh release upload "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANParty-*.exe build/Overcharge-*.exe --clobber
             gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANPartyHost.exe build/LANPartyClient.exe build/Overcharge.exe \
+          gh release create "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANParty-*.exe build/Overcharge-*.exe \
             --title "LAN Party Launcher $GITHUB_REF_NAME" \
             --notes "$NOTES"

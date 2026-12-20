@@ -1,9 +1,9 @@
 # LAN Party Launcher
 
-A Windows LAN party launcher split into two purpose-built executables from the same codebase:
+A Windows LAN party launcher. One exe, `LANParty-<version>.exe` (for example `LANParty-v1.7.2.exe`), runs on every PC: when it starts, the player picks **Host a party** or **Join a party**. It remembers the last pick, and the player can change it each time they open it.
 
-- **`LANPartyHost.exe` (Host):** Runs on one PC that owns the game folders. Serves the lobby page, distributes `LANPartyClient.exe` to friends over HTTP, shares game files over the LAN, and starts matches for everyone.
-- **`LANPartyClient.exe` (Client):** Runs on every other PC. Zero folder setup required—automatically discovers the Host on the LAN, mirrors the Host's game folders into its own local `games\` directory, and launches games when the Host starts a match.
+- **Host:** Runs on one PC that owns the game folders. Serves the lobby page, offers the launcher to friends over HTTP, shares game files over the LAN, and starts matches for everyone.
+- **Join (Client):** Runs on every other PC. Zero folder setup required—automatically discovers the Host on the LAN, mirrors the Host's game folders into its own local `games\` directory, and launches games when the Host starts a match.
 
 Supported default games:
 - **Overcharge: Arena Free-for-all**, an original arena shooter built into the launcher. It runs in a browser window, so there is nothing to install or sync. See [Overcharge](#overcharge).
@@ -19,7 +19,7 @@ Each release has a `LAN-LAUNCHER-V<version>.zip` that unzips to:
 ```
 LAN LAUNCHER V1.6.1\
   README.txt
-  LAUNCHER\   LANPartyHost.exe, LANPartyClient.exe, Overcharge.exe
+  LAUNCHER\   LANParty-<version>.exe, Overcharge-<version>.exe
   GAMES\      BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK
 ```
 
@@ -28,14 +28,14 @@ A launcher in a folder named `LAUNCHER` uses the `GAMES` folder beside it; other
 ## Lobby features
 
 - **Host address:** the Host's lobby shows both addresses clients connect to, each with a **Copy** button: the **Local** (LAN) address for players on your network and the **Public** (internet) address for remote players. The public address is looked up from api.ipify.org every 10 minutes. The lobby only ever shows the player names people type, never a PC's computer name.
-- **Music (Spotify):** in the lobby's **Music** card the host can paste a Spotify playlist link (**Host: set up Spotify** → **Share**) and every player gets an embedded Spotify player. For **song requests** the host needs Spotify Premium and a free Spotify developer app: open developer.spotify.com/dashboard, create an app, add the Redirect URI shown in the card (`http://127.0.0.1:28080/api/music/callback`), tick Web API, paste the app's Client ID into the card and press **Link Spotify**. Then anyone can search and request songs; they go into the host's Spotify queue with the requester's name, the card and chat show **Now playing** and who requested it, players can vote to skip (the song skips when more than half the lobby votes), and the host can skip at any time. The host also gets previous, play/pause and next buttons for their Spotify. Spotify must be open and playing on the Host PC. Everyone has a **Mute** button; the host's volume slider sets the host's Spotify volume (Spotify's embedded player has no volume control a page can set, so on other PCs use Mute or Windows' volume).
-- **Scoreboard:** Overcharge match winners are recorded automatically (bots don't count); for other games the host picks the winner and presses **Record win**. It is saved as `scoreboard.json` next to `LANPartyHost.exe` and every Client shows the Host's scoreboard.
+- **Music (Spotify):** in the lobby's **Music** card the host can paste a Spotify playlist link (**Host: set up Spotify** → **Share**) and every player gets an embedded Spotify player. For **song requests** the host needs Spotify Premium and a free Spotify developer app: open developer.spotify.com/dashboard, create an app, add the Redirect URI shown in the card (`http://127.0.0.1:28080/api/music/callback`), tick Web API, paste the app's Client ID into the card and press **Link Spotify**. Then anyone can search and request songs; they go into the host's Spotify queue with the requester's name, the card and chat show **Now playing** and who requested it, players can vote to skip (the song skips when more than half the lobby votes), and the host can skip at any time. The host also gets previous, play/pause and next buttons for their Spotify, and the host's search also finds playlists, with **Play now** to start a song or playlist right away. Spotify must be open and playing on the Host PC. Everyone has a **Mute** button; the host's volume slider sets the host's Spotify volume (Spotify's embedded player has no volume control a page can set, so on other PCs use Mute or Windows' volume).
+- **Scoreboard:** Overcharge match winners are recorded automatically (bots don't count); for other games the host picks the winner and presses **Record win**. It is saved as `scoreboard.json` next to the launcher exe and every Client shows the Host's scoreboard.
 - **Panels you can arrange:** drag the gaps between the columns to make them wider or narrower, drag a panel's bottom-right corner to make it taller or shorter, and press **–** to minimize a panel to its title bar (press **+** or the bar to bring it back). The layout is remembered on each PC; **Reset layout** at the bottom puts everything back. Music sits in the right-hand column.
 - **Connection timers:** each player shows how long they've been in the lobby.
 - **Controllers:** Xbox and PlayStation controllers work in the launcher's menus (d-pad or left stick to move, A/Cross to press, B/Circle to back out), with a *Controller connected* badge.
 - **Up to 4 players per PC:** any mix of keyboard and mouse and controllers (for example keyboard and mouse plus three controllers). Each extra player presses **Start** (Menu/Options) on their controller in the lobby and types a name, which ties that name to that controller. Overcharge then plays in split screen, one view per player, each driven by that player's device.
 
-Game engines and commercial game data are **not** bundled in this repository. Point the Host at your own game folders (or copy them into `games\` next to `LANPartyHost.exe`), and Clients mirror them automatically.
+Game engines and commercial game data are **not** bundled in this repository. Point the Host at your own game folders (or copy them into `games\` next to the launcher exe), and Clients mirror them automatically.
 
 ## Requirements
 
@@ -44,39 +44,39 @@ Game engines and commercial game data are **not** bundled in this repository. Po
   - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
     - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
     - **Unreal Tournament:** `System\UnrealTournament.exe` (OldUnreal 469 patch recommended), `Maps\DM-Deck16][.unr`, and `Textures\UTtech1.utx`.
-  - Allow `LANPartyHost.exe` and each game through Windows Firewall (**Private networks**).
+  - Allow the launcher (`LANParty-<version>.exe`) and each game through Windows Firewall (**Private networks**).
   - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**TCP 27970** for Overcharge, **UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
 - **Client PCs:**
-  - No game files or folder setup required—just `LANPartyClient.exe` and enough free disk space in its folder for the Host's synced games.
-  - Allow `LANPartyClient.exe` and each synced game through Windows Firewall (**Private networks**).
+  - No game files or folder setup required—just the launcher exe and enough free disk space in its folder for the Host's synced games.
+  - Allow the launcher and each synced game through Windows Firewall (**Private networks**).
   - Close any older pre-`v1.5.0` `LANPartyLauncher.exe` holding port `28080` before launching.
 - **Building from source:** Go 1.24 or newer.
 
 ## Getting started
 
 **Host (one PC):**
-1. Download `LANPartyHost.exe` from [GitHub Releases](https://github.com/dwsanders1995/LAN-PARTY-MANAGER/releases).
-2. Put it in its own folder and double-click it. Windows SmartScreen may ask **More info → Run anyway** the first time, because the .exe isn't signed.
+1. Download the release zip (or `LANParty-<version>.exe`) from [GitHub Releases](https://github.com/dwsanders1995/LAN-PARTY-MANAGER/releases).
+2. Put it in its own folder, double-click it and pick **Host a party**. Windows SmartScreen may ask **More info → Run anyway** the first time, because the .exe isn't signed.
 3. If Windows Firewall asks, tick **Private networks** and press **Allow**, for the launcher and for each game.
 4. Type your name and enter the lobby. Use **Change game folder** (or **Locate game folder**) to point each game at your install folder, or copy your game files into `games\quake3\` / `games\ut\`.
 5. Share the lobby URL shown at the bottom (e.g. `http://192.168.1.20:28080`).
 
 **Friends on the same network (Clients):**
-1. Open the host's address (`http://<host-ip>:28080`) in a browser and click **Download LANPartyClient.exe** (or grab `LANPartyClient.exe` directly from GitHub Releases).
-2. Put `LANPartyClient.exe` in its own folder, run it, and type a name.
+1. Open the host's address (`http://<host-ip>:28080`) in a browser and click **Download the launcher** (or grab it from GitHub Releases).
+2. Put it in its own folder, run it, pick **Join a party**, and type a name.
 3. The Client automatically finds the Host on the LAN and syncs each ready game into its local `games\` folder. Once synced, your badge turns **Ready** and you'll launch automatically when the Host presses **Start for everyone**.
 
 Players on a Mac, Linux, or phone can open the Host's address to join the lobby and chat in a browser. The games themselves run on Windows launcher PCs.
 
 ## Host vs. Client roles
 
-- **Host (`LANPartyHost.exe`):**
+- **Host (picked "Host a party"):**
   - Owns source game folders (via **Change game folder**, **Locate game folder**, or `launcher.json`).
-  - Serves `/download/client.exe` (embedded `LANPartyClient.exe`), `/api/games/manifest`, and `/api/games/file`.
+  - Serves `/download/client.exe` (the launcher exe itself), `/api/games/manifest`, and `/api/games/file`.
   - Can press **Start for everyone**, **Remove** players, and **Clear chat**.
   - Never syncs game files from any peer.
   - Posts a warning in chat if a second Host launcher appears on the same LAN.
-- **Client (`LANPartyClient.exe`):**
+- **Client (picked "Join a party"):**
   - Always syncs strictly from the connected peer advertising `role: "host"` (never from another Client), whether that Host is on the LAN, a VPN, or linked over the internet.
   - Returns `404` on `/download/*`, `/api/games/manifest`, and `/api/games/file`.
   - Never shows folder pickers, Steam/GOG auto-import, or host admin controls.
@@ -98,7 +98,7 @@ Overcharge is an open-source free-for-all arena shooter made for this launcher, 
 
 ## Players outside your network (over the internet)
 
-Remote players run `LANPartyClient.exe`. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too. A linked remote Client syncs game files from the Host over TCP 28080, just like a Client on the LAN.
+Remote players run the launcher and pick **Join a party**. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too. A linked remote Client syncs game files from the Host over TCP 28080, just like a Client on the LAN.
 
 The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)
@@ -117,13 +117,13 @@ Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (O
 
 ## Build
 
-Build `LANPartyClient.exe` first, place it in `clientbin/LANPartyClient.exe`, then build `LANPartyHost.exe` with `-tags embedclient` so the Host serves `LANPartyClient.exe` over HTTP:
+Release builds put the version in the exe names. `-X main.role=ask` builds the one exe that asks Host or Join on start (`-X main.role=host` or `client` still builds a single-role exe):
 
 ```bash
-mkdir -p build clientbin
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=client" -o build/LANPartyClient.exe .
-cp build/LANPartyClient.exe clientbin/LANPartyClient.exe
-GOOS=windows GOARCH=amd64 go build -trimpath -tags embedclient -ldflags "-H windowsgui -s -w -X main.role=host" -o build/LANPartyHost.exe .
+V=v1.7.2
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w -X main.role=ask -X main.version=$V" -o build/LANParty-$V.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o build/Overcharge-$V.exe ./cmd/overcharge
+tools/package-release.sh $V build build/LAN-LAUNCHER-${V^^}.zip
 ```
 
 `rsrc_windows_amd64.syso` holds the Windows icon and manifest. To regenerate it after changing the PNGs in `winres\` or `launcher.manifest`:

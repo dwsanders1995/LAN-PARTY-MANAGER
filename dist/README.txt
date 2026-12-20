@@ -3,9 +3,9 @@ LAN LAUNCHER {VERSION}
 
 WHAT'S IN THIS FOLDER
 ---------------------
-LAUNCHER\   LANPartyHost.exe   - run this on the ONE PC that hosts the party
-            LANPartyClient.exe - run this on everyone else's PC
-            Overcharge.exe     - the built-in arena shooter on its own (optional)
+LAUNCHER\   LANParty-{VERSION_LOWER}.exe   - the launcher, for the host and everyone else.
+                 When it starts, pick "Host a party" or "Join a party".
+            Overcharge-{VERSION_LOWER}.exe - the built-in arena shooter on its own (optional)
 GAMES\      one folder per game. Put each game's files in its folder:
             BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO,
             NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK. Each folder has a note saying what goes in it.
@@ -15,9 +15,11 @@ the GAMES folder next to the LAUNCHER folder.
 
 HOST (ONE PC)
 -------------
-1. Open LAUNCHER and double-click LANPartyHost.exe. Type your name.
-2. The top right of the lobby shows the address clients connect to, with a
-   Copy button. Send it to anyone outside your network.
+1. Open LAUNCHER, double-click the LANParty exe and pick "Host a party".
+   Type your name. (It remembers your pick; you can change it each time
+   you open the launcher.)
+2. The top right of the lobby shows the local and public addresses clients
+   connect to, each with a Copy button. Send it to anyone outside your network.
 3. "Pick a game" at the bottom shows every game and whether it was found in
    its GAMES folder. The launcher checks on its own every 15 seconds; press
    "Scan and verify" to check right away.
@@ -25,8 +27,8 @@ HOST (ONE PC)
 
 EVERYONE ELSE
 -------------
-Run LANPartyClient.exe (or open http://<host-ip>:28080 in a browser and
-download it). It finds the host on the LAN and copies the host's games into
+Run the LANParty exe and pick "Join a party" (or open
+http://<host-ip>:28080 in a browser and download it). It finds the host on the LAN and copies the host's games into
 its own GAMES folder.
 
 UP TO 4 PLAYERS ON ONE PC

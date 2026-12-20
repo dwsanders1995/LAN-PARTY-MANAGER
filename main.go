@@ -3,13 +3,18 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 )
 
 func appTitle() string {
+	if role == RoleAsk {
+		return "LAN Party Launcher"
+	}
 	if isHostRole(role) {
 		return "LAN Party Host"
 	}
@@ -21,11 +26,7 @@ func main() {
 	if err != nil {
 		fatal("Could not read launcher.json:\n" + err.Error())
 	}
-	if !isHostRole(role) {
-		for i := range cfg.Games {
-			cfg.Games[i].Dir = defaultGameDir(cfg.Games[i].ID)
-		}
-	}
+	unified = role == RoleAsk
 	localURL := fmt.Sprintf("http://127.0.0.1:%d/", cfg.WebPort)
 
 	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", cfg.WebPort))
@@ -43,6 +44,53 @@ func main() {
 		fatal(fmt.Sprintf("Could not open port %d for the lobby page:\n%v", cfg.WebPort, err))
 	}
 
+	handler := &swapHandler{}
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		// No WriteTimeout: large LAN game-file downloads can stream for minutes.
+	}
+	go srv.Serve(ln)
+
+	quit := make(chan struct{}, 1)
+	// The launcher runs until its window is closed, or the player presses Leave.
+	watchWindow := func() bool {
+		window := openWindow(localURL)
+		if window == nil {
+			return false
+		}
+		opened := time.Now()
+		go func() {
+			window.Wait()
+			// An instant exit means the browser handed the window to a copy
+			// already running; then the player quits with the Leave button.
+			if time.Since(opened) > 5*time.Second {
+				quit <- struct{}{}
+			}
+		}()
+		return true
+	}
+	windowOpen := false
+	if role == RoleAsk {
+		// one exe for everyone: ask whether this PC hosts or joins
+		choice := make(chan string, 1)
+		handler.set(chooserHandler(cfg.LastRole, choice))
+		windowOpen = watchWindow()
+		select {
+		case role = <-choice:
+		case <-quit:
+			os.Exit(0)
+		}
+		cfg.LastRole = role
+		saveConfig(cfg)
+	}
+	if !isHostRole(role) {
+		for i := range cfg.Games {
+			cfg.Games[i].Dir = defaultGameDir(cfg.Games[i].ID)
+		}
+	}
+
 	lobby, err := NewLobby(cfg.PlayerName, cfg.LobbyPort)
 	if err != nil {
 		fatal(err.Error())
@@ -53,16 +101,8 @@ func main() {
 		app.board = loadBoard(app.boardFile)
 		sortBoard(app.board)
 	}
-	quit := make(chan struct{}, 1)
 	app.onQuit = func() { quit <- struct{}{} }
-
-	srv := &http.Server{
-		Handler:           app.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		// No WriteTimeout: large LAN game-file downloads can stream for minutes.
-	}
-	go srv.Serve(ln)
+	handler.set(app.Handler())
 
 	if app.isHost() {
 		for _, err := range EnsureGameFolders(cfg.Games) {
@@ -84,17 +124,8 @@ func main() {
 		}
 	}()
 
-	// The launcher runs until its window is closed, or the player presses Leave.
-	if window := openWindow(localURL); window != nil {
-		opened := time.Now()
-		go func() {
-			window.Wait()
-			// An instant exit means the browser handed the window to a copy
-			// already running; then the player quits with the Leave button.
-			if time.Since(opened) > 5*time.Second {
-				quit <- struct{}{}
-			}
-		}()
+	if !windowOpen {
+		watchWindow()
 	}
 	<-quit
 	app.StopSync()
@@ -144,13 +175,20 @@ func probeRunning(port int) runningLauncher {
 			break
 		}
 	}
-	return classifyRunning(gotRole, gotVersion, role, version)
+	want := role
+	if role == RoleAsk && (gotRole == RoleHost || gotRole == RoleClient || gotRole == RoleAsk) {
+		want = gotRole // the one-exe launcher: whichever role it's in, it's this launcher
+	}
+	return classifyRunning(gotRole, gotVersion, want, version)
 }
 
 // classifyRunning decides whether a launcher already on the port is this same
 // launcher. Launchers older than v1.5.0 report no role or version.
 func classifyRunning(gotRole, gotVersion, wantRole, wantVersion string) runningLauncher {
 	r := runningLauncher{kind: probeDifferent, role: gotRole, version: gotVersion}
+	if gotRole == RoleAsk && wantRole == RoleAsk && gotVersion != "" && gotVersion == wantVersion {
+		r.kind = probeSame
+	}
 	if (gotRole == RoleHost || gotRole == RoleClient) && gotVersion != "" &&
 		gotRole == normalizeRole(wantRole) && gotVersion == wantVersion {
 		r.kind = probeSame
@@ -176,6 +214,84 @@ func portInUseMessage(port int, running runningLauncher, wantRole string) string
 	default:
 		who = roleLabel(running.role) + " " + running.version
 	}
-	return fmt.Sprintf("Another launcher (%s) is still running on port %d.\n\nClick Leave in that window (or end it in Task Manager), then open LAN Party %s again.",
-		who, port, roleLabel(normalizeRole(wantRole)))
+	again := "LAN Party " + roleLabel(normalizeRole(wantRole))
+	if wantRole == RoleAsk {
+		again = "the LAN Party launcher"
+	}
+	return fmt.Sprintf("Another launcher (%s) is still running on port %d.\n\nClick Leave in that window (or end it in Task Manager), then open %s again.",
+		who, port, again)
+}
+
+// swapHandler serves the start screen until the player picks a role, then
+// the lobby.
+type swapHandler struct {
+	mu sync.RWMutex
+	h  http.Handler
+}
+
+func (s *swapHandler) set(h http.Handler) {
+	s.mu.Lock()
+	s.h = h
+	s.mu.Unlock()
+}
+
+func (s *swapHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	h := s.h
+	s.mu.RUnlock()
+	if h == nil {
+		http.Error(w, "starting", http.StatusServiceUnavailable)
+		return
+	}
+	h.ServeHTTP(w, r)
+}
+
+// chooserHandler is the start screen of the one-exe launcher: Host a party
+// or Join a party. last is the previous choice, picked for the player.
+func chooserHandler(last string, choice chan<- string) http.Handler {
+	static, _ := fs.Sub(webFiles, "web")
+	files := http.FileServer(http.FS(static))
+	var once sync.Once
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		page, err := fs.ReadFile(static, "choose.html")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(page)
+	})
+	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"role": RoleAsk, "version": version})
+	})
+	mux.HandleFunc("GET /api/choose", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"last": normalizeLast(last), "version": version})
+	})
+	mux.HandleFunc("POST /api/choose", func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopback(r) {
+			http.Error(w, "only this PC picks", http.StatusForbidden)
+			return
+		}
+		var req struct{ Role string }
+		if err := readJSON(r, &req); err != nil || (req.Role != RoleHost && req.Role != RoleClient) {
+			apiError(w, "Pick Host or Join.")
+			return
+		}
+		once.Do(func() { choice <- req.Role })
+		writeJSON(w, map[string]any{"ok": true})
+	})
+	mux.Handle("GET /", files)
+	return mux
+}
+
+func normalizeLast(r string) string {
+	if r == RoleClient {
+		return RoleClient
+	}
+	if r == RoleHost {
+		return RoleHost
+	}
+	return ""
 }

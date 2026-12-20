@@ -147,7 +147,7 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 		if who == "" {
 			who = peer.IP
 		}
-		a.addChat(fmt.Sprintf("* Warning: another Host launcher (%s at %s) is running on the LAN. Only one PC should run LANPartyHost.exe.", who, peer.IP))
+		a.addChat(fmt.Sprintf("* Warning: another Host launcher (%s at %s) is running on the LAN. Only one PC should host.", who, peer.IP))
 	}
 	return a
 }
@@ -205,6 +205,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/music/skip", a.handleMusicSkip)
 	mux.HandleFunc("POST /api/music/volume", a.handleMusicVolume)
 	mux.HandleFunc("POST /api/music/control", a.handleMusicControl)
+	mux.HandleFunc("POST /api/music/play", a.handleMusicPlay)
 	mux.HandleFunc("POST /api/music/setup", a.handleMusicSetup)
 	mux.HandleFunc("GET /api/music/connect", a.handleMusicConnect)
 	mux.HandleFunc("GET /api/music/callback", a.handleMusicCallback)
@@ -258,11 +259,41 @@ func (a *App) session(r *http.Request) *session {
 	return s
 }
 
+// launcherExeName is the one-exe launcher's file name for this version,
+// such as LANParty-v1.7.2.exe.
+func launcherExeName() string {
+	if version == "" || version == "dev" {
+		return "LANParty.exe"
+	}
+	return "LANParty-" + version + ".exe"
+}
+
 // handleDownloadClient serves LANPartyClient.exe from the Host so friends on
 // the LAN always download the Client launcher, never a second Host.
 func (a *App) handleDownloadClient(w http.ResponseWriter, r *http.Request) {
 	if !a.isHost() {
 		http.NotFound(w, r)
+		return
+	}
+	if unified {
+		// one exe for everyone: friends download this same launcher and pick Join
+		self, err := os.Executable()
+		if err != nil {
+			http.Error(w, "could not find the launcher exe", http.StatusInternalServerError)
+			return
+		}
+		f, err := os.Open(self)
+		if err != nil {
+			http.Error(w, "could not open the launcher exe", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		info, _ := f.Stat()
+		name := launcherExeName()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, name, info.ModTime(), f)
 		return
 	}
 	if len(embeddedClientExe) > 0 {
