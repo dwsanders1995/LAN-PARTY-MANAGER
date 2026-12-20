@@ -869,10 +869,14 @@ function renderMusic(s, native, isHost) {
     $("now-title").textContent = now.name;
     $("now-artist").textContent = now.artist + (m.on ? "" : " (paused)");
     $("now-by").textContent = m.by ? "Requested by " + m.by : "";
-    $("skip-btn").hidden = !host;
     $("vote-btn").hidden = host;
     $("vote-btn").textContent = `Vote to skip (${m.v || 0}/${m.n || 1})`;
   }
+  // the host's own Spotify buttons: previous, play/pause, next
+  $("transport").hidden = !(host && m.ok);
+  $("play-btn").classList.toggle("playing", !!m.on);
+  $("play-btn").title = m.on ? "Pause" : "Play";
+  $("play-btn").setAttribute("aria-label", $("play-btn").title);
   if (changed("queue", m.q)) {
     $("queue-list").replaceChildren(...(m.q || []).map((r, i) => el("li", {},
       el("span", { class: "muted small-text" }, i === 0 ? "Next" : String(i + 1)),
@@ -918,6 +922,11 @@ $("vol").addEventListener("input", () => {
   }, 250);
 });
 $("skip-btn").addEventListener("click", () => act("/api/music/skip", {}));
+$("prev-btn").addEventListener("click", () => act("/api/music/control", { action: "prev" }));
+$("play-btn").addEventListener("click", () => {
+  const playing = $("play-btn").classList.toggle("playing"); // show it right away
+  act("/api/music/control", { action: playing ? "play" : "pause" });
+});
 $("vote-btn").addEventListener("click", () => act("/api/music/vote", {}));
 $("song-search").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -958,3 +967,99 @@ $("client-form").addEventListener("submit", (e) => {
   act("/api/music/setup", { clientId: $("client-id").value.trim() });
 });
 $("unlink-spotify").addEventListener("click", () => act("/api/music/setup", { unlink: true }));
+
+/* Panel layout: drag the gutters to change column widths, drag a panel's
+   bottom-right corner to change its height, minimize a panel to its title
+   bar. All of it is remembered on this PC. */
+
+const layoutKey = "lobbyLayout";
+let layout = {};
+try { layout = JSON.parse(localStorage.getItem(layoutKey)) || {}; } catch (_) { layout = {}; }
+layout.min = layout.min || {};
+layout.h = layout.h || {};
+function saveLayout() { localStorage.setItem(layoutKey, JSON.stringify(layout)); }
+
+const panels = [...document.querySelectorAll(".card[data-panel]")];
+function setMin(card, min) {
+  card.classList.toggle("min", min);
+  const btn = card.querySelector(".min-btn");
+  btn.textContent = min ? "+" : "\u2013";
+  btn.title = min ? "Show this panel" : "Minimize this panel";
+  btn.setAttribute("aria-label", btn.title);
+  btn.setAttribute("aria-expanded", String(!min));
+}
+for (const card of panels) {
+  const name = card.dataset.panel;
+  const head = card.querySelector(":scope > .chat-head, :scope > .games-head");
+  head.classList.add("panel-head");
+  const btn = el("button", { type: "button", class: "min-btn" });
+  head.append(btn);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    layout.min[name] = !card.classList.contains("min");
+    setMin(card, layout.min[name]);
+    saveLayout();
+  });
+  // a minimized panel's whole bar brings it back
+  head.addEventListener("click", (e) => {
+    if (!card.classList.contains("min") || e.target.closest("button, a, input, select")) return;
+    layout.min[name] = false;
+    setMin(card, false);
+    saveLayout();
+  });
+  setMin(card, !!layout.min[name]);
+  if (layout.h[name]) card.style.height = layout.h[name];
+}
+// the browser sets an inline height when a panel is resized by its corner
+window.addEventListener("pointerup", () => {
+  let dirty = false;
+  for (const card of panels) {
+    const h = card.classList.contains("min") ? layout.h[card.dataset.panel] : card.style.height;
+    if ((h || "") !== (layout.h[card.dataset.panel] || "")) { layout.h[card.dataset.panel] = h || ""; dirty = true; }
+  }
+  if (dirty) saveLayout();
+});
+
+const lobbyEl = $("lobby");
+function applyWidths() {
+  if (layout.left) lobbyEl.style.setProperty("--left-w", layout.left + "px");
+  else lobbyEl.style.removeProperty("--left-w");
+  if (layout.right) lobbyEl.style.setProperty("--right-w", layout.right + "px");
+  else lobbyEl.style.removeProperty("--right-w");
+}
+applyWidths();
+for (const g of document.querySelectorAll(".gutter")) {
+  g.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    g.setPointerCapture(e.pointerId);
+    g.classList.add("dragging");
+    document.body.classList.add("col-resizing");
+    const box = lobbyEl.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(lobbyEl).paddingLeft) || 0;
+    const move = (ev) => {
+      const max = Math.max(260, box.width - 2 * pad - 320 - (g.dataset.gutter === "left" ? (layout.right || 340) : (layout.left || 300)));
+      if (g.dataset.gutter === "left") layout.left = Math.round(Math.min(max, Math.max(200, ev.clientX - box.left - pad)));
+      else layout.right = Math.round(Math.min(max, Math.max(240, box.right - pad - ev.clientX)));
+      applyWidths();
+    };
+    const up = () => {
+      g.classList.remove("dragging");
+      document.body.classList.remove("col-resizing");
+      g.removeEventListener("pointermove", move);
+      g.removeEventListener("pointerup", up);
+      g.removeEventListener("pointercancel", up);
+      saveLayout();
+    };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("pointerup", up);
+    g.addEventListener("pointercancel", up);
+  });
+  // double-click a gutter to put that column back to its normal width
+  g.addEventListener("dblclick", () => { delete layout[g.dataset.gutter]; applyWidths(); saveLayout(); });
+}
+$("layout-reset").addEventListener("click", () => {
+  layout = { min: {}, h: {} };
+  saveLayout();
+  applyWidths();
+  for (const card of panels) { card.style.height = ""; setMin(card, false); }
+});

@@ -610,6 +610,47 @@ func (a *App) handleMusicSkip(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// handleMusicControl is the host's play, pause and previous buttons (next is
+// handleMusicSkip). They drive the host's own Spotify.
+func (a *App) handleMusicControl(w http.ResponseWriter, r *http.Request) {
+	if a.hostMusicSession(w, r) == nil {
+		return
+	}
+	var req struct{ Action string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	method, path := "", ""
+	switch req.Action {
+	case "play":
+		method, path = http.MethodPut, "/me/player/play"
+	case "pause":
+		method, path = http.MethodPut, "/me/player/pause"
+	case "prev":
+		method, path = http.MethodPost, "/me/player/previous"
+	default:
+		apiError(w, "Unknown music button.")
+		return
+	}
+	if _, err := a.music.api(method, path, nil); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	if req.Action != "prev" {
+		a.music.mu.Lock()
+		a.music.playing = req.Action == "play"
+		a.music.mu.Unlock()
+		a.lobby.sendHello()
+	}
+	go func() { // show the change soon
+		time.Sleep(700 * time.Millisecond)
+		a.music.poll()
+		a.lobby.sendHello()
+	}()
+	writeJSON(w, map[string]any{"ok": true, "playing": req.Action == "play"})
+}
+
 func (a *App) handleMusicVolume(w http.ResponseWriter, r *http.Request) {
 	if a.hostMusicSession(w, r) == nil {
 		return
