@@ -7,8 +7,8 @@ LAUNCHER\   LANPartyHost.exe   - run this on the ONE PC that hosts the party
             LANPartyClient.exe - run this on everyone else's PC
             Overcharge.exe     - the built-in arena shooter on its own (optional)
 GAMES\      one folder per game. Put each game's files in its folder:
-            BURNOUT_3, COD_2, COD_4, DIABLO_2, HALO, NFSU2, QUAKE_3,
-            TWISTED_METAL_BLACK. Each folder has a note saying what goes in it.
+            BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO,
+            NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK. Each folder has a note saying what goes in it.
 
 Keep LAUNCHER and GAMES side by side: the launcher looks for its games in
 the GAMES folder next to the LAUNCHER folder.
@@ -40,6 +40,13 @@ SCOREBOARD
 ----------
 Overcharge winners are added automatically. For other games, the host picks
 the winner under Scoreboard and presses "Record win".
+
+MUSIC
+-----
+The host can share a Spotify playlist from the Music card, and everyone gets
+a player. For song requests (Spotify Premium), the host opens
+"Host: set up Spotify" and follows the three steps there. Players request
+songs, vote to skip, and see who requested what is playing.
 
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.

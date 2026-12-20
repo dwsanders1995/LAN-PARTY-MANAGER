@@ -88,7 +88,7 @@ func (a *App) handleLocals(w http.ResponseWriter, r *http.Request) {
 			a.locals = append(a.locals, localPlayer{Name: name, Dev: req.Dev, Pad: req.Pad, PadID: req.PadID, joined: time.Now()})
 		}
 		if msg == "" {
-			defer a.announce(fmt.Sprintf("* %s joined the lobby on %s (%s)", name, hostname(), devLabel(req.Dev)))
+			defer a.announce(fmt.Sprintf("* %s joined the lobby (%s)", name, devLabel(req.Dev)))
 		}
 	case "remove":
 		if req.Slot <= 0 || req.Slot >= len(a.locals) {
@@ -457,3 +457,42 @@ func (a *App) unreachableURL(host string, port int, target string) string {
 
 // reachCheck is replaced in tests.
 var reachCheck = canReach
+
+// ---------- public address ----------
+
+// publicIPURL answers with this network's public IP address as plain text.
+var publicIPURL = "https://api.ipify.org"
+
+// WatchPublicIP looks up the host network's public IP address, which
+// players outside the network connect to, and again every 10 minutes.
+func (a *App) WatchPublicIP() {
+	for {
+		if ip := lookupPublicIP(); ip != "" {
+			a.mu.Lock()
+			a.publicIP = ip
+			a.mu.Unlock()
+			time.Sleep(10 * time.Minute)
+		} else {
+			a.mu.Lock()
+			a.publicTried = true
+			a.mu.Unlock()
+			time.Sleep(time.Minute)
+		}
+	}
+}
+
+func lookupPublicIP() string {
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Get(publicIPURL)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var buf [64]byte
+	n, _ := resp.Body.Read(buf[:])
+	ip := net.ParseIP(strings.TrimSpace(string(buf[:n])))
+	if ip == nil || ip.To4() == nil {
+		return ""
+	}
+	return ip.String()
+}

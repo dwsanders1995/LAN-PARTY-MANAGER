@@ -185,7 +185,7 @@ func TestOldLauncherJSONGetsNewGames(t *testing.T) {
 	for _, g := range cfg.Games {
 		ids = append(ids, g.ID)
 	}
-	want := "overcharge,quake3,cod2,cod4,diablo2,halo,nfsu2,burnout3,twistedmetal,mine"
+	want := "overcharge,quake3,cod2,cod4,diablo2,halo,nfsu2,golf,tfc,burnout3,twistedmetal,mine"
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("games = %s", strings.Join(ids, ","))
 	}

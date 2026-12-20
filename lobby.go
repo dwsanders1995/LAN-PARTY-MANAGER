@@ -35,6 +35,7 @@ type Packet struct {
 	MsgID      string       `json:"i,omitempty"`  // chat, launch, kick, clearchat: id used to drop duplicates
 	Origin     string       `json:"a,omitempty"`  // set when relayed: the original sender's IP
 	Board      []BoardRow   `json:"sb,omitempty"` // hello from a host: the lobby scoreboard
+	Music      *MusicInfo   `json:"mu,omitempty"` // hello from a host: playlist, song playing and requests
 }
 
 // BoardRow is one player on the lobby scoreboard: matches won, overall
@@ -68,6 +69,7 @@ type Peer struct {
 	Players    []PlayerInfo
 	Linked     bool // joined this lobby by address from outside the LAN
 	Board      []BoardRow
+	Music      *MusicInfo
 	LastSeen   time.Time
 }
 
@@ -108,6 +110,7 @@ type Lobby struct {
 	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
 	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
 	LocalBoard    func() []BoardRow                                         // host's scoreboard, advertised in hello packets
+	LocalMusic    func() *MusicInfo                                         // host's music, advertised in hello packets
 
 	OnChange     func()                        // player list changed
 	OnChat       func(line string)             // chat line received
@@ -301,6 +304,9 @@ func (l *Lobby) sendHello() {
 	if l.LocalBoard != nil && p.Role == RoleHost && !p.Linked {
 		p.Board = l.LocalBoard()
 	}
+	if l.LocalMusic != nil && p.Role == RoleHost && !p.Linked {
+		p.Music = l.LocalMusic()
+	}
 	l.send(p)
 }
 
@@ -456,6 +462,7 @@ func sanitizePacket(p *Packet) {
 		board = append(board, BoardRow{Name: name, Wins: max(0, r.Wins), Games: games})
 	}
 	p.Board = board
+	p.Music = sanitizeMusic(p.Music)
 	if p.Kind == "chat" {
 		p.Text = truncateRunes(strings.TrimSpace(p.Text), 320)
 	}
@@ -594,6 +601,7 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 		peer.Syncing = p.Syncing
 		peer.Players = p.Players
 		peer.Board = p.Board
+		peer.Music = p.Music
 	}
 	nowHost := peer.IsHost()
 	peerCopy := *peer

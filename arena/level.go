@@ -55,6 +55,9 @@ type Level struct {
 	Spawns []Spawn    `json:"spawns"`
 	Items  []ItemSpot `json:"items"`
 	Lights []Vec      `json:"lights"`
+	// GravityScale is the host's gravity setting (0 means normal). The
+	// client gets it with the rules, so it isn't part of the level JSON.
+	GravityScale float64 `json:"-"`
 }
 
 func box(x0, y0, z0, x1, y1, z1 float64, mat string) Box {

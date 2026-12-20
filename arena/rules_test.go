@@ -1,6 +1,9 @@
 package arena
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestRulesApplyToEveryone(t *testing.T) {
 	cfg := DefaultConfig()
@@ -64,5 +67,35 @@ func TestMatchWinReported(t *testing.T) {
 	s.mu.Unlock()
 	if w := <-got; w != "Dalton" {
 		t.Fatalf("winner %q", w)
+	}
+}
+
+func TestMovementRules(t *testing.T) {
+	r := Rules{RunSpeed: 9, Gravity: -1, DoubleJump: true}.clean()
+	if r.RunSpeed != 2.5 || r.Gravity != 1 || !r.DoubleJump {
+		t.Fatalf("clean: %+v", r)
+	}
+	d := DefaultRules()
+	if d.RunSpeed != 1.4 || d.Gravity != 1 || d.DoubleJump {
+		t.Fatalf("defaults: %+v", d)
+	}
+
+	// gravity is shared by everyone, bots included, through the level
+	s := New(DefaultConfig())
+	fall := func() float64 {
+		b := &Body{Pos: Vec{0, 30, 0}}
+		for i := 0; i < 30; i++ {
+			s.level.Move(b, 1.0/60)
+		}
+		return 30 - b.Pos.Y
+	}
+	normal := fall()
+	s.mu.Lock()
+	r = s.cfg.Rules
+	r.Gravity = 0.5
+	s.setRules(r)
+	s.mu.Unlock()
+	if low := fall(); math.Abs(low-normal/2) > 0.05 {
+		t.Fatalf("low gravity fell %.2f, normal %.2f", low, normal)
 	}
 }

@@ -69,6 +69,11 @@ type Config struct {
 	// OverchargeRules are the host's match settings (weapons, respawn,
 	// health), changed from the game's Esc menu.
 	OverchargeRules *arena.Rules `json:"overchargeRules,omitempty"`
+	// Spotify: the host's playlist (as an embed URL), their Spotify app's
+	// Client ID, and the sign-in that lets the launcher queue songs.
+	SpotifyPlaylist string `json:"spotifyPlaylist,omitempty"`
+	SpotifyClientID string `json:"spotifyClientId,omitempty"`
+	SpotifyRefresh  string `json:"spotifyRefresh,omitempty"`
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
@@ -121,6 +126,21 @@ func defaultConfig() Config {
 				ID: "nfsu2", Name: "Need for Speed: Underground 2", Dir: gameDir("NFSU2"), FindAnyExe: true,
 				ClientExe: "speed2.exe",
 				SetupHelp: "Put your Need for Speed Underground 2 install (with speed2.exe) in the GAMES\\NFSU2 folder. Everyone's game opens; the host creates a LAN race and the others join it.",
+			},
+			{
+				ID: "golf", Name: "Golf With Your Friends", Dir: gameDir("GOLF_WITH_FRIENDS"), FindAnyExe: true,
+				ClientExe: "Golf With Your Friends.exe", AltClientExes: []string{"GolfWithYourFriends.exe"},
+				SetupHelp: "Put your Golf With Your Friends install (with Golf With Your Friends.exe) in the GAMES\\GOLF_WITH_FRIENDS folder. Everyone's game opens; the host makes a lobby in the game and the others join it.",
+			},
+			{
+				ID: "tfc", Name: "Team Fortress Classic", Dir: gameDir("TEAM_FORTRESS_CLASSIC"), FindAnyExe: true,
+				ClientExe: "hl.exe", AltClientExes: []string{"xash3d.exe", "tfc.exe"},
+				// the host's game runs a listen server on 2fort and everyone connects to it
+				HostArgs: []string{"-game", "tfc", "+name", "{name}", "+hostname", "{name}", "+maxplayers", "16",
+					"+sv_lan", "1", "+map", "2fort"},
+				JoinArgs:  []string{"-game", "tfc", "+name", "{name}", "+connect", "{host}:27015"},
+				JoinDelay: 12,
+				SetupHelp: "Put a Half-Life install with Team Fortress Classic (hl.exe and the tfc folder) in the GAMES\\TEAM_FORTRESS_CLASSIC folder.",
 			},
 			ps2Game("burnout3", "Burnout 3: Takedown", "BURNOUT_3", "xemu.exe"),
 			ps2Game("twistedmetal", "Twisted Metal: Black", "TWISTED_METAL_BLACK"),

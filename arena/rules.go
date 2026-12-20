@@ -18,12 +18,19 @@ type Rules struct {
 	StartArmor    int     `json:"startArmor"`
 	HealthPickups bool    `json:"healthPickups"` // health and Overcharge Health in the arena
 	ArmorPickups  bool    `json:"armorPickups"`
+	// RunSpeed is how much faster players move while holding Shift (or
+	// clicking in the left stick).
+	RunSpeed float64 `json:"runSpeed"`
+	// DoubleJump lets players jump once more in mid-air.
+	DoubleJump bool `json:"doubleJump"`
+	// Gravity scales the arena's gravity for everyone, bots included.
+	Gravity float64 `json:"gravity"`
 }
 
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
 	return Rules{StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
-		StartHealth: 100, HealthPickups: true, ArmorPickups: true}
+		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1}
 }
 
 // clean keeps every setting in a sensible range.
@@ -51,6 +58,14 @@ func (r Rules) clean() Rules {
 	}
 	r.StartHealth = int(clamp(float64(r.StartHealth), 1, 200))
 	r.StartArmor = int(clamp(float64(r.StartArmor), 0, 200))
+	if r.RunSpeed <= 0 || r.RunSpeed != r.RunSpeed {
+		r.RunSpeed = 1.4
+	}
+	r.RunSpeed = clamp(r.RunSpeed, 1, 2.5)
+	if r.Gravity <= 0 || r.Gravity != r.Gravity {
+		r.Gravity = 1
+	}
+	r.Gravity = clamp(r.Gravity, 0.25, 2)
 	return r
 }
 

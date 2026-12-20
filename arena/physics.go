@@ -87,9 +87,17 @@ func (L *Level) moveAxis(b *Body, axis int, d float64) {
 	}
 }
 
+// gravity is the host's gravity setting as a multiple of normal.
+func (L *Level) gravity() float64 {
+	if L.GravityScale <= 0 {
+		return 1
+	}
+	return L.GravityScale
+}
+
 // Move advances a body by dt under gravity, colliding with the level.
 func (L *Level) Move(b *Body, dt float64) {
-	b.Vel.Y -= Gravity * dt
+	b.Vel.Y -= Gravity * L.gravity() * dt
 	speed := b.Vel.Len()
 	steps := int(math.Ceil(speed * dt / 0.25))
 	if steps < 1 {
@@ -171,7 +179,7 @@ func (L *Level) Walk(b *Body, wishDir Vec, jump bool, dt float64) {
 	if b.OnGround {
 		for _, p := range L.Pads {
 			if math.Abs(b.Pos.Y-p.Pos.Y) < 0.3 && b.Pos.FlatDist(p.Pos) < p.Radius {
-				b.Vel = p.Vel
+				b.Vel = p.Vel.Mul(math.Sqrt(L.gravity()))
 				b.OnGround = false
 				b.Pos.Y += 0.05
 			}
