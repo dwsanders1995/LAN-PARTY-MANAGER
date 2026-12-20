@@ -8,7 +8,8 @@ A Windows LAN party launcher split into two purpose-built executables from the s
 Supported default games:
 - **Overcharge: Arena Free-for-all**, an original arena shooter built into the launcher. It runs in a browser window, so there is nothing to install or sync. See [Overcharge](#overcharge).
 - **Quake III Arena** (ioquake3 or your own quake3.exe), **Call of Duty 2** and **Call of Duty 4**: the host's game starts a server and everyone's game connects to it.
-- **Diablo II**, **Halo: Combat Evolved**, **Need for Speed: Underground 2**: everyone's game opens; the host creates a LAN game in it and the others join from the game's LAN list.
+- **Team Fortress Classic**: the host's game starts a server on 2fort and everyone's own copy connects to it.
+- **Diablo II**, **Golf With Your Friends**, **Halo: Combat Evolved**, **Need for Speed: Underground 2**: everyone's game opens; the host creates a LAN game in it and the others join from the game's LAN list.
 - **Burnout 3: Takedown** and **Twisted Metal: Black**, played through an emulator (such as PCSX2) kept in their GAMES folder with your own disc image. The launcher opens the emulator with the disc image it finds there.
 
 ## Release layout
@@ -19,14 +20,15 @@ Each release has a `LAN-LAUNCHER-V<version>.zip` that unzips to:
 LAN LAUNCHER V1.6.1\
   README.txt
   LAUNCHER\   LANPartyHost.exe, LANPartyClient.exe, Overcharge.exe
-  GAMES\      BURNOUT_3, COD_2, COD_4, DIABLO_2, HALO, NFSU2, QUAKE_3, TWISTED_METAL_BLACK
+  GAMES\      BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK
 ```
 
 A launcher in a folder named `LAUNCHER` uses the `GAMES` folder beside it; otherwise it uses a `GAMES` folder next to the exe. A game counts as present when its program is in its folder, or up to three folders down (so a whole install folder can be dropped in). The lobby's **Pick a game** list shows each game as found or missing, rescans every 15 seconds, and has a **Scan and verify** button. `tools/package-release.sh` builds the zip.
 
 ## Lobby features
 
-- **Host address:** the Host's lobby shows the IP address clients connect to, with a **Copy** button.
+- **Host address:** the Host's lobby shows both addresses clients connect to, each with a **Copy** button: the **Local** (LAN) address for players on your network and the **Public** (internet) address for remote players. The public address is looked up from api.ipify.org every 10 minutes. The lobby only ever shows the player names people type, never a PC's computer name.
+- **Music (Spotify):** in the lobby's **Music** card the host can paste a Spotify playlist link (**Host: set up Spotify** → **Share**) and every player gets an embedded Spotify player. For **song requests** the host needs Spotify Premium and a free Spotify developer app: open developer.spotify.com/dashboard, create an app, add the Redirect URI shown in the card (`http://127.0.0.1:28080/api/music/callback`), tick Web API, paste the app's Client ID into the card and press **Link Spotify**. Then anyone can search and request songs; they go into the host's Spotify queue with the requester's name, the card and chat show **Now playing** and who requested it, players can vote to skip (the song skips when more than half the lobby votes), and the host can skip at any time. Spotify must be open and playing on the Host PC. Everyone has a **Mute** button; the host's volume slider sets the host's Spotify volume (Spotify's embedded player has no volume control a page can set, so on other PCs use Mute or Windows' volume).
 - **Scoreboard:** Overcharge match winners are recorded automatically (bots don't count); for other games the host picks the winner and presses **Record win**. It is saved as `scoreboard.json` next to `LANPartyHost.exe` and every Client shows the Host's scoreboard.
 - **Connection timers:** each player shows how long they've been in the lobby.
 - **Controllers:** Xbox and PlayStation controllers work in the launcher's menus (d-pad or left stick to move, A/Cross to press, B/Circle to back out), with a *Controller connected* badge.
@@ -88,7 +90,7 @@ Overcharge is an open-source free-for-all arena shooter made for this launcher, 
 - **Rules:** First to 20 frags or 10 minutes, then a new match starts after 12 seconds. Bots fill the match up to 4 players and leave as people join. The host (the player on the Host PC) can change that or remove the bots from the game's Esc menu; the choice is saved as `overchargeBots` in `launcher.json`.
 - **Weapons:** 1 Pulse Blaster (start weapon), 2 Scattergun, 3 Havoc Launcher (splash, rocket jumps), 4 Arc Caster (short-range beam), 5 Lance (long-range, high damage). Pickups: health, Overcharge Health (+100, up to 200), armor shards, light and heavy armor, ammo.
 - **Controls:** WASD move, Space jump (hold to keep hopping), mouse aim and fire, 1-5 or the wheel to switch weapons, Tab scores, T chat, Esc menu (sensitivity, field of view, volume, invert mouse, fullscreen). Controllers: left stick move, right stick aim, RT/R2 fire, A/Cross jump, LB/RB or Y to switch weapons, View/Share scores, Menu/Options for the menu.
-- **Host settings:** the host's Esc menu sets bots, starting weapons, which weapons are in the arena, weapon damage, infinite ammo, respawn delay, starting health and armor, and health/armor pickups, for everyone (saved as `overchargeRules` in `launcher.json`). **End game** (host only) sends every player out of the match with a message that the host ended the game.
+- **Host settings:** the host's Esc menu sets bots, starting weapons, which weapons are in the arena, weapon damage, infinite ammo, respawn delay, starting health and armor, health/armor pickups, run speed (players hold **Shift**, or click the left stick, to run), double jump on or off, and gravity, for everyone (saved as `overchargeRules` in `launcher.json`). **End game** (host only) sends every player out of the match with a message that the host ended the game.
 - **Crown:** the player leading the match wears a crown.
 - **How it works:** `arena/` holds the Go match server (items, damage, frags, projectiles, bots on a nav graph) and `arena/web/` the [three.js](https://threejs.org/) client (MIT, `arena/web/lib/three-LICENSE.txt`). Each player moves on their own PC with the same movement rules as the server and reports their position 30 times a second; the server decides hits, with lag compensation for hitscan weapons. The Host serves the game on its own port, TCP 27970 (`arenaPort` in `launcher.json`), over HTTP and a WebSocket.
 - **Standalone:** `cmd/overcharge` runs the same game without the launcher: `go run ./cmd/overcharge` serves it on port 27970 and opens it in the browser (flags: `-port`, `-bots`, `-frags`, `-minutes`).

@@ -196,8 +196,8 @@ function render() {
   }
 
   $("me-line").textContent = native
-    ? `You are ${s.me.name} on ${s.pc}` + (!isHost && s.linked ? `, linked to the lobby at ${s.linked}` : "")
-    : `You are ${s.me.name}, in the lobby hosted by ${s.pc}`;
+    ? `You are ${s.me.name}` + (!isHost && s.linked ? `, linked to the lobby at ${s.linked}` : "")
+    : `You are ${s.me.name}` + (s.host && s.host.name ? `, in ${s.host.name}'s lobby` : "");
   $("status").textContent = native ? (s.inGame ? s.status : "") : "";
   $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
   // a browser game is running: anyone can open it, and a launcher player
@@ -215,6 +215,7 @@ function render() {
   if (changed("board", s.board, s.canScore, s.players.map((p) => p.name), s.games.map((g) => g.id), selectedGame)) {
     renderBoard(s);
   }
+  renderMusic(s, native, isHost);
   $("scan-note").textContent = native && s.lastScan ? "Last checked " + s.lastScan : "";
   $("scan-btn").hidden = !native;
   if (s.chatCleared > chatCleared) {
@@ -257,7 +258,7 @@ function renderPlayers(players, native, inGame) {
       el("span", { class: "dot" + (playing ? " playing" : ""), title: p.status }),
       el("div", { class: "who" }, name,
         el("span", { class: "conn-timer", title: "Time connected to the lobby" }, "Connected " + fmtDuration(p.up || 0)),
-        el("span", {}, `${p.status} · ${p.where}`)),
+        el("span", {}, p.where ? `${p.status} · ${p.where}` : p.status)),
       playerBadge(p));
     if (p.local && p.slot > 0 && !inGame) {
       li.append(el("button", {
@@ -563,10 +564,13 @@ function fmtDuration(secs) {
 function renderIP(s, native, isHost) {
   const box = $("ip-box");
   const ips = s.ips || [];
-  box.hidden = !(native && isHost && ips.length);
+  box.hidden = !(native && isHost && (ips.length || s.publicIP));
   if (box.hidden) return;
-  $("host-ip").textContent = ips[0];
+  $("host-ip").textContent = ips[0] || "not found";
+  $("copy-ip").disabled = !ips.length;
   $("ip-more").textContent = ips.length > 1 ? "also " + ips.slice(1).join(", ") : "";
+  $("public-ip").textContent = s.publicIP || (s.publicTried ? "not found (no internet?)" : "looking it up...");
+  $("copy-public").disabled = !s.publicIP;
 }
 
 async function copyText(text) {
@@ -584,19 +588,23 @@ async function copyText(text) {
   }
 }
 
-$("copy-ip").addEventListener("click", async () => {
-  const btn = $("copy-ip");
-  const ok = await copyText($("host-ip").textContent);
-  btn.textContent = ok ? "Copied!" : "Press Ctrl+C";
-  btn.classList.toggle("copied", ok);
-  if (!ok) {
-    const r = document.createRange();
-    r.selectNodeContents($("host-ip"));
-    getSelection().removeAllRanges();
-    getSelection().addRange(r);
-  }
-  setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1600);
-});
+function copyButton(btnId, srcId) {
+  $(btnId).addEventListener("click", async () => {
+    const btn = $(btnId);
+    const ok = await copyText($(srcId).textContent);
+    btn.textContent = ok ? "Copied!" : "Press Ctrl+C";
+    btn.classList.toggle("copied", ok);
+    if (!ok) {
+      const r = document.createRange();
+      r.selectNodeContents($(srcId));
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+    }
+    setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1600);
+  });
+}
+copyButton("copy-ip", "host-ip");
+copyButton("copy-public", "public-ip");
 
 /* Scoreboard */
 
@@ -833,3 +841,119 @@ function padLoop() {
 }
 updatePadBadge();
 requestAnimationFrame(padLoop);
+
+/* Music: the host's Spotify playlist, song requests and skip votes */
+
+let muted = localStorage.getItem("lobbyMuted") === "1";
+let volTimer = 0;
+
+function renderMusic(s, native, isHost) {
+  const m = s.music || {};
+  const host = !!s.canScore; // the host's own player on the host PC
+  // playlist: everyone gets the embedded player, unless they muted it
+  const embed = m.pl && !muted ? m.pl + "?utm_source=generator&theme=0" : "";
+  if (changed("playlist", embed)) {
+    $("playlist-frame").src = embed || "about:blank";
+  }
+  $("playlist-box").hidden = !embed;
+  $("mute-btn").textContent = muted ? "Unmute" : "Mute";
+  $("mute-btn").classList.toggle("copied", muted);
+  $("vol").hidden = !(host && m.ok);
+  // now playing on the host's Spotify, and who asked for it
+  const now = m.now;
+  $("now").hidden = !now;
+  if (now) {
+    if ($("now-art").getAttribute("src") !== (now.art || "")) $("now-art").src = now.art || "";
+    $("now-art").hidden = !now.art;
+    $("now-title").textContent = now.name;
+    $("now-artist").textContent = now.artist + (m.on ? "" : " (paused)");
+    $("now-by").textContent = m.by ? "Requested by " + m.by : "";
+    $("skip-btn").hidden = !host;
+    $("vote-btn").hidden = host;
+    $("vote-btn").textContent = `Vote to skip (${m.v || 0}/${m.n || 1})`;
+  }
+  if (changed("queue", m.q)) {
+    $("queue-list").replaceChildren(...(m.q || []).map((r, i) => el("li", {},
+      el("span", { class: "muted small-text" }, i === 0 ? "Next" : String(i + 1)),
+      r.art ? el("img", { src: r.art, alt: "" }) : null,
+      el("span", { class: "q-text", title: `${r.name} by ${r.artist}` }, `${r.name} · ${r.artist}`),
+      el("span", { class: "q-by" }, "requested by " + r.by))));
+  }
+  $("song-search").hidden = !m.ok;
+  if (!m.ok) $("song-results").replaceChildren();
+  $("music-note").textContent = m.ok
+    ? (now ? "" : "Spotify is linked. Request a song, or start playing on the host's Spotify.")
+    : m.pl ? "" : host ? "Share a playlist or link Spotify below to get music going." : "No music yet. The host can share a Spotify playlist or turn on song requests.";
+  // host setup
+  const setup = s.musicSetup;
+  $("music-setup").hidden = !setup;
+  if (setup) {
+    $("redirect-uri").textContent = setup.redirect;
+    if (document.activeElement !== $("client-id") && !$("client-id").value) $("client-id").value = setup.clientId || "";
+    $("link-spotify").hidden = !setup.clientId || setup.linked;
+    $("unlink-spotify").hidden = !setup.linked;
+    $("music-error").textContent = setup.error || "";
+    if (!setup.clientId && !m.pl && !$("music-setup").dataset.opened) { $("music-setup").open = true; $("music-setup").dataset.opened = "1"; }
+  }
+}
+
+$("mute-btn").addEventListener("click", () => {
+  muted = !muted;
+  localStorage.setItem("lobbyMuted", muted ? "1" : "0");
+  // the host's mute also turns down their Spotify, which everyone in the room hears
+  if (state && state.canScore && state.music && state.music.ok) {
+    api("/api/music/volume", { percent: muted ? 0 : +$("vol").value }).catch(() => {});
+  }
+  delete rendered.playlist;
+  if (state) renderMusic(state, state.me.native, state.role === "host");
+});
+$("vol").value = localStorage.getItem("lobbyVolume") || "60";
+$("vol").addEventListener("input", () => {
+  localStorage.setItem("lobbyVolume", $("vol").value);
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => {
+    if (muted) { muted = false; localStorage.setItem("lobbyMuted", "0"); delete rendered.playlist; }
+    api("/api/music/volume", { percent: +$("vol").value }).catch((err) => { $("start-error").textContent = err.message; });
+  }, 250);
+});
+$("skip-btn").addEventListener("click", () => act("/api/music/skip", {}));
+$("vote-btn").addEventListener("click", () => act("/api/music/vote", {}));
+$("song-search").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("song-q").value.trim();
+  if (!q) return;
+  $("song-results").replaceChildren(el("li", { class: "muted" }, "Searching..."));
+  try {
+    const res = await api("/api/music/search?q=" + encodeURIComponent(q));
+    const items = (res.tracks || []).map((t) => el("li", {},
+      t.art ? el("img", { src: t.art, alt: "" }) : null,
+      el("span", { class: "q-text", title: `${t.name} by ${t.artist}` }, `${t.name} · ${t.artist}`),
+      el("button", {
+        type: "button", class: "small", textContent: "Request",
+        onclick: async (ev) => {
+          ev.target.disabled = true;
+          try {
+            await api("/api/music/request", { uri: t.uri });
+            ev.target.textContent = "Requested";
+          } catch (err) {
+            ev.target.disabled = false;
+            $("start-error").textContent = err.message;
+          }
+        },
+      })));
+    $("song-results").replaceChildren(...(items.length ? items : [el("li", { class: "muted" }, "No songs found.")]));
+  } catch (err) {
+    $("song-results").replaceChildren(el("li", { class: "error" }, err.message));
+  }
+});
+$("playlist-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act("/api/music/setup", { playlist: $("playlist-link").value.trim() });
+  $("playlist-link").value = "";
+});
+$("playlist-clear").addEventListener("click", () => act("/api/music/setup", { playlist: "" }));
+$("client-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act("/api/music/setup", { clientId: $("client-id").value.trim() });
+});
+$("unlink-spotify").addEventListener("click", () => act("/api/music/setup", { unlink: true }));

@@ -81,7 +81,7 @@
         </select>
       </label>
       <details id="rules-box" class="rules-box">
-        <summary>Weapons, respawn and health</summary>
+        <summary>Weapons, health and movement</summary>
         <label>Start with
           <select id="r-start">
             <option value="blaster">Pulse Blaster only</option>
@@ -121,6 +121,19 @@
         </label>
         <label class="check"><input type="checkbox" id="r-hp-pickups"> Health pickups</label>
         <label class="check"><input type="checkbox" id="r-ar-pickups"> Armor pickups</label>
+        <label>Run speed (hold Shift)
+          <select id="r-run">
+            <option value="1">Off (same as walking)</option><option value="1.2">120%</option><option value="1.4">140% (normal)</option>
+            <option value="1.7">170%</option><option value="2">200%</option><option value="2.5">250%</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="r-double"> Double jump</label>
+        <label>Gravity
+          <select id="r-gravity">
+            <option value="0.25">Moon (25%)</option><option value="0.5">Low (50%)</option><option value="0.75">75%</option>
+            <option value="1">Normal</option><option value="1.25">125%</option><option value="1.5">Heavy (150%)</option><option value="2">200%</option>
+          </select>
+        </label>
         <button id="r-default" type="button">Back to normal rules</button>
       </details>
       <button id="end-game" type="button" class="danger">End game</button>
@@ -137,12 +150,12 @@
       <button id="fullscreen" type="button">Toggle fullscreen</button>
     </details>
     <div class="keys">
-      <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span>
+      <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span><span><kbd>Shift</kbd> run</span>
       <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>5</kbd> / wheel weapons</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
     </div>
     <div class="keys">
-      <span><kbd>Left stick</kbd> move</span><span><kbd>Right stick</kbd> aim</span><span><kbd>RT</kbd>/<kbd>R2</kbd> fire</span>
+      <span><kbd>Left stick</kbd> move (click to run)</span><span><kbd>Right stick</kbd> aim</span><span><kbd>RT</kbd>/<kbd>R2</kbd> fire</span>
       <span><kbd>A</kbd>/<kbd>&#x2715;</kbd> jump</span><span><kbd>LB</kbd> <kbd>RB</kbd> / <kbd>Y</kbd> weapons</span>
       <span><kbd>View</kbd> scores</span><span><kbd>Menu</kbd>/<kbd>Options</kbd> menu</span>
     </div>

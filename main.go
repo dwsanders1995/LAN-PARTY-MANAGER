@@ -70,6 +70,8 @@ func main() {
 		}
 		go app.ImportSteamData()
 		go app.ServeArena()
+		go app.WatchPublicIP()
+		go app.WatchMusic()
 	} else {
 		app.StartSync()
 	}

@@ -664,7 +664,7 @@ function moveAxis(b, axis, d) {
   if (axis === 0) b.vel.x = 0; else b.vel.z = 0;
 }
 function move(b, dt) {
-  b.vel.y -= P.gravity * dt;
+  b.vel.y -= P.gravity * gravityScale() * dt;
   const steps = Math.max(1, Math.ceil(b.vel.length() * dt / 0.25));
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {
@@ -698,27 +698,48 @@ function friction(v, dt) {
   const ns = Math.max(0, speed - Math.max(speed, P.stop) * P.friction * dt);
   v.x *= ns / speed; v.z *= ns / speed;
 }
-function walk(b, wx, wz, jump, dt) {
+// host settings that change movement for everyone
+function gravityScale() { return rules && rules.gravity > 0 ? rules.gravity : 1; }
+function runScale() { return rules && rules.runSpeed > 0 ? rules.runSpeed : 1.4; }
+
+// walk moves a body for one frame. run is Shift held; jump is the jump
+// button held. A fresh press in mid-air is the double jump, when the host
+// has it on.
+function walk(b, wx, wz, jump, dt, run) {
   const ev = {};
   const wasGround = b.onGround;
   const fallSpeed = b.vel.y;
+  const speed = P.run * (run ? runScale() : 1);
+  const fresh = jump && !b.jumpHeld;
+  b.jumpHeld = jump;
   if (b.onGround) {
+    b.airJumps = 0;
     if (jump) {
       b.vel.y = P.jump; b.onGround = false; ev.jump = true;
-      accelerate(b.vel, wx, wz, Math.min(P.run, P.airCap), P.airAccel, dt);
+      accelerate(b.vel, wx, wz, Math.min(speed, P.airCap), P.airAccel, dt);
     } else {
       friction(b.vel, dt);
-      accelerate(b.vel, wx, wz, P.run, P.accel, dt);
+      accelerate(b.vel, wx, wz, speed, P.accel, dt);
     }
   } else {
-    accelerate(b.vel, wx, wz, P.airCap, P.airAccel * P.run / P.airCap, dt);
+    if (fresh && rules && rules.doubleJump && !b.airJumps) {
+      b.airJumps = 1;
+      b.vel.y = P.jump; ev.jump = true;
+      // let the second jump turn you toward where you're steering
+      if (wx || wz) {
+        const flat = Math.hypot(b.vel.x, b.vel.z), keep = Math.max(flat, speed * 0.8);
+        b.vel.x = wx * keep; b.vel.z = wz * keep;
+      }
+    }
+    accelerate(b.vel, wx, wz, P.airCap, P.airAccel * speed / P.airCap, dt);
   }
   move(b, dt);
   if (b.onGround && !wasGround && fallSpeed < -6) ev.land = true;
   if (b.onGround) {
     for (const p of level.pads) {
       if (Math.abs(b.pos.y - p.pos.Y) < 0.3 && Math.hypot(b.pos.x - p.pos.X, b.pos.z - p.pos.Z) < p.r) {
-        b.vel.set(p.vel.X, p.vel.Y, p.vel.Z);
+        const k = Math.sqrt(gravityScale()); // pads still land on target
+        b.vel.set(p.vel.X * k, p.vel.Y * k, p.vel.Z * k);
         b.onGround = false;
         b.pos.y += 0.05;
         ev.pad = true;
@@ -1270,7 +1291,7 @@ function rumble(L, strength, ms) {
 // this frame.
 function readPad(L, pads, dt) {
   const p = padFor(L, pads);
-  const out = { mx: 0, mz: 0, jump: false, active: false };
+  const out = { mx: 0, mz: 0, jump: false, run: false, active: false };
   if (!p) return out;
   const down = p.buttons.map((b) => b.pressed || b.value > 0.4);
   const prev = L.padPrev;
@@ -1288,6 +1309,10 @@ function readPad(L, pads, dt) {
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
   out.mx = lx; out.mz = ly;
   out.jump = down[0];
+  // click in the left stick to run; it stays on until you stop moving
+  if (pressed(10)) L.padRun = true;
+  if (!lx && !ly) L.padRun = false;
+  out.run = !!L.padRun;
   out.active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || down.some(Boolean);
   L.padFire = down[7] || (p.buttons[7] && p.buttons[7].value > 0.3);
   if (!me.alive && (pressed(0) || pressed(7))) send(L, { t: "respawn" });
@@ -1434,6 +1459,9 @@ function setRulesUI(r) {
   setSelectNear("r-armor", r.startArmor);
   $("r-hp-pickups").checked = !!r.healthPickups;
   $("r-ar-pickups").checked = !!r.armorPickups;
+  setSelectNear("r-run", r.runSpeed || 1.4);
+  $("r-double").checked = !!r.doubleJump;
+  setSelectNear("r-gravity", r.gravity || 1);
 }
 function setSelectNear(id, v) {
   const sel = $(id);
@@ -1451,13 +1479,16 @@ function collectRules() {
     startArmor: +$("r-armor").value,
     healthPickups: $("r-hp-pickups").checked,
     armorPickups: $("r-ar-pickups").checked,
+    runSpeed: +$("r-run").value,
+    doubleJump: $("r-double").checked,
+    gravity: +$("r-gravity").value,
   };
 }
 for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true },
+  t: "rules", rules: { startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1 },
 }));
 
 // End game: host only, and a second press confirms
@@ -1605,19 +1636,21 @@ function stepPlayer(L, pads, t, dt) {
   if (L.dev !== "kbm") pad = readPad(L, pads, dt);
   if (!L.connected) return;
   if (me.alive && !menuOpen) {
-    let fwd = 0, side = 0, jump = false;
+    let fwd = 0, side = 0, jump = false, run = false;
     if (L === kbmLocal && locked && !chatting) {
+      run = keys.has("ShiftLeft") || keys.has("ShiftRight");
       fwd = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
       side = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
       jump = keys.has("Space");
     }
     if (!fwd && !side) { fwd = -pad.mz; side = pad.mx; }
     jump = jump || pad.jump;
+    run = run || pad.run;
     let fx = -Math.sin(me.yaw) * fwd + Math.cos(me.yaw) * side;
     let fz = -Math.cos(me.yaw) * fwd - Math.sin(me.yaw) * side;
     const l = Math.hypot(fx, fz);
     if (l > 0) { fx /= l; fz /= l; }
-    const ev = walk(me, fx, fz, jump, dt);
+    const ev = walk(me, fx, fz, jump, dt, run);
     if (ev.jump) sfx.play("jump");
     if (ev.pad) sfx.play("pad");
     if (ev.land) sfx.play("land");

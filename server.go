@@ -64,10 +64,13 @@ type App struct {
 	kickedPages map[string]string // token of a removed lobby page -> message it shows
 	locating    map[string]bool   // games whose files are being copied from the player's own install
 
-	locals    []localPlayer // people playing on this PC; the first entered the lobby
-	board     []BoardRow    // scoreboard, kept by the host
-	boardFile string        // where the scoreboard is saved ("" keeps it in memory)
-	arenaGen  int           // counts Overcharge matches hosted here
+	locals      []localPlayer // people playing on this PC; the first entered the lobby
+	board       []BoardRow    // scoreboard, kept by the host
+	boardFile   string        // where the scoreboard is saved ("" keeps it in memory)
+	arenaGen    int           // counts Overcharge matches hosted here
+	publicIP    string        // the host network's public address, once looked up
+	publicTried bool          // a lookup of the public address has failed
+	music       *music        // Spotify playlist and song requests, kept by the host
 
 	saveCfg func(Config) error
 	onQuit  func() // called when this PC's player leaves the lobby
@@ -114,6 +117,8 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 	a.arena.OnEndRequested = func(by string) {
 		a.endBrowserGame(by + " (the host) ended the game.")
 	}
+	a.music = newMusic(cfg)
+	lobby.LocalMusic = func() *MusicInfo { return a.musicInfo(a.lobbySize()) }
 	lobby.LocalBoard = func() []BoardRow {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -194,6 +199,14 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/locals", a.handleLocals)
 	mux.HandleFunc("POST /api/scan", a.handleScan)
 	mux.HandleFunc("POST /api/score", a.handleScore)
+	mux.HandleFunc("GET /api/music/search", a.handleMusicSearch)
+	mux.HandleFunc("POST /api/music/request", a.handleMusicRequest)
+	mux.HandleFunc("POST /api/music/vote", a.handleMusicVote)
+	mux.HandleFunc("POST /api/music/skip", a.handleMusicSkip)
+	mux.HandleFunc("POST /api/music/volume", a.handleMusicVolume)
+	mux.HandleFunc("POST /api/music/setup", a.handleMusicSetup)
+	mux.HandleFunc("GET /api/music/connect", a.handleMusicConnect)
+	mux.HandleFunc("GET /api/music/callback", a.handleMusicCallback)
 	return mux
 }
 
@@ -399,7 +412,7 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	where := "from a browser"
 	if s.native {
-		where = "on " + hostname()
+		where = "on a launcher PC"
 	}
 	a.announce(fmt.Sprintf("* %s joined the lobby %s", name, where))
 	writeJSON(w, map[string]any{"token": s.token})
@@ -605,14 +618,14 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	var players []playerView
 	localSlot := 0
 	for _, p := range a.localPlayers() {
-		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: hostname(), Up: p.Up, Dev: p.Dev}
+		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Up: p.Up, Dev: p.Dev}
 		if !p.Web {
 			v.Local = s.native
 			v.Slot = localSlot
 			localSlot++
 		}
 		if p.Web {
-			v.Where = "browser via " + hostname()
+			v.Where = "browser"
 			v.KickKey = "local\x00" + p.Name
 		} else {
 			v.Role = a.role
@@ -631,9 +644,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	for _, peer := range peers {
 		for i, p := range peer.Players {
-			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Where: peer.IP, Up: p.Up, Dev: p.Dev}
+			v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Up: p.Up, Dev: p.Dev}
 			if p.Web {
-				v.Where = "browser via " + peer.IP
+				v.Where = "browser"
 				v.KickKey = "peer\x00" + peer.ID + "\x00" + p.Name
 			} else {
 				v.Role = peer.Role
@@ -712,7 +725,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	hostInfo := map[string]any{"connected": isHost, "name": "", "ip": ""}
 	if isHost {
 		hostInfo["name"] = s.name
-		hostInfo["ip"] = hostname()
+		if ips := lanIPs(); len(ips) > 0 {
+			hostInfo["ip"] = ips[0]
+		}
 	} else if hp := findHostPeer(peers); hp != nil {
 		hostInfo["connected"] = true
 		hostInfo["name"] = hp.Name
@@ -753,10 +768,11 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"games":       games,
 		"inGame":      a.inGame,
 		"status":      a.status,
-		"pc":          hostname(),
 		"linked":      a.cfg.LobbyAddress,
 		"urls":        urls,
 		"ips":         ips,
+		"publicIP":    map[bool]string{true: a.publicIP}[isHost],
+		"publicTried": isHost && a.publicTried,
 		"play":        play,
 		"locals":      locals,
 		"maxLocals":   maxLocalPlayers,
@@ -765,6 +781,13 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	state["board"] = a.boardRows(peers)
+	state["music"] = a.hostMusic(peers)
+	if canHost {
+		a.music.mu.Lock()
+		state["musicSetup"] = map[string]any{"clientId": a.music.clientID, "linked": a.music.refresh != "",
+			"redirect": a.spotifyRedirect(), "error": a.music.lastErr}
+		a.music.mu.Unlock()
+	}
 	writeJSON(w, state)
 }
 
@@ -817,10 +840,10 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 	if !isHostRole(a.role) {
 		return fmt.Sprintf("%s hasn't finished syncing from the host to %s yet. Missing: %s. "+
 			"Wait for the sync to finish (or press Retry sync), then try again.",
-			g.Name, hostname(), strings.Join(missing, ", "))
+			g.Name, "this PC", strings.Join(missing, ", "))
 	}
 	return fmt.Sprintf("%s is not set up on %s. Missing: %s. %s",
-		g.Name, hostname(), strings.Join(missing, ", "), g.SetupHelp)
+		g.Name, "this PC", strings.Join(missing, ", "), g.SetupHelp)
 }
 
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {

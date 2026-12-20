@@ -183,6 +183,7 @@ func (s *Server) SetRules(r Rules) {
 
 func (s *Server) setRules(r Rules) {
 	s.cfg.Rules = r.clean()
+	s.level.GravityScale = s.cfg.Rules.Gravity
 	for _, it := range s.items {
 		if !s.cfg.Rules.itemOn(it.Kind) {
 			it.avail = false
@@ -245,6 +246,7 @@ func New(cfg Config) *Server {
 	if cfg.Rules.StartHealth == 0 {
 		cfg.Rules = DefaultRules()
 	}
+	L.GravityScale = cfg.Rules.Gravity
 	return &Server{
 		cfg:     cfg,
 		level:   L,
