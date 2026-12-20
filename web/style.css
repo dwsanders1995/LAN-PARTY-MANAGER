@@ -260,3 +260,7 @@ select {
 .setup-steps { margin: 0; padding-left: 18px; color: var(--muted); display: grid; gap: 2px; }
 .setup-steps code { color: var(--text); overflow-wrap: anywhere; }
 .btn.small { padding: 4px 10px; font-size: 13px; }
+
+.copy-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.copy-line code { flex: 1; min-width: 0; word-break: break-all; }
+.copy-line button { flex: none; }

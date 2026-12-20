@@ -605,6 +605,7 @@ function copyButton(btnId, srcId) {
 }
 copyButton("copy-ip", "host-ip");
 copyButton("copy-public", "public-ip");
+copyButton("copy-redirect", "redirect-uri");
 
 /* Scoreboard */
 
