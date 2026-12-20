@@ -11,3 +11,4 @@ bundle/
 *.uax
 *.umx
 clientbin/
+scoreboard.json

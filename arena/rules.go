@@ -1,0 +1,96 @@
+package arena
+
+// Rules are the host's match settings, changed from the game's Esc menu and
+// applied to every player.
+type Rules struct {
+	// StartWeapons is "blaster" (everyone starts with the Pulse Blaster) or
+	// "all" (everyone starts with every weapon that is turned on).
+	StartWeapons string `json:"startWeapons"`
+	// Off lists weapons (by key) whose pickups and ammo are removed from
+	// the arena. The Pulse Blaster can't be turned off.
+	Off          []string `json:"off"`
+	Damage       float64  `json:"damage"` // weapon damage multiplier
+	InfiniteAmmo bool     `json:"infiniteAmmo"`
+	// RespawnDelay is how long the dead wait before they can respawn;
+	// they come back on their own two seconds later.
+	RespawnDelay  float64 `json:"respawnDelay"`
+	StartHealth   int     `json:"startHealth"`
+	StartArmor    int     `json:"startArmor"`
+	HealthPickups bool    `json:"healthPickups"` // health and Overcharge Health in the arena
+	ArmorPickups  bool    `json:"armorPickups"`
+}
+
+// DefaultRules are the classic Overcharge rules.
+func DefaultRules() Rules {
+	return Rules{StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
+		StartHealth: 100, HealthPickups: true, ArmorPickups: true}
+}
+
+// clean keeps every setting in a sensible range.
+func (r Rules) clean() Rules {
+	if r.StartWeapons != "all" {
+		r.StartWeapons = "blaster"
+	}
+	var off []string
+	for _, k := range r.Off {
+		if w := weaponForItem(k); w > 0 && !contains(off, k) {
+			off = append(off, k)
+		}
+	}
+	if off == nil {
+		off = []string{}
+	}
+	r.Off = off
+	if r.Damage <= 0 || r.Damage != r.Damage {
+		r.Damage = 1
+	}
+	r.Damage = clamp(r.Damage, 0.25, 4)
+	r.RespawnDelay = clamp(r.RespawnDelay, 0, 30)
+	if r.StartHealth <= 0 {
+		r.StartHealth = 100
+	}
+	r.StartHealth = int(clamp(float64(r.StartHealth), 1, 200))
+	r.StartArmor = int(clamp(float64(r.StartArmor), 0, 200))
+	return r
+}
+
+func clamp(x, lo, hi float64) float64 {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// weaponOn reports whether weapon w is in the arena.
+func (r *Rules) weaponOn(w int) bool {
+	return w == WBlaster || !contains(r.Off, Weapons[w].Key)
+}
+
+// itemOn reports whether pickups of kind appear in the arena.
+func (r *Rules) itemOn(kind string) bool {
+	switch kind {
+	case "health", "mega":
+		return r.HealthPickups
+	case "shard", "armor_light", "armor_heavy":
+		return r.ArmorPickups
+	}
+	if w := weaponForItem(kind); w >= 0 {
+		return r.weaponOn(w)
+	}
+	if w := weaponForAmmo(kind); w >= 0 {
+		return r.weaponOn(w) && !r.InfiniteAmmo
+	}
+	return true
+}

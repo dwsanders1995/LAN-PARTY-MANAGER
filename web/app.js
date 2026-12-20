@@ -206,9 +206,17 @@ function render() {
   playBanner.hidden = !s.play || (native && s.inGame);
   if (s.play) $("play-link").href = s.play;
 
-  if (changed("players", s.players, native, s.inGame, selectedGame, s.me.canKick)) {
+  if (changed("players", playersKey(s.players), native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
   }
+  noteUptimes(s.players);
+  renderIP(s, native, isHost);
+  renderLocals(s, native);
+  if (changed("board", s.board, s.canScore, s.players.map((p) => p.name), s.games.map((g) => g.id), selectedGame)) {
+    renderBoard(s);
+  }
+  $("scan-note").textContent = native && s.lastScan ? "Last checked " + s.lastScan : "";
+  $("scan-btn").hidden = !native;
   if (s.chatCleared > chatCleared) {
     if (chatCleared >= 0) $("chat-log").replaceChildren();
     chatCleared = s.chatCleared;
@@ -243,11 +251,21 @@ function renderPlayers(players, native, inGame) {
     const playing = /^(Playing|Hosting)/.test(p.status);
     const name = el("b", {}, p.name);
     if (p.role === "host") name.append(el("span", { class: "role-tag" }, "Host"));
+    if (p.dev === "pad") name.append(el("span", { class: "dev-tag", title: "Plays with a controller" }, "Controller"));
     if (p.you) name.append(el("span", { class: "you-tag" }, "(you)"));
     const li = el("li", {},
       el("span", { class: "dot" + (playing ? " playing" : ""), title: p.status }),
-      el("div", { class: "who" }, name, el("span", {}, `${p.status} · ${p.where}`)),
+      el("div", { class: "who" }, name,
+        el("span", { class: "conn-timer", title: "Time connected to the lobby" }, "Connected " + fmtDuration(p.up || 0)),
+        el("span", {}, `${p.status} · ${p.where}`)),
       playerBadge(p));
+    if (p.local && p.slot > 0 && !inGame) {
+      li.append(el("button", {
+        class: "small subtle", textContent: "Remove",
+        title: `Take ${p.name} off this PC`,
+        onclick: () => act("/api/locals", { action: "remove", slot: p.slot }),
+      }));
+    }
     if (p.hostId && native) {
       const game = state.games.find((g) => g.id === p.hostGame);
       li.append(el("button", {
@@ -289,8 +307,12 @@ function selectGame(id) {
   localStorage.setItem("lobbyGame", id);
   if (!state) return;
   const native = state.me.native;
-  if (changed("players", state.players, native, state.inGame, selectedGame, state.me.canKick)) {
+  if (changed("players", playersKey(state.players), native, state.inGame, selectedGame, state.me.canKick)) {
     renderPlayers(state.players, native, state.inGame);
+    noteUptimes(state.players);
+  }
+  if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
+    renderBoard(state);
   }
   if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role)) {
     renderGames(state.games, native, state.inGame);
@@ -342,11 +364,20 @@ function renderGameStatus(g, native) {
   return nodes;
 }
 
+function foundLine(g) {
+  const where = "GAMES\\" + (g.folderName || "");
+  if (g.found) {
+    return [el("span", { class: "found-text" }, "\u2714 Found in " + where),
+      g.exe ? el("span", { class: "exe", title: "The program the launcher starts" }, g.exe) : null].filter(Boolean);
+  }
+  return [el("span", { class: "missing" }, "\u2716 Not in " + where + " yet")];
+}
+
 function renderHostGameStatus(g, sync) {
   if (sync.state === "ready") {
-    return [el("span", { class: "ready-text" }, "Ready to host & share on LAN")];
+    return [...foundLine(g), el("span", { class: "ready-text" }, "Ready to host & share on LAN")];
   }
-  const nodes = [el("span", { class: "missing" }, "Not set up on this PC")];
+  const nodes = foundLine(g);
   if (g.setupHelp) {
     nodes.push(el("span", { class: "setup-hint" }, g.setupHelp));
   }
@@ -355,7 +386,7 @@ function renderHostGameStatus(g, sync) {
 
 function renderClientSyncStatus(g, sync) {
   if (sync.state === "ready") {
-    const nodes = [el("span", { class: "ready-text" }, "Ready on this PC")];
+    const nodes = [...foundLine(g), el("span", { class: "ready-text" }, "Ready on this PC")];
     if (g.peerAvailable) {
       nodes.push(el("div", { class: "game-actions" },
         el("button", {
@@ -392,6 +423,7 @@ function renderClientSyncStatus(g, sync) {
   }
   if (g.peerAvailable) {
     return [
+      ...foundLine(g),
       el("span", { class: "syncing-text" }, "Available from host · syncing automatically"),
       el("div", { class: "game-actions" },
         el("button", {
@@ -400,7 +432,7 @@ function renderClientSyncStatus(g, sync) {
         })),
     ];
   }
-  return [el("span", { class: "missing" }, "Waiting for host to share " + g.name)];
+  return [...foundLine(g), el("span", { class: "setup-hint" }, "Waiting for the host to share " + g.name)];
 }
 
 function renderGames(games, native, inGame) {
@@ -445,6 +477,21 @@ async function act(path, body) {
 }
 
 $("start-btn").addEventListener("click", () => act("/api/start", { game: selectedGame }));
+$("scan-btn").addEventListener("click", async () => {
+  const btn = $("scan-btn");
+  btn.disabled = true;
+  btn.textContent = "Scanning...";
+  try {
+    const res = await api("/api/scan", {});
+    $("scan-note").textContent = `Found ${res.found} game${res.found === 1 ? "" : "s"} · checked just now`;
+  } catch (err) {
+    $("start-error").textContent = err.message;
+  }
+  btn.textContent = "Scan and verify";
+  btn.disabled = false;
+  for (const k in rendered) delete rendered[k];
+  poll();
+});
 $("chat-clear").addEventListener("click", () => {
   if (confirm("Clear the chat for everyone in the lobby?")) act("/api/clearchat", {});
 });
@@ -478,3 +525,311 @@ $("leave-btn").addEventListener("click", async () => {
 });
 
 if (token) enterLobby(); else showLanding();
+
+/* Connection timers */
+
+// playersKey is the player list without the connection time, which changes
+// every second and is drawn by the timer below instead.
+function playersKey(players) {
+  return players.map((p) => Object.assign({}, p, { up: 0 }));
+}
+
+let uptimes = [];
+let uptimesAt = 0;
+function noteUptimes(players) {
+  uptimes = players.map((p) => p.up || 0);
+  uptimesAt = performance.now();
+  drawUptimes();
+}
+function drawUptimes() {
+  const extra = Math.floor((performance.now() - uptimesAt) / 1000);
+  document.querySelectorAll("#player-list .conn-timer").forEach((span, i) => {
+    if (uptimes[i] === undefined) return;
+    const text = "Connected " + fmtDuration(uptimes[i] + extra);
+    if (span.textContent !== text) span.textContent = text;
+  });
+}
+setInterval(drawUptimes, 1000);
+
+function fmtDuration(secs) {
+  secs = Math.max(0, Math.floor(secs));
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  const mm = String(m).padStart(h ? 2 : 1, "0"), ss = String(s).padStart(2, "0");
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/* Host address */
+
+function renderIP(s, native, isHost) {
+  const box = $("ip-box");
+  const ips = s.ips || [];
+  box.hidden = !(native && isHost && ips.length);
+  if (box.hidden) return;
+  $("host-ip").textContent = ips[0];
+  $("ip-more").textContent = ips.length > 1 ? "also " + ips.slice(1).join(", ") : "";
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    const ta = el("textarea", { value: text, style: "position:fixed;opacity:0" });
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+$("copy-ip").addEventListener("click", async () => {
+  const btn = $("copy-ip");
+  const ok = await copyText($("host-ip").textContent);
+  btn.textContent = ok ? "Copied!" : "Press Ctrl+C";
+  btn.classList.toggle("copied", ok);
+  if (!ok) {
+    const r = document.createRange();
+    r.selectNodeContents($("host-ip"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  }
+  setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1600);
+});
+
+/* Scoreboard */
+
+function renderBoard(s) {
+  const rows = s.board || [];
+  const gameName = (id) => { const g = s.games.find((x) => x.id === id); return g ? g.name.replace(/:.*$/, "") : id; };
+  const items = rows.map((r, i) => {
+    const per = Object.entries(r.g || {}).sort((a, b) => b[1] - a[1]).map(([id, n]) => `${gameName(id)} ${n}`).join(" · ");
+    const name = el("b", {}, i === 0 ? el("span", { class: "crown", title: "Most wins" }, "\u265B") : null, r.n);
+    const li = el("li", {},
+      el("span", { class: "rank" + (i === 0 ? " first" : "") }, String(i + 1)),
+      el("div", { class: "bname" }, name, per ? el("span", {}, per) : null),
+      el("span", { class: "wins", title: "Matches won" }, `${r.w} win${r.w === 1 ? "" : "s"}`));
+    if (s.canScore) {
+      li.append(el("button", {
+        type: "button", class: "small subtle", textContent: "\u2212", title: `Take a win back from ${r.n}`,
+        onclick: () => act("/api/score", { name: r.n, delta: -1 }),
+      }));
+    }
+    return li;
+  });
+  $("board-list").replaceChildren(...items);
+  $("board-empty").hidden = rows.length > 0;
+  $("board-reset").hidden = !s.canScore || rows.length === 0;
+  const form = $("win-form");
+  form.hidden = !s.canScore;
+  if (!s.canScore) return;
+  const playerSel = $("win-player"), gameSel = $("win-game");
+  const keepPlayer = playerSel.value;
+  const names = [...new Set(s.players.map((p) => p.name))];
+  playerSel.replaceChildren(el("option", { value: "" }, "Winner..."), ...names.map((n) => el("option", { value: n }, n)));
+  if (names.includes(keepPlayer)) playerSel.value = keepPlayer;
+  const keepGame = gameSel.value || selectedGame;
+  gameSel.replaceChildren(...s.games.map((g) => el("option", { value: g.id }, g.name)));
+  if (s.games.some((g) => g.id === keepGame)) gameSel.value = keepGame;
+}
+
+$("win-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("win-player").value;
+  if (!name) { $("start-error").textContent = "Pick who won first."; return; }
+  act("/api/score", { name, game: $("win-game").value });
+});
+$("board-reset").addEventListener("click", () => {
+  if (confirm("Reset the scoreboard for everyone?")) act("/api/score", { reset: true });
+});
+
+/* Local players: up to 4 on this PC, each tied to their device */
+
+let joinPending = null; // {dev, pad, padId, slot?} while a new player types their name
+
+function renderLocals(s, native) {
+  const box = $("local-box");
+  box.hidden = !native;
+  if (!native) return;
+  const locals = s.locals || [];
+  const max = s.maxLocals || 4;
+  const full = locals.length >= max;
+  const hasKbm = locals.some((l) => l.dev === "kbm");
+  const pads = connectedPads();
+  let hint;
+  if (s.inGame) hint = "Players on this PC: " + locals.length + " of " + max + ".";
+  else if (full) hint = `This PC has ${max} players, the most it can have.`;
+  else if (pads.length) hint = `${locals.length} of ${max} players on this PC. To add a player, press Start (Menu or Options) on a controller.`;
+  else hint = `${locals.length} of ${max} players on this PC. Connect an Xbox or PlayStation controller and press Start to add a player.`;
+  $("local-hint").textContent = hint;
+  $("local-kbm").hidden = full || hasKbm || !!joinPending || s.inGame;
+  if (joinPending && (full || s.inGame)) cancelJoin();
+}
+
+function startJoin(dev, pad, padId) {
+  if (!state || !state.me.native) return;
+  const locals = state.locals || [];
+  if (locals.length >= (state.maxLocals || 4) || state.inGame) return;
+  joinPending = { dev, pad, padId };
+  const form = $("local-join");
+  form.hidden = false;
+  $("local-kbm").hidden = true;
+  const n = locals.length + 1;
+  $("local-join-label").textContent = dev === "pad"
+    ? `Player ${n} on controller ${pad + 1}: type a name (or press A to use this one)`
+    : `Player ${n} on keyboard & mouse: type a name`;
+  const input = $("local-name");
+  input.value = dev === "pad" ? "Player " + n : "";
+  input.focus();
+  input.select();
+  padFocus($("local-join-btn"));
+}
+
+function cancelJoin() {
+  joinPending = null;
+  $("local-join").hidden = true;
+  $("local-name").value = "";
+  if (state) renderLocals(state, state.me.native);
+}
+
+$("local-kbm").addEventListener("click", () => startJoin("kbm", -1, ""));
+$("local-cancel").addEventListener("click", cancelJoin);
+$("local-join").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!joinPending) return;
+  const body = { action: "add", name: $("local-name").value.trim(), dev: joinPending.dev, pad: joinPending.pad, padId: joinPending.padId };
+  try {
+    await api("/api/locals", body);
+    cancelJoin();
+    for (const k in rendered) delete rendered[k];
+    poll();
+  } catch (err) {
+    $("start-error").textContent = err.message;
+  }
+});
+
+/* Controllers (Xbox and PlayStation, through the Gamepad API) */
+
+const padPrev = new Map(); // index -> previous button states
+let padRepeatAt = 0;
+let padFocused = null;
+
+function connectedPads() {
+  return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((p) => p && p.connected);
+}
+
+function padName(id) {
+  const s = id.toLowerCase();
+  if (/054c|playstation|dualsense|dualshock|wireless controller/.test(s)) return "PlayStation controller";
+  if (/045e|xbox|xinput/.test(s)) return "Xbox controller";
+  return "Controller";
+}
+
+function updatePadBadge() {
+  const pads = connectedPads();
+  const badge = $("pad-badge");
+  badge.hidden = pads.length === 0;
+  if (!pads.length) return;
+  const kinds = [...new Set(pads.map((p) => padName(p.id)))];
+  badge.textContent = pads.length === 1
+    ? kinds[0] + " connected"
+    : `${pads.length} controllers connected`;
+  badge.title = pads.map((p) => `${p.index + 1}: ${p.id}`).join("\n");
+}
+window.addEventListener("gamepadconnected", () => { updatePadBadge(); if (state) renderLocals(state, state.me.native); });
+window.addEventListener("gamepaddisconnected", () => { updatePadBadge(); if (state) renderLocals(state, state.me.native); });
+
+function focusables() {
+  return [...document.querySelectorAll("button, input, select, a[href], [role=button], [tabindex='0']")]
+    .filter((n) => !n.disabled && n.offsetParent !== null && !n.closest("[hidden]"));
+}
+
+function padFocus(node) {
+  if (padFocused) padFocused.classList.remove("pad-focus");
+  padFocused = node;
+  if (!node) return;
+  node.classList.add("pad-focus");
+  if (node.tagName !== "INPUT") node.focus({ preventScroll: true });
+  node.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+// moveFocus picks the nearest control in a direction (dx, dy).
+function moveFocus(dx, dy) {
+  const all = focusables();
+  if (!all.length) return;
+  const cur = padFocused && all.includes(padFocused) ? padFocused : (all.includes(document.activeElement) ? document.activeElement : null);
+  if (!cur) { padFocus(all[0]); return; }
+  const r = cur.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const n of all) {
+    if (n === cur) continue;
+    const b = n.getBoundingClientRect();
+    const x = b.left + b.width / 2 - cx, y = b.top + b.height / 2 - cy;
+    const along = x * dx + y * dy;
+    if (along <= 4) continue;
+    const across = Math.abs(x * dy - y * dx);
+    const score = along + across * 2.5;
+    if (score < bestScore) { bestScore = score; best = n; }
+  }
+  if (best) padFocus(best);
+}
+
+function pressFocused() {
+  const n = padFocused && document.contains(padFocused) ? padFocused : document.activeElement;
+  if (!n || n === document.body) { moveFocus(0, 1); return; }
+  if (n.tagName === "INPUT") {
+    const form = n.closest("form");
+    if (form) form.requestSubmit(); else n.focus();
+    return;
+  }
+  if (n.tagName === "SELECT") {
+    n.selectedIndex = (n.selectedIndex + 1) % Math.max(1, n.options.length);
+    n.dispatchEvent(new Event("change", { bubbles: true }));
+    return;
+  }
+  n.click();
+}
+
+function padLoop() {
+  requestAnimationFrame(padLoop);
+  const pads = connectedPads();
+  if (!pads.length) return;
+  const nowMs = performance.now();
+  for (const pad of pads) {
+    const prev = padPrev.get(pad.index) || [];
+    const down = pad.buttons.map((b) => b.pressed || b.value > 0.5);
+    const pressed = (i) => down[i] && !prev[i];
+    padPrev.set(pad.index, down);
+    const locals = (state && state.locals) || [];
+    const owned = locals.some((l) => l.dev === "pad" && l.pad === pad.index);
+    // Start (Menu / Options) on a controller nobody has yet adds a player
+    if (pressed(9) && !owned && !$("lobby").hidden) {
+      if (joinPending && joinPending.pad === pad.index) $("local-join").requestSubmit();
+      else startJoin("pad", pad.index, pad.id);
+      continue;
+    }
+    if (pressed(0)) {
+      if (joinPending && joinPending.pad === pad.index) { $("local-join").requestSubmit(); continue; }
+      pressFocused();
+    }
+    if (pressed(1)) {
+      if (joinPending && joinPending.pad === pad.index) cancelJoin();
+      else if (document.activeElement) { document.activeElement.blur(); padFocus(null); }
+    }
+    let dx = (down[15] ? 1 : 0) - (down[14] ? 1 : 0);
+    let dy = (down[13] ? 1 : 0) - (down[12] ? 1 : 0);
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+    if (!dx && !dy && Math.hypot(ax, ay) > 0.6) {
+      if (Math.abs(ax) > Math.abs(ay)) dx = Math.sign(ax); else dy = Math.sign(ay);
+    }
+    const fresh = pressed(12) || pressed(13) || pressed(14) || pressed(15);
+    if ((dx || dy) && (fresh || nowMs > padRepeatAt)) {
+      moveFocus(dx, dy);
+      padRepeatAt = nowMs + (fresh ? 380 : 160);
+    }
+  }
+}
+updatePadBadge();
+requestAnimationFrame(padLoop);

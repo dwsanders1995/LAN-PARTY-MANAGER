@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +57,8 @@ func TestClientOpensHostsGame(t *testing.T) {
 	opened := make(chan string, 1)
 	openGame = func(url string) *exec.Cmd { opened <- url; return nil }
 	defer func() { openGame = openGameWindow }()
+	reachCheck = func(string, int, time.Duration) bool { return true }
+	defer func() { reachCheck = canReach }()
 
 	app := newTestAppWithRole(t, []Game{overchargeGame()}, RoleClient)
 	app.cfg.ArenaPort = 27970
@@ -72,5 +75,42 @@ func TestClientOpensHostsGame(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the client never opened the host's game")
+	}
+}
+
+func TestClientShowsUnreachableHost(t *testing.T) {
+	opened := make(chan string, 1)
+	openGame = func(url string) *exec.Cmd { opened <- url; return nil }
+	defer func() { openGame = openGameWindow }()
+	reachCheck = func(string, int, time.Duration) bool { return false }
+	defer func() { reachCheck = canReach }()
+
+	app := newTestAppWithRole(t, []Game{overchargeGame()}, RoleClient)
+	app.cfg.ArenaPort = 27970
+	app.lobby.peers["host1"] = &Peer{ID: "host1", Name: "Dalton", IP: "192.168.1.20", Role: RoleHost,
+		WebPort: 28080, Hosting: "overcharge", LastSeen: time.Now()}
+	app.sessions["tok"] = &session{token: "tok", name: "Brody", native: true, lastSeen: time.Now()}
+	app.lobby.name = "Brody"
+	app.onLaunch(Packet{Kind: "launch", From: "host1", Name: "Dalton", Game: "overcharge"}, "192.168.1.20")
+	select {
+	case url := <-opened:
+		if !strings.Contains(url, "/unreachable.html?host=192.168.1.20&port=27970") {
+			t.Fatalf("opened %s", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing opened")
+	}
+}
+
+func TestClientPassesLocalPlayersToGame(t *testing.T) {
+	app := newTestAppWithRole(t, []Game{overchargeGame()}, RoleClient)
+	app.locals = []localPlayer{{Name: "Brody", Dev: "kbm", Pad: -1}, {Name: "Sam", Dev: "pad", Pad: 1, PadID: "Xbox"}}
+	got := app.gameURLWithLocals("192.168.1.20", 27970, "Brody")
+	if !strings.Contains(got, "&locals=") || !strings.Contains(got, "Sam") {
+		t.Fatalf("got %s", got)
+	}
+	app.locals = app.locals[:1]
+	if got := app.gameURLWithLocals("192.168.1.20", 27970, "Brody"); strings.Contains(got, "locals") {
+		t.Fatalf("one keyboard player needs no locals: %s", got)
 	}
 }

@@ -27,6 +27,13 @@ func main() {
 	cfg := arena.DefaultConfig()
 	cfg.MinPlayers, cfg.FragLimit, cfg.TimeLimit = *bots, *frags, time.Duration(*minutes)*time.Minute
 	srv := arena.New(cfg)
+	// on its own there is no lobby to go back to: End game sends everyone
+	// out, and a fresh match is ready a moment later
+	srv.OnEndRequested = func(by string) {
+		srv.StopWithMessage(by + " (the host) ended the game.")
+		time.Sleep(3 * time.Second)
+		srv.Start()
+	}
 	srv.Start()
 
 	ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", *port))
