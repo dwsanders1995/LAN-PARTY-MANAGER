@@ -214,6 +214,11 @@ func postToken(form url.Values) (tokenReply, error) {
 
 // api calls the Spotify Web API as the host. out may be nil.
 func (m *music) api(method, path string, out any) (int, error) {
+	return m.apiJSON(method, path, nil, out)
+}
+
+// apiJSON calls the Spotify Web API with an optional JSON body.
+func (m *music) apiJSON(method, path string, body, out any) (int, error) {
 	tok, err := m.token()
 	if err != nil {
 		return 0, err
@@ -221,15 +226,20 @@ func (m *music) api(method, path string, out any) (int, error) {
 	req, _ := http.NewRequest(method, spotifyAPI+path, nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	if method != http.MethodGet {
-		req.Body = io.NopCloser(bytes.NewReader(nil))
-		req.ContentLength = 0
+		var data []byte
+		if body != nil {
+			data, _ = json.Marshal(body)
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
 	}
 	resp, err := spotifyClient.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("couldn't reach Spotify: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Error struct {
@@ -237,7 +247,7 @@ func (m *music) api(method, path string, out any) (int, error) {
 				Reason  string `json:"reason"`
 			} `json:"error"`
 		}
-		json.Unmarshal(body, &e)
+		json.Unmarshal(reply, &e)
 		switch {
 		case e.Error.Reason == "NO_ACTIVE_DEVICE" || resp.StatusCode == http.StatusNotFound:
 			return resp.StatusCode, errors.New("Spotify isn't playing on the host's PC. The host opens Spotify and starts playing something, then try again")
@@ -248,8 +258,8 @@ func (m *music) api(method, path string, out any) (int, error) {
 		}
 		return resp.StatusCode, errors.New("Spotify: " + resp.Status)
 	}
-	if out != nil && len(body) > 0 {
-		json.Unmarshal(body, out)
+	if out != nil && len(reply) > 0 {
+		json.Unmarshal(reply, out)
 	}
 	return resp.StatusCode, nil
 }
@@ -284,20 +294,85 @@ func (t apiTrack) track() Track {
 	return out
 }
 
-func (m *music) search(q string) ([]Track, error) {
+// Playlist is a Spotify playlist from the host's search.
+type Playlist struct {
+	URI    string `json:"uri"`
+	Name   string `json:"name"`
+	Owner  string `json:"owner"`
+	Art    string `json:"art,omitempty"`
+	Tracks int    `json:"tracks"`
+}
+
+// search finds songs, and playlists too when withPlaylists is set (the
+// host's search, to play right away).
+func (m *music) search(q string, withPlaylists bool) ([]Track, []Playlist, error) {
 	var res struct {
 		Tracks struct {
 			Items []apiTrack `json:"items"`
 		} `json:"tracks"`
+		Playlists struct {
+			Items []*struct {
+				URI   string `json:"uri"`
+				Name  string `json:"name"`
+				Owner struct {
+					Name string `json:"display_name"`
+				} `json:"owner"`
+				Images []struct {
+					URL string `json:"url"`
+				} `json:"images"`
+				Tracks struct {
+					Total int `json:"total"`
+				} `json:"tracks"`
+			} `json:"items"`
+		} `json:"playlists"`
 	}
-	if _, err := m.api(http.MethodGet, "/search?type=track&limit=8&q="+url.QueryEscape(q), &res); err != nil {
-		return nil, err
+	types := "track"
+	if withPlaylists {
+		types = "track,playlist"
 	}
-	out := []Track{}
+	if _, err := m.api(http.MethodGet, "/search?type="+types+"&limit=8&q="+url.QueryEscape(q), &res); err != nil {
+		return nil, nil, err
+	}
+	tracks, lists := []Track{}, []Playlist{}
 	for _, it := range res.Tracks.Items {
-		out = append(out, it.track())
+		tracks = append(tracks, it.track())
 	}
-	return out, nil
+	for _, it := range res.Playlists.Items {
+		if it == nil || !spotifyURI.MatchString(it.URI) { // Spotify leaves holes in playlist results
+			continue
+		}
+		p := Playlist{URI: it.URI, Name: it.Name, Owner: it.Owner.Name, Tracks: it.Tracks.Total}
+		if len(it.Images) > 0 && strings.HasPrefix(it.Images[0].URL, "https://") {
+			p.Art = it.Images[0].URL
+		}
+		lists = append(lists, p)
+	}
+	return tracks, lists, nil
+}
+
+var spotifyURI = regexp.MustCompile(`^spotify:(track|playlist|album):[A-Za-z0-9]{10,40}$`)
+
+// playNow starts a song or a playlist on the host's Spotify right away.
+func (a *App) playNow(uri string) error {
+	var body any
+	if strings.HasPrefix(uri, "spotify:track:") {
+		body = map[string]any{"uris": []string{uri}}
+	} else {
+		body = map[string]any{"context_uri": uri}
+	}
+	if _, err := a.music.apiJSON(http.MethodPut, "/me/player/play", body, nil); err != nil {
+		return err
+	}
+	a.music.mu.Lock()
+	a.music.playing = true
+	a.music.votes = map[string]bool{}
+	a.music.mu.Unlock()
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		a.music.poll()
+		a.lobby.sendHello()
+	}()
+	return nil
 }
 
 // poll checks what the host's Spotify is playing. It reports a requested
@@ -508,15 +583,43 @@ func (a *App) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q == "" {
-		writeJSON(w, map[string]any{"tracks": []Track{}})
+		writeJSON(w, map[string]any{"tracks": []Track{}, "playlists": []Playlist{}})
 		return
 	}
-	tracks, err := a.music.search(q)
+	s := a.session(r)
+	host := s != nil && s.native && isLoopback(r)
+	tracks, lists, err := a.music.search(q, host)
 	if err != nil {
 		apiError(w, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"tracks": tracks})
+	writeJSON(w, map[string]any{"tracks": tracks, "playlists": lists})
+}
+
+// handleMusicPlay is the host's Play now: a song or a playlist starts on
+// their Spotify straight away.
+func (a *App) handleMusicPlay(w http.ResponseWriter, r *http.Request) {
+	s := a.hostMusicSession(w, r)
+	if s == nil {
+		return
+	}
+	var req struct{ URI, Name string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if !spotifyURI.MatchString(req.URI) {
+		apiError(w, "That isn't a Spotify song or playlist.")
+		return
+	}
+	if err := a.playNow(req.URI); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	if name := truncateRunes(strings.TrimSpace(req.Name), 100); name != "" {
+		a.announce(fmt.Sprintf("* %s (the host) is playing %s", s.name, name))
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (a *App) handleMusicRequest(w http.ResponseWriter, r *http.Request) {

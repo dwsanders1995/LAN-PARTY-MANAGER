@@ -13,7 +13,9 @@ import (
 // browser and can't tell when the window closes.
 func openWindow(url string) *exec.Cmd {
 	profileName := "LANPartyHost-window"
-	if !isHostRole(role) {
+	if unified {
+		profileName = "LANParty-window"
+	} else if !isHostRole(role) {
 		profileName = "LANPartyClient-window"
 	}
 	profile := filepath.Join(os.TempDir(), profileName)

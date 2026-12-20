@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +31,7 @@ type fakeSpotify struct {
 	playing string
 	skips   int
 	calls   []string
+	bodies  []string
 }
 
 func (f *fakeSpotify) handler() http.Handler {
@@ -42,7 +44,12 @@ func (f *fakeSpotify) handler() http.Handler {
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
 	})
 	mux.HandleFunc("/v1/search", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"tracks": map[string]any{"items": []any{track("spotify:track:aaaaaaaaaaaaaaaaaaaaaa")}}})
+		out := map[string]any{"tracks": map[string]any{"items": []any{track("spotify:track:aaaaaaaaaaaaaaaaaaaaaa")}}}
+		if strings.Contains(r.URL.Query().Get("type"), "playlist") {
+			out["playlists"] = map[string]any{"items": []any{nil, map[string]any{"uri": "spotify:playlist:pppppppppppppppppppppp", "name": "Party",
+				"owner": map[string]any{"display_name": "Dalton"}, "tracks": map[string]any{"total": 40}, "images": []any{}}}}
+		}
+		json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("/v1/tracks/", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(track("spotify:track:" + strings.TrimPrefix(r.URL.Path, "/v1/tracks/")))
@@ -66,6 +73,8 @@ func (f *fakeSpotify) handler() http.Handler {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+			b, _ := io.ReadAll(r.Body)
+			f.bodies = append(f.bodies, string(b))
 			f.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		})
@@ -159,12 +168,31 @@ func TestSongRequestsAndSkipVotes(t *testing.T) {
 	if rec := postJSON(t, h, "/api/music/control", "", `{"Action":"pause"}`, "10.0.0.7:4000"); rec.Code == 200 {
 		t.Fatal("a client paused the host's music")
 	}
+	// the host's search finds playlists too, and plays one right away
+	req = httptest.NewRequest(http.MethodGet, "/api/music/search?q=party", nil)
+	req.Header.Set("X-Token", tok)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "spotify:playlist:pppppppppppppppppppppp") {
+		t.Fatalf("host search = %s", rec.Body.String())
+	}
+	if rec := postJSON(t, h, "/api/music/play", tok, `{"URI":"spotify:playlist:pppppppppppppppppppppp","Name":"Party"}`, "127.0.0.1:5000"); rec.Code != 200 {
+		t.Fatalf("play = %s", rec.Body.String())
+	}
+	if rec := postJSON(t, h, "/api/music/play", "", `{"URI":"spotify:track:aaaaaaaaaaaaaaaaaaaaaa"}`, "10.0.0.7:4000"); rec.Code == 200 {
+		t.Fatal("a client played a song on the host's Spotify")
+	}
 	time.Sleep(time.Second) // let the follow-up checks finish against the fake
 	f.mu.Lock()
 	calls := strings.Join(f.calls, ",")
+	last := f.bodies[len(f.bodies)-1]
 	f.mu.Unlock()
-	if calls != "PUT /v1/me/player/pause,PUT /v1/me/player/play,POST /v1/me/player/previous" {
+	if calls != "PUT /v1/me/player/pause,PUT /v1/me/player/play,POST /v1/me/player/previous,PUT /v1/me/player/play" {
 		t.Fatalf("calls = %s", calls)
+	}
+	if !strings.Contains(last, `"context_uri":"spotify:playlist:pppppppppppppppppppppp"`) {
+		t.Fatalf("play body = %s", last)
 	}
 }
 

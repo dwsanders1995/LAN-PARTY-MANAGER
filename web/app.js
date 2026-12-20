@@ -229,7 +229,7 @@ function render() {
   }
 
   $("share-line").textContent = isHost && s.urls && s.urls.length
-    ? "Friends can download LANPartyClient.exe or join from a browser at " + s.urls.join(" or ")
+    ? "Friends can download the launcher or join from a browser at " + s.urls.join(" or ")
     : "";
 }
 
@@ -460,7 +460,7 @@ function renderGames(games, native, inGame) {
   btn.hidden = !canHost;
   btn.disabled = !native || !canHost || inGame || !selectedGame;
   $("start-note").textContent = !native
-    ? "Games start from PCs running the launcher. Download LANPartyClient.exe above to play."
+    ? "Games start from PCs running the launcher. Download the launcher above to play."
     : inGame ? "A game is running on this PC."
     : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";
@@ -885,6 +885,7 @@ function renderMusic(s, native, isHost) {
       el("span", { class: "q-by" }, "requested by " + r.by))));
   }
   $("song-search").hidden = !m.ok;
+  $("song-q").placeholder = host ? "Search for a song or playlist to play" : "Search for a song to request";
   if (!m.ok) $("song-results").replaceChildren();
   $("music-note").textContent = m.ok
     ? (now ? "" : "Spotify is linked. Request a song, or start playing on the host's Spotify.")
@@ -935,22 +936,36 @@ $("song-search").addEventListener("submit", async (e) => {
   $("song-results").replaceChildren(el("li", { class: "muted" }, "Searching..."));
   try {
     const res = await api("/api/music/search?q=" + encodeURIComponent(q));
+    const host = !!(state && state.canScore);
+    const button = (label, cls, done, run) => el("button", {
+      type: "button", class: "small" + (cls ? " " + cls : ""), textContent: label,
+      onclick: async (ev) => {
+        ev.target.disabled = true;
+        try {
+          await run();
+          ev.target.textContent = done;
+        } catch (err) {
+          ev.target.disabled = false;
+          $("start-error").textContent = err.message;
+        }
+      },
+    });
+    // the host plays a song or playlist right away; everyone can request songs
     const items = (res.tracks || []).map((t) => el("li", {},
       t.art ? el("img", { src: t.art, alt: "" }) : null,
       el("span", { class: "q-text", title: `${t.name} by ${t.artist}` }, `${t.name} · ${t.artist}`),
-      el("button", {
-        type: "button", class: "small", textContent: "Request",
-        onclick: async (ev) => {
-          ev.target.disabled = true;
-          try {
-            await api("/api/music/request", { uri: t.uri });
-            ev.target.textContent = "Requested";
-          } catch (err) {
-            ev.target.disabled = false;
-            $("start-error").textContent = err.message;
-          }
-        },
-      })));
+      host ? button("Play now", "primary", "Playing", () => api("/api/music/play", { uri: t.uri, name: `${t.name} by ${t.artist}` })) : null,
+      button(host ? "Queue" : "Request", "", host ? "Queued" : "Requested", () => api("/api/music/request", { uri: t.uri }))));
+    const lists = (res.playlists || []);
+    if (host && lists.length) {
+      items.push(el("li", { class: "results-head" }, "Playlists"));
+      for (const p of lists) {
+        items.push(el("li", {},
+          p.art ? el("img", { src: p.art, alt: "" }) : null,
+          el("span", { class: "q-text", title: `${p.name} by ${p.owner}` }, `${p.name} · ${p.tracks} songs`),
+          button("Play", "primary", "Playing", () => api("/api/music/play", { uri: p.uri, name: `the playlist ${p.name}` }))));
+      }
+    }
     $("song-results").replaceChildren(...(items.length ? items : [el("li", { class: "muted" }, "No songs found.")]));
   } catch (err) {
     $("song-results").replaceChildren(el("li", { class: "error" }, err.message));

@@ -3,7 +3,7 @@
 #
 #   LAN LAUNCHER V1.6.1/
 #     README.txt
-#     LAUNCHER/   LANPartyHost.exe, LANPartyClient.exe, Overcharge.exe
+#     LAUNCHER/   LANParty-<version>.exe (host and client), Overcharge-<version>.exe
 #     GAMES/      one folder per game, each with a note saying what goes in it
 #
 # Usage: tools/package-release.sh <version> <folder with the exes> <output zip>
@@ -13,10 +13,10 @@ name="LAN LAUNCHER ${version^^}"
 work="$(mktemp -d)"
 root="$work/$name"
 mkdir -p "$root/LAUNCHER" "$root/GAMES"
-cp "$bin/LANPartyHost.exe" "$bin/LANPartyClient.exe" "$root/LAUNCHER/"
-[ -f "$bin/Overcharge.exe" ] && cp "$bin/Overcharge.exe" "$root/LAUNCHER/"
+cp "$bin/LANParty-$version.exe" "$root/LAUNCHER/"
+[ -f "$bin/Overcharge-$version.exe" ] && cp "$bin/Overcharge-$version.exe" "$root/LAUNCHER/"
 here="$(cd "$(dirname "$0")/.." && pwd)"
-sed "s/{VERSION}/${version^^}/g" "$here/dist/README.txt" | sed 's/$/\r/' > "$root/README.txt"
+sed -e "s/{VERSION}/${version^^}/g" -e "s/{VERSION_LOWER}/${version}/g" "$here/dist/README.txt" | sed 's/$/\r/' > "$root/README.txt"
 
 note() { # folder, game, what goes in it
   printf 'Put %s in this folder.\r\n\r\n%s\r\n\r\nThe launcher checks this folder on its own every 15 seconds, or press "Scan and verify" in the lobby.\r\n' "$2" "$3" > "$root/GAMES/$1/PUT_GAME_HERE.txt"

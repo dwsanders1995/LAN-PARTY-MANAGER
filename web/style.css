@@ -299,3 +299,4 @@ select {
 .icon-btn.big svg { width: 22px; height: 22px; }
 #play-btn .i-pause, #play-btn.playing .i-play { display: none; }
 #play-btn.playing .i-pause { display: block; }
+.song-results li.results-head { background: none; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding-top: 8px; }
