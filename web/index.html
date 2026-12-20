@@ -80,8 +80,8 @@
   </section>
 
   <div class="side">
-  <section class="card players">
-    <h2>Players <span id="player-count" class="pill"></span></h2>
+  <section class="card players" data-panel="players">
+    <div class="chat-head"><h2>Players <span id="player-count" class="pill"></span></h2></div>
     <ul id="player-list"></ul>
     <div id="local-box" class="local-box" hidden>
       <p id="local-hint" class="muted small-text"></p>
@@ -97,7 +97,7 @@
     </div>
   </section>
 
-  <section class="card board">
+  <section class="card board" data-panel="board">
     <div class="chat-head">
       <h2>Scoreboard</h2>
       <button id="board-reset" type="button" class="small subtle" hidden>Reset</button>
@@ -111,7 +111,36 @@
     </form>
   </section>
 
-  <section class="card music">
+  </div>
+
+  <section class="card chat" data-panel="chat">
+    <div class="chat-head">
+      <h2>Chat</h2>
+      <button id="chat-clear" type="button" class="small subtle" hidden>Clear chat</button>
+    </div>
+    <ol id="chat-log" aria-live="polite"></ol>
+    <form id="chat-form" class="chat-form">
+      <label for="chat-input" class="sr-only">Message</label>
+      <input id="chat-input" maxlength="300" placeholder="Say something..." autocomplete="off">
+      <button type="submit">Send</button>
+    </form>
+  </section>
+
+  <section class="card games" data-panel="games">
+    <div class="games-head">
+      <h2 id="games-heading">Games</h2>
+      <span id="scan-note" class="muted small-text"></span>
+      <button id="scan-btn" type="button" class="small">Scan and verify</button>
+    </div>
+    <div id="game-list" class="game-list"></div>
+    <div class="start-row">
+      <button id="start-btn" class="primary" hidden>Start for everyone</button>
+      <p id="start-note" class="muted"></p>
+    </div>
+    <p id="start-error" class="error" role="alert"></p>
+  </section>
+
+  <section class="card music" data-panel="music">
     <div class="chat-head">
       <h2>Music</h2>
       <div class="vol-row">
@@ -128,9 +157,13 @@
         <span id="now-by" class="now-by"></span>
       </div>
       <div class="now-actions">
-        <button id="skip-btn" type="button" class="small" hidden>Skip</button>
         <button id="vote-btn" type="button" class="small" hidden>Vote to skip</button>
       </div>
+    </div>
+    <div id="transport" class="transport" hidden>
+      <button id="prev-btn" type="button" class="icon-btn" title="Previous song" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="play-btn" type="button" class="icon-btn big" title="Play" aria-label="Play"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+      <button id="skip-btn" type="button" class="icon-btn" title="Next song" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
     </div>
     <ol id="queue-list" class="queue-list"></ol>
     <form id="song-search" class="song-search" hidden>
@@ -156,7 +189,7 @@
         <label for="client-id">Song requests (Spotify Premium): your Spotify app's Client ID</label>
         <ol class="setup-steps small-text">
           <li>Open <b>developer.spotify.com/dashboard</b>, sign in and press <b>Create app</b>.</li>
-          <li>Add the Redirect URI <code id="redirect-uri"></code>, tick <b>Web API</b>, and save.</li>
+          <li>Add this Redirect URI, tick <b>Web API</b>, and save:<span class="copy-line"><code id="redirect-uri"></code><button id="copy-redirect" type="button" class="small">Copy</button></span></li>
           <li>Copy the app's <b>Client ID</b> here, then press <b>Link Spotify</b>.</li>
         </ol>
         <form id="client-form" class="local-join-row">
@@ -171,36 +204,11 @@
       </div>
     </details>
   </section>
-  </div>
 
-  <section class="card chat">
-    <div class="chat-head">
-      <h2>Chat</h2>
-      <button id="chat-clear" type="button" class="small subtle" hidden>Clear chat</button>
-    </div>
-    <ol id="chat-log" aria-live="polite"></ol>
-    <form id="chat-form" class="chat-form">
-      <label for="chat-input" class="sr-only">Message</label>
-      <input id="chat-input" maxlength="300" placeholder="Say something..." autocomplete="off">
-      <button type="submit">Send</button>
-    </form>
-  </section>
+  <div class="gutter" data-gutter="left" title="Drag to resize"></div>
+  <div class="gutter" data-gutter="right" title="Drag to resize"></div>
 
-  <section class="card games">
-    <div class="games-head">
-      <h2 id="games-heading">Games</h2>
-      <span id="scan-note" class="muted small-text"></span>
-      <button id="scan-btn" type="button" class="small">Scan and verify</button>
-    </div>
-    <div id="game-list" class="game-list"></div>
-    <div class="start-row">
-      <button id="start-btn" class="primary" hidden>Start for everyone</button>
-      <p id="start-note" class="muted"></p>
-    </div>
-    <p id="start-error" class="error" role="alert"></p>
-  </section>
-
-  <footer class="muted" id="share-line"></footer>
+  <footer class="muted"><span id="share-line"></span><button id="layout-reset" type="button" class="small subtle layout-reset" title="Put every panel back to its normal size and show them all">Reset layout</button></footer>
 </main>
 <div id="version-badge" class="version-badge" aria-hidden="true"></div>
 <script src="app.js"></script>

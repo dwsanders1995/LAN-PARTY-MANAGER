@@ -29,6 +29,7 @@ type fakeSpotify struct {
 	queued  []string
 	playing string
 	skips   int
+	calls   []string
 }
 
 func (f *fakeSpotify) handler() http.Handler {
@@ -61,6 +62,14 @@ func (f *fakeSpotify) handler() http.Handler {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
+	for _, path := range []string{"/v1/me/player/play", "/v1/me/player/pause", "/v1/me/player/previous"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("/v1/me/player/currently-playing", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		p := f.playing
@@ -141,7 +150,22 @@ func TestSongRequestsAndSkipVotes(t *testing.T) {
 	if skips != 2 {
 		t.Fatalf("%d skips", skips)
 	}
-	time.Sleep(time.Second) // let the skip's follow-up check finish against the fake
+	// the host's play, pause and previous buttons; clients can't use them
+	for _, act := range []string{"pause", "play", "prev"} {
+		if rec := postJSON(t, h, "/api/music/control", tok, `{"Action":"`+act+`"}`, "127.0.0.1:5000"); rec.Code != 200 {
+			t.Fatalf("%s = %s", act, rec.Body.String())
+		}
+	}
+	if rec := postJSON(t, h, "/api/music/control", "", `{"Action":"pause"}`, "10.0.0.7:4000"); rec.Code == 200 {
+		t.Fatal("a client paused the host's music")
+	}
+	time.Sleep(time.Second) // let the follow-up checks finish against the fake
+	f.mu.Lock()
+	calls := strings.Join(f.calls, ",")
+	f.mu.Unlock()
+	if calls != "PUT /v1/me/player/pause,PUT /v1/me/player/play,POST /v1/me/player/previous" {
+		t.Fatalf("calls = %s", calls)
+	}
 }
 
 func TestHelloCarriesMusic(t *testing.T) {

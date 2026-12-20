@@ -204,6 +204,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/music/vote", a.handleMusicVote)
 	mux.HandleFunc("POST /api/music/skip", a.handleMusicSkip)
 	mux.HandleFunc("POST /api/music/volume", a.handleMusicVolume)
+	mux.HandleFunc("POST /api/music/control", a.handleMusicControl)
 	mux.HandleFunc("POST /api/music/setup", a.handleMusicSetup)
 	mux.HandleFunc("GET /api/music/connect", a.handleMusicConnect)
 	mux.HandleFunc("GET /api/music/callback", a.handleMusicCallback)
