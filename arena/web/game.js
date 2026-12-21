@@ -1798,6 +1798,42 @@ function assistTarget(L) {
   return best;
 }
 
+// Host lock-on (off unless the host turns it on in Host settings): while
+// the host holds right-click, the aim snaps to the nearest enemy (the head
+// with the Longshot), enemies show through walls, and the server lets the
+// host's shots pass through walls.
+function lockOn(L) {
+  const me = L.me;
+  const eye = new THREE.Vector3(me.pos.x, me.pos.y + P.eye, me.pos.z);
+  let best = null, bestD = Infinity;
+  for (const [id, av] of avatars) {
+    if (id === L.id || !av.alive || locals.some((x) => x.id === id)) continue;
+    const p = av.group.position;
+    const d = new THREE.Vector3(p.x - eye.x, p.y + (me.w === 6 ? 1.62 : 1.1) - eye.y, p.z - eye.z);
+    const dist = d.length();
+    if (dist < 0.5 || dist >= bestD) continue;
+    bestD = dist;
+    best = d.multiplyScalar(1 / dist);
+  }
+  if (!best) return;
+  me.yaw = Math.atan2(-best.x, -best.z);
+  me.pitch = Math.asin(best.y);
+}
+// updateXray shows enemies through walls while any local player holds lock-on.
+function updateXray() {
+  const on = locals.some((L) => L.lockOn);
+  for (const [id, av] of avatars) {
+    const want = on && !locals.some((x) => x.id === id);
+    if (av.xray === want) continue;
+    av.xray = want;
+    av.group.traverse((o) => {
+      if (!o.isMesh || o === av.aura) return;
+      o.material.depthTest = !want;
+      o.renderOrder = want ? 10 : 0;
+    });
+  }
+}
+
 // applyAssist returns how much to scale the look speed, and turns the aim
 // toward the target when the player is moving or aiming.
 function applyAssist(L, moving, dt) {
@@ -1983,6 +2019,7 @@ function setRulesUI(r) {
   setSelectNear("r-run", r.runSpeed || 1.4);
   $("r-double").checked = !!r.doubleJump;
   $("r-streaks").checked = !r.streaksOff;
+  $("r-lockon").checked = !!r.hostLockOn;
   setSelectNear("r-assist", r.assistStrength || 0.5);
   setSelectNear("r-gravity", r.gravity || 1);
 }
@@ -2006,6 +2043,7 @@ function collectRules() {
     runSpeed: +$("r-run").value,
     doubleJump: $("r-double").checked,
     streaksOff: !$("r-streaks").checked,
+    hostLockOn: $("r-lockon").checked,
     assistStrength: +$("r-assist").value,
     gravity: +$("r-gravity").value,
   };
@@ -2014,7 +2052,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5 },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
 }));
 
 // Respawn: sends the player who opened the menu back to a spawn point,
@@ -2193,6 +2231,8 @@ function stepPlayer(L, pads, t, dt) {
     if (ev.pad) sfx.play("pad");
     if (ev.land) sfx.play("land");
     if (me.pos.y < -15) me.pos.y = -15;
+    L.lockOn = !!(L.host && rules && rules.hostLockOn && L.zoomHeld && !menuOpen);
+    if (L.lockOn) lockOn(L);
     localFire(L, t);
   } else if (!me.alive) {
     me.vel.x *= 0.95; me.vel.z *= 0.95; // drift down after dying
@@ -2206,7 +2246,7 @@ function stepPlayer(L, pads, t, dt) {
     send(L, {
       t: "in", p: [me.pos.x, me.pos.y, me.pos.z], v: [me.vel.x, me.vel.y, me.vel.z],
       yaw: me.yaw, pitch: me.pitch, g: me.onGround, w: me.w, f: (L.firing || L.padFire) && me.alive && !menuOpen,
-      vt: serverNow() - INTERP, sn: me.sn,
+      vt: serverNow() - INTERP, sn: me.sn, l: !!L.lockOn,
     });
   }
 }
@@ -2241,6 +2281,7 @@ function frame() {
     const rt = serverNow() - INTERP;
     interpPlayers(rt);
     animateAvatars(dt, t);
+    updateXray();
 
     // projectiles: extrapolate from the newest snapshot
     const last = snaps[snaps.length - 1];

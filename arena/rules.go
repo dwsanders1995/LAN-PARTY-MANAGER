@@ -29,6 +29,10 @@ type Rules struct {
 	Gravity float64 `json:"gravity"`
 	// StreaksOff turns off the kill streak rewards.
 	StreaksOff bool `json:"streaksOff"`
+	// HostLockOn lets the host hold right-click to lock onto the nearest
+	// enemy, see enemies through walls and shoot through walls. Off unless
+	// the host turns it on.
+	HostLockOn bool `json:"hostLockOn"`
 	// AssistStrength is how strongly aim assist helps the controller players
 	// the host approved it for, from 0.1 (a nudge) to 1 (strong).
 	AssistStrength float64 `json:"assistStrength"`

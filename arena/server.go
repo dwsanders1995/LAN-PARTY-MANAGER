@@ -65,6 +65,7 @@ type Player struct {
 	Alive      bool
 	diedAt     float64
 	unstickAt  float64
+	lock       bool // the host is holding lock-on (see Rules.HostLockOn)
 	respawnAt  float64
 	Frags      int
 	Deaths     int
@@ -126,6 +127,7 @@ type proj struct {
 	pos   Vec
 	vel   Vec
 	born  float64
+	ghost bool // fired by the host's lock-on: passes through walls
 }
 
 // strike is one blast of an Orbital Strike, landing at time at.
@@ -385,6 +387,7 @@ type inMsg struct {
 	N     int        `json:"n"`
 	Rules *Rules     `json:"rules"`
 	Map   string     `json:"map"`
+	L     bool       `json:"l"`
 }
 
 func cleanName(n string) string {
@@ -520,6 +523,7 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			p.W = m.W
 		}
 		p.Fire = m.F
+		p.lock = m.L && p.c != nil && p.c.host && s.cfg.Rules.HostLockOn
 		p.Yaw, p.Pitch = m.Yaw, math.Max(-1.55, math.Min(1.55, m.Pitch))
 		p.viewTime = m.VT
 		if !p.Alive || m.SN != p.spawnSeq {
@@ -530,7 +534,7 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			return
 		}
 		if math.Abs(np.X) > 60 || math.Abs(np.Z) > 60 || np.Y < -30 {
-			s.damage(p, nil, 999, -1, Vec{}) // flew or fell far out of the arena
+			s.respawn(p) // flew or fell far out of the arena: back to a spawn, no death
 			return
 		}
 		p.Pos = np
@@ -1084,7 +1088,7 @@ func (s *Server) fire(p *Player, now float64) {
 		if !s.level.Visible(eye, start) {
 			start = eye
 		}
-		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now})
+		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now, ghost: p.lock})
 		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
 	case WArc:
 		p.arcUntil = now + 0.12
@@ -1135,6 +1139,9 @@ func spread(dir Vec, amount float64, rng *rand.Rand) Vec {
 // time t, where the shooter saw them) or the level.
 func (s *Server) trace(shooter *Player, o, d Vec, maxT, t float64) (*Player, Vec) {
 	best := s.level.Ray(o, d, maxT)
+	if shooter != nil && shooter.lock {
+		best = maxT // the host's lock-on shoots through walls
+	}
 	var victim *Player
 	const slack = 0.08
 	for _, q := range s.players {
@@ -1158,6 +1165,9 @@ func (s *Server) stepProjectiles(dt, now float64) {
 		dist := step.Len()
 		dir := step.Mul(1 / dist)
 		t := s.level.Ray(q.pos, dir, dist)
+		if q.ghost {
+			t = dist
+		}
 		var direct *Player
 		for _, p := range s.players {
 			if p == q.owner || !p.Alive {

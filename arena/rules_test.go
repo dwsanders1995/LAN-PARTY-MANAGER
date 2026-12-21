@@ -283,3 +283,51 @@ func TestRespawnFromMenu(t *testing.T) {
 		t.Fatal("respawned again inside the cooldown")
 	}
 }
+
+func TestHostLockOnShootsThroughWalls(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Rules.Map = "foundry"
+	s := New(cfg)
+	s.resetMatch()
+	host := s.addPlayer("Host", nil)
+	host.c = &client{send: make(chan []byte, 256), host: true}
+	guest := s.addPlayer("Guest", nil)
+	guest.c = &client{send: make(chan []byte, 256)}
+	// Find a wall between two points on the floor.
+	var o, d Vec
+	var far float64
+	found := false
+	for x := -40.0; x <= 40 && !found; x += 2 {
+		for z := -40.0; z <= 40 && !found; z += 2 {
+			a := Vec{x, 1.5, z}
+			dir := Vec{1, 0, 0}
+			if s.level.OutOfBounds(a) || !s.level.Visible(a, a.Add(Vec{0, 0.1, 0})) {
+				continue
+			}
+			if h := s.level.Ray(a, dir, 20); h > 1 && h < 6 && !s.level.OutOfBounds(a.Add(dir.Mul(h+3))) {
+				o, d, far, found = a, dir, h+3, true
+			}
+		}
+	}
+	if !found {
+		t.Skip("no wall found")
+	}
+	guest.Alive = true
+	guest.Pos = o.Add(d.Mul(far)).Add(Vec{0, -1.5, 0})
+	if v, _ := s.trace(host, o, d, 100, s.now()); v != nil {
+		t.Fatal("hit through a wall without lock-on")
+	}
+	s.handleMsg(host, &inMsg{T: "in", L: true, SN: -1})
+	if host.lock {
+		t.Fatal("lock-on worked while the host setting is off")
+	}
+	s.cfg.Rules.HostLockOn = true
+	s.handleMsg(guest, &inMsg{T: "in", L: true, SN: -1})
+	if guest.lock {
+		t.Fatal("a guest got lock-on")
+	}
+	s.handleMsg(host, &inMsg{T: "in", L: true, SN: -1})
+	if v, _ := s.trace(host, o, d, 100, s.now()); v != guest {
+		t.Fatal("lock-on didn't shoot through the wall")
+	}
+}
