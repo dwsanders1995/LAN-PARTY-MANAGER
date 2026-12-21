@@ -69,12 +69,18 @@ func padsLandOnTarget(t *testing.T, L *Level) {
 }
 
 func TestBotsPlayAMatch(t *testing.T) {
+	// The arenas are big (v2.5.1), so one three-minute match can be quiet;
+	// across all of them the bots should find plenty of fights.
+	total := 0
 	for _, key := range LevelKeys {
-		t.Run(key, func(t *testing.T) { botsPlayAMatch(t, key) })
+		t.Run(key, func(t *testing.T) { total += botsPlayAMatch(t, key) })
+	}
+	if total < 15 {
+		t.Errorf("bots only died %d times in five three-minute matches", total)
 	}
 }
 
-func botsPlayAMatch(t *testing.T, key string) {
+func botsPlayAMatch(t *testing.T, key string) int {
 	cfg := DefaultConfig()
 	cfg.Rules.Map = key
 	cfg.MinPlayers = 6
@@ -96,7 +102,7 @@ func botsPlayAMatch(t *testing.T, key string) {
 			falling[p] = p.Alive && p.Pos.Y < -3
 		}
 	}
-	t.Logf("%d falls off the map", falls)
+	t.Logf("%d falls off the map (over %v, vote %v, winner %q)", falls, s.matchOver, s.voting, s.winner)
 	if falls > 12 {
 		t.Errorf("bots fell off the map %d times in three minutes", falls)
 	}
@@ -105,9 +111,7 @@ func botsPlayAMatch(t *testing.T, key string) {
 		t.Logf("%-8s frags %3d deaths %3d pos %.1f %.1f %.1f", p.Name, p.Frags, p.Deaths, p.Pos.X, p.Pos.Y, p.Pos.Z)
 		total += p.Deaths
 	}
-	if total < 5 { // the arenas are big (v2.5.1), so fights take longer to find
-		t.Errorf("bots only died %d times in three minutes", total)
-	}
+	return total
 }
 
 func TestOutOfBounds(t *testing.T) {

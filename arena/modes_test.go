@@ -23,6 +23,11 @@ func TestGunGameLadder(t *testing.T) {
 	if !a.Has[gunLadder[0]] || a.Has[WKnife] {
 		t.Fatalf("start loadout %v", a.Has)
 	}
+	for _, it := range s.items {
+		if it.avail && (weaponForItem(it.Kind) >= 0 || weaponForAmmo(it.Kind) >= 0) {
+			t.Fatalf("%s is on the map in Gun Game", it.Kind)
+		}
+	}
 	s.damage(b, a, 999, a.W, Vec{})
 	if a.Frags != 1 || !a.Has[gunLadder[1]] || a.Has[gunLadder[0]] {
 		t.Fatalf("after a kill: frags %d has %v", a.Frags, a.Has)

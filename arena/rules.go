@@ -154,10 +154,10 @@ func (r *Rules) itemOn(kind string) bool {
 		return r.ArmorPickups
 	}
 	if w := weaponForItem(kind); w >= 0 {
-		return r.weaponOn(w)
+		return r.weaponOn(w) && r.Mode != "gungame" // Gun Game hands out the weapons
 	}
 	if w := weaponForAmmo(kind); w >= 0 {
-		return r.weaponOn(w) && !r.InfiniteAmmo
+		return r.weaponOn(w) && !r.InfiniteAmmo && r.Mode != "gungame"
 	}
 	return true
 }

@@ -155,12 +155,17 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		b.nextLook = now + 0.2
 		eye := p.eye()
 		best, bestD := 0, math.MaxFloat64
+		// only pick fights at a range the bot's weapons can win
+		sight := 50.0
+		if (p.Has[WLance] && p.Ammo[WLance] > 0) || (p.Has[WLongshot] && p.Ammo[WLongshot] > 0) {
+			sight = 90
+		}
 		for _, q := range s.players {
 			if q == p || !q.Alive || !s.foes(p, q) {
 				continue
 			}
 			d := q.Pos.Dist(p.Pos)
-			if d > 90 || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
+			if d > sight || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
 				continue
 			}
 			// bots see in front of them much better than behind
@@ -199,8 +204,19 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		if len(b.path) == 0 || b.goal < 0 {
 			b.goal = s.pickGoal(p)
 		}
+		// the arenas are big: close in on a far-off enemy instead of
+		// plinking at it from across the map
+		if target != nil && target.Pos.Dist(p.Pos) > 18 && p.HP > 40 &&
+			(bestWeapon(p) != WBlaster || target.Pos.Dist(p.Pos) < 50) { // grab a real weapon first
+			if n := s.nav.nearest(target.Pos); n >= 0 {
+				b.goal = n
+			}
+		}
 		b.path = s.nav.path(s.nav.nearest(p.Pos), b.goal)
 		b.repathAt = now + 4
+		if target != nil {
+			b.repathAt = now + 1.5
+		}
 		if b.path == nil {
 			b.goal = -1
 			b.repathAt = now + 0.5
@@ -294,7 +310,11 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		if w == WHavoc || w == WScatter {
 			tol *= 2
 		}
-		if now-b.seenSince > reaction && errAng < tol && dist < Weapons[w].Range {
+		maxD := Weapons[w].Range
+		if w == WBlaster {
+			maxD = 45 // too much spread to land hits further out
+		}
+		if now-b.seenSince > reaction && errAng < tol && dist < maxD {
 			p.Fire = !s.matchOver
 		}
 	} else {
