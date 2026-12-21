@@ -110,6 +110,24 @@ func detectGame(g *Game) detection {
 		return detection{}
 	}
 	dir := g.dir()
+	if g.isTFC() {
+		key := "tfc|" + strings.ToLower(dir)
+		detectMu.Lock()
+		d, ok := detectCache[key]
+		detectMu.Unlock()
+		if ok && time.Since(d.at) < detectTTL {
+			return d
+		}
+		d = detectTFC(dir)
+		d.at = time.Now()
+		detectMu.Lock()
+		detectCache[key] = d
+		if lastScan.IsZero() || d.at.After(lastScan) {
+			lastScan = d.at
+		}
+		detectMu.Unlock()
+		return d
+	}
 	// the named programs at their usual place are cheap to check every time
 	exact := ""
 	for _, exe := range g.exeNames() {
@@ -295,6 +313,17 @@ func (g *Game) expandFor(args []string, name, host string) []string {
 // Host starts the game as host (and its dedicated server, if it has one),
 // and calls done when the player quits the game.
 func (g *Game) Host(name string, done func(error)) error {
+	if g.isTFC() {
+		client, err := tfcHostCommand(g, name)
+		if err != nil {
+			return err
+		}
+		if err := client.Start(); err != nil {
+			return fmt.Errorf("starting %s: %w", xashExeName, err)
+		}
+		go func() { done(client.Wait()) }()
+		return nil
+	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
 		server = g.command(g.ServerExe, g.ServerArgs)
@@ -324,6 +353,17 @@ func (g *Game) Host(name string, done func(error)) error {
 
 // Join starts the game and connects to the host.
 func (g *Game) Join(name, host string, done func(error)) error {
+	if g.isTFC() {
+		client, err := tfcJoinCommand(g, name, host)
+		if err != nil {
+			return err
+		}
+		if err := client.Start(); err != nil {
+			return fmt.Errorf("starting %s: %w", xashExeName, err)
+		}
+		go func() { done(client.Wait()) }()
+		return nil
+	}
 	exe := g.clientExe()
 	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {

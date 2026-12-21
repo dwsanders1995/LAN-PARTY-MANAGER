@@ -27,7 +27,7 @@ note COD_2 "Call of Duty 2" "Your Call of Duty 2 install folder, with CoD2MP_s.e
 note COD_4 "Call of Duty 4: Modern Warfare" "Your Call of Duty 4 install folder, with iw3mp.exe (it can be in a subfolder)."
 note DIABLO_2 "Diablo II" "Your Diablo II install folder, with Game.exe or Diablo II.exe."
 note GOLF_WITH_FRIENDS "Golf With Your Friends" "Your Golf With Your Friends install folder, with Golf With Your Friends.exe."
-note TEAM_FORTRESS_CLASSIC "Team Fortress Classic" "A Half-Life install with Team Fortress Classic: hl.exe and the tfc folder."
+note TEAM_FORTRESS_CLASSIC "Team Fortress Classic" "Half-Life.zip or a Half-Life install with Team Fortress Classic (hl.exe and the tfc folder). Steam-free Xash3D is bundled and prepared automatically when launching."
 note HALO "Halo: Combat Evolved" "Your Halo PC or Halo Custom Edition install folder, with halo.exe or haloce.exe."
 note NFSU2 "Need for Speed: Underground 2" "Your Need for Speed Underground 2 install folder, with speed2.exe."
 note QUAKE_3 "Quake III Arena" "ioquake3.x86_64.exe (or quake3.exe) and the baseq3 folder with pak0.pk3."

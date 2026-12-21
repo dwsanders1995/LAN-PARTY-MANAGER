@@ -956,7 +956,12 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err.Error())
 		return
 	}
-	a.setInGame(g.Name, "Hosting "+g.Name+". Everyone in the lobby is joining you.")
+	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
+	if g.isTFC() {
+		a.sync.InvalidateGameHashes(g)
+		status = fmt.Sprintf("Hosting %s (2fort CTF on port %d). Everyone in the lobby is joining you.", g.Name, tfcDefaultPort)
+	}
+	a.setInGame(g.Name, status)
 	a.lobby.SetHosting(g.ID)
 	a.lobby.Launch(g.ID)
 	a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
