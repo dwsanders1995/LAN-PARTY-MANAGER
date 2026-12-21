@@ -22,7 +22,8 @@ export function buildBody(g, kind, color, suit, dark, visor, chest = 0) {
       add(new THREE.CapsuleGeometry(0.27, 0.5, 6, 12), suit, 0, 1.12, 0, 1, 1, 0.9);
       const c = Math.max(0, Math.min(1, chest));
       for (const x of [-0.11, 0.11]) {
-        add(new THREE.SphereGeometry(0.11, 12, 10), suit, x, 1.3, -0.17, 1, 0.85, 0.35 + c * 0.75);
+        // a wider but still realistic range, so it reads on these chunky models
+        add(new THREE.SphereGeometry(0.11, 12, 10), suit, x, 1.3, -0.17, 1 + c * 0.2, 0.85 + c * 0.15, 0.35 + c * 1.25);
       }
       add(new THREE.SphereGeometry(0.21, 16, 12), dark, 0, 1.62, 0);
       add(new THREE.BoxGeometry(0.28, 0.07, 0.1), visor, 0, 1.64, -0.16);
