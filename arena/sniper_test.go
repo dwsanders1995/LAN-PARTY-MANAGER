@@ -1,6 +1,9 @@
 package arena
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func sniperServer(t *testing.T, mapKey string) *Server {
 	t.Helper()
@@ -49,16 +52,63 @@ func TestLongshotPenetratesPlayers(t *testing.T) {
 	}
 }
 
+// wallTest sets up a Longshot duel along +X through an empty level holding
+// only the given boxes. Everyone has 1000 HP and no armor, so damage taken
+// can be read straight off HP.
+func wallTest(t *testing.T, boxes ...Box) (*Server, *Player) {
+	t.Helper()
+	s := sniperServer(t, "starfall")
+	a := s.addPlayer("A", nil)
+	for _, n := range []string{"B", "C", "D", "Front"} {
+		s.addPlayer(n, nil)
+	}
+	s.resetMatch()
+	s.level.Boxes = boxes
+	return s, a
+}
+
+func wallTarget(s *Server, name string, x float64) *Player {
+	var p *Player
+	for _, q := range s.players {
+		if q.Name == name {
+			p = q
+		}
+	}
+	p.Pos = Vec{x, 0, 0}
+	p.Vel, p.Yaw, p.Pitch, p.shieldUntil, p.hist = Vec{}, 0, 0, 0, [histLen]histEntry{}
+	p.HP, p.Armor = 1000, 0
+	return p
+}
+
+// slab is a wall across the X axis from x0 to x1, tall enough to catch a
+// standing player's shot.
+func slab(x0, x1 float64, mat string) Box { return box(x0, -1, -5, x1, 5, 5, mat) }
+
+func shootLongshot(s *Server, a *Player) {
+	a.Pos = Vec{0, 0, 0}
+	a.Vel, a.Yaw, a.Pitch, a.shieldUntil, a.hist = Vec{}, facePlusX, 0, 0, [histLen]histEntry{}
+	a.Has[WLongshot], a.Ammo[WLongshot], a.W = true, 5, WLongshot
+	a.nextFire = 0
+	s.fire(a, s.now())
+}
+
+// eye shots are headshots (eye height 1.6 > 1.4), so full damage is 135.
+const longshotHead = 90 * 1.5
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
 func TestLongshotPenetratesWalls(t *testing.T) {
 	s := sniperServer(t, "starfall")
 	a := s.addPlayer("A", nil)
 	b := s.addPlayer("B", nil)
 	s.resetMatch()
-	// the central dais (x -4..4, y 0..2) stands between them
-	a.Pos = Vec{-8, 0, 0}
-	b.Pos = Vec{8, 0, 0}
+	// the central dais (x -8..8 once scaled, y 0..2) stands between them:
+	// 16 units thick, so the round stops in it
+	a.Pos = Vec{-14, 0, 0}
+	b.Pos = Vec{14, 0, 0}
 	for _, p := range []*Player{a, b} {
 		p.Vel, p.Pitch, p.shieldUntil, p.hist = Vec{}, 0, 0, [histLen]histEntry{}
+		p.HP, p.Armor = 1000, 0
 	}
 	a.Yaw = facePlusX
 	dir := Vec{1, 0, 0}
@@ -66,19 +116,125 @@ func TestLongshotPenetratesWalls(t *testing.T) {
 	if v, end := s.trace(a, eye, dir, 400, s.now()); v != nil || end.X > 0 {
 		t.Fatalf("plain trace should stop at the dais, ended at x %.1f", end.X)
 	}
-	hits, _, _ := s.tracePierce(a, eye, dir, 400, s.now())
-	if len(hits) != 1 || hits[0].p != b {
-		t.Fatalf("pierce through the dais hit %d players, want B", len(hits))
+	hits, _, end := s.tracePierce(a, eye, dir, 400, s.now())
+	if len(hits) != 0 {
+		t.Fatalf("shot through the thick dais hit %d players, want none", len(hits))
 	}
-	a.Has[WLongshot], a.Ammo[WLongshot], a.W = true, 5, WLongshot
-	a.nextFire = 0
-	before := b.HP + b.Armor
-	s.fire(a, s.now())
-	if b.HP+b.Armor >= before {
-		t.Fatal("Longshot didn't shoot through the dais")
+	if !near(end.X, -10) {
+		t.Fatalf("shot into the dais ended at x %.2f, want the face of its stairs at -10", end.X)
+	}
+	shoot := func() {
+		a.Has[WLongshot], a.Ammo[WLongshot], a.W = true, 5, WLongshot
+		a.nextFire = 0
+		s.fire(a, s.now())
+	}
+	shoot()
+	if b.HP != 1000 {
+		t.Fatalf("Longshot shot through the thick dais: B %.1f", b.HP)
+	}
+
+	// one thin wall (a 2-thick pillar): through it at 75%
+	s, a = wallTest(t, slab(6, 8, "wall"))
+	b = wallTarget(s, "B", 14)
+	shootLongshot(s, a)
+	if got := 1000 - b.HP; !near(got, longshotHead*0.75) {
+		t.Errorf("through 1 wall: B took %.2f, want %.2f", got, longshotHead*0.75)
 	}
 }
 
+func TestLongshotCollateralFullDamage(t *testing.T) {
+	s, a := wallTest(t)
+	b := wallTarget(s, "B", 10)
+	c := wallTarget(s, "C", 20)
+	d := wallTarget(s, "D", 30)
+	a.Pos = Vec{0, 0, 0}
+	hits, _, end := s.tracePierce(a, a.eye(), Vec{1, 0, 0}, 400, s.now())
+	if len(hits) != 3 || hits[0].p != b || hits[1].p != c || hits[2].p != d {
+		t.Fatalf("collateral hits %d, want B, C, D", len(hits))
+	}
+	if !near(end.X, 400) {
+		t.Errorf("open shot ended at x %.1f, want range 400", end.X)
+	}
+	shootLongshot(s, a)
+	for _, p := range []*Player{b, c, d} {
+		if got := 1000 - p.HP; !near(got, longshotHead) {
+			t.Errorf("collateral: %s took %.2f, want full %.2f", p.Name, got, longshotHead)
+		}
+	}
+}
+
+func TestLongshotWallFalloffAndLimits(t *testing.T) {
+	// two walls: 50%; the target in front of the first wall takes full damage
+	s, a := wallTest(t, slab(6, 8, "metal"), slab(12, 14, "crate"))
+	front := wallTarget(s, "Front", 3)
+	b := wallTarget(s, "B", 20)
+	_, _, end := s.tracePierce(a, Vec{0, EyeHeight, 0}, Vec{1, 0, 0}, 400, s.now())
+	if !near(end.X, 400) {
+		t.Errorf("shot through two thin walls ended at x %.1f, want range 400", end.X)
+	}
+	shootLongshot(s, a)
+	if got := 1000 - front.HP; !near(got, longshotHead) {
+		t.Errorf("in front of the walls: Front took %.2f, want full %.2f", got, longshotHead)
+	}
+	if got := 1000 - b.HP; !near(got, longshotHead*0.5) {
+		t.Errorf("through 2 walls: B took %.2f, want %.2f", got, longshotHead*0.5)
+	}
+
+	// a third wall stops the round at its face
+	s, a = wallTest(t, slab(6, 8, "metal"), slab(12, 14, "crate"), slab(18, 20, "metal"))
+	b = wallTarget(s, "B", 26)
+	hits, _, end := s.tracePierce(a, Vec{0, EyeHeight, 0}, Vec{1, 0, 0}, 400, s.now())
+	if len(hits) != 0 || !near(end.X, 18) {
+		t.Errorf("third wall: hits %d, end x %.2f; want 0 hits and end at 18", len(hits), end.X)
+	}
+	shootLongshot(s, a)
+	if b.HP != 1000 {
+		t.Errorf("shot went through 3 walls: B took %.2f", 1000-b.HP)
+	}
+
+	// touching boxes (a deck and the hull under it) are one wall
+	s, a = wallTest(t, box(6, 1.0, -5, 8, 3, 5, "floor"), box(6, -1, -5, 8, 1.0, 5, "hull"), slab(12, 14, "crate"))
+	b = wallTarget(s, "B", 20)
+	shootLongshot(s, a)
+	if got := 1000 - b.HP; !near(got, longshotHead*0.5) {
+		t.Errorf("touching deck+hull plus a crate: B took %.2f, want %.2f (two walls)", got, longshotHead*0.5)
+	}
+
+	// a thick block stops the round
+	s, a = wallTest(t, slab(6, 6+longshotMaxThickness+1, "wall"))
+	b = wallTarget(s, "B", 20)
+	hits, _, end = s.tracePierce(a, Vec{0, EyeHeight, 0}, Vec{1, 0, 0}, 400, s.now())
+	if len(hits) != 0 || !near(end.X, 6) {
+		t.Errorf("thick block: hits %d, end x %.2f; want 0 hits and end at 6", len(hits), end.X)
+	}
+
+	// an outer boundary wall (2 thick, running the length of a side) stops it
+	for _, key := range []string{"foundry", "dustworks", "concourse"} {
+		L := NewLevel(key)
+		n := 0
+		for _, bx := range L.Boxes {
+			if outerWall(bx) {
+				n++
+			}
+		}
+		if n != 4 {
+			t.Errorf("%s: found %d outer walls, want 4", key, n)
+		}
+	}
+	for _, key := range LevelKeys {
+		for _, bx := range NewLevel(key).Boxes {
+			if outerWall(bx) && bx.Mat != "wall" {
+				t.Errorf("%s: non-wall box counted as outer wall", key)
+			}
+		}
+	}
+	s, a = wallTest(t, box(10, 0, -40, 12, 14, 40, "wall"))
+	b = wallTarget(s, "B", 20)
+	hits, _, end = s.tracePierce(a, Vec{0, EyeHeight, 0}, Vec{1, 0, 0}, 400, s.now())
+	if len(hits) != 0 || !near(end.X, 10) {
+		t.Errorf("outer wall: hits %d, end x %.2f; want 0 hits and end at 10", len(hits), end.X)
+	}
+}
 func TestStarfallUnderMapRespawn(t *testing.T) {
 	for _, mapKey := range []string{"starfall", "foundry"} {
 		s := sniperServer(t, mapKey)

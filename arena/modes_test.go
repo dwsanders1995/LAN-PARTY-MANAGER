@@ -241,7 +241,10 @@ func TestModesWithBots(t *testing.T) {
 	}
 }
 
-func TestCTFTeamColors(t *testing.T) {
+// TestTeamModeColors: in both team modes (Capture the Flag and Team
+// Deathmatch) the scoreboard shows each player's team hue, never their own
+// color; FFA and Gun Game show players' own colors.
+func TestTeamModeColors(t *testing.T) {
 	shown := func(s *Server) map[int][2]float64 {
 		b, err := json.Marshal(s.scores(s.now())["ps"])
 		if err != nil {
@@ -261,7 +264,13 @@ func TestCTFTeamColors(t *testing.T) {
 		}
 		return out
 	}
-	s := modeServer(t, "ctf")
+	for _, mode := range []string{"ctf", "tdm"} {
+		t.Run(mode, func(t *testing.T) { testTeamModeColors(t, mode, shown) })
+	}
+}
+
+func testTeamModeColors(t *testing.T, mode string, shown func(s *Server) map[int][2]float64) {
+	s := modeServer(t, mode)
 	a := s.addPlayer("A", nil)
 	bot := s.addPlayer("Bot", newBot(s.rng))
 	b := s.addPlayer("B", nil)
@@ -272,13 +281,13 @@ func TestCTFTeamColors(t *testing.T) {
 	got := shown(s)
 	for _, p := range []*Player{a, bot, b} {
 		if p.team != TeamRed && p.team != TeamBlue {
-			t.Fatalf("%s has no team in CTF", p.Name)
+			t.Fatalf("%s has no team in %s", p.Name, mode)
 		}
 		if got[p.ID][0] != teamHues[p.team] || int(got[p.ID][1]) != p.team {
-			t.Errorf("CTF: %s team %d shown hue %v, want team hue %v", p.Name, p.team, got[p.ID][0], teamHues[p.team])
+			t.Errorf("%s: %s team %d shown hue %v, want team hue %v", mode, p.Name, p.team, got[p.ID][0], teamHues[p.team])
 		}
 		if p.Hue != 0.3 {
-			t.Errorf("CTF changed %s's own color to %v", p.Name, p.Hue)
+			t.Errorf("%s changed %s's own color to %v", mode, p.Name, p.Hue)
 		}
 	}
 	if teamHues[TeamRed] != 0 || teamHues[TeamBlue] < 0.55 || teamHues[TeamBlue] > 0.7 {
@@ -287,7 +296,7 @@ func TestCTFTeamColors(t *testing.T) {
 	// a player who changes their look mid-match still shows the team color
 	s.setLook(a, &Look{H: 0.8, Hat: 3, Model: 1})
 	if h := shown(s)[a.ID][0]; h != teamHues[a.team] {
-		t.Errorf("CTF: look change showed hue %v, want %v", h, teamHues[a.team])
+		t.Errorf("%s: look change showed hue %v, want %v", mode, h, teamHues[a.team])
 	}
 	// back to a non-team mode: everyone's own color shows again
 	s.cfg.Rules.Mode = "ffa"

@@ -647,14 +647,16 @@ const avatars = new Map(); // id -> {group, gun, legs, label, ...}
 
 function hueColor(h, s = 0.75, l = 0.55) { return new THREE.Color().setHSL(h, s, l); }
 
-// Capture the Flag: everyone wears their team color, a strong red or blue,
-// instead of their own color. Only how players are drawn changes; the
-// color saved in settings.looks is left alone and shows again in other modes.
-const CTF_TEAM_COLORS = { 1: 0xe01818, 2: 0x1850e8 };
-function ctfTeam(info) { return scores.mode === "ctf" && info && CTF_TEAM_COLORS[info.tm] ? info.tm : 0; }
+// Team modes (Capture the Flag and Team Deathmatch): everyone wears their
+// team color, a strong red or blue, instead of their own color. Only how
+// players are drawn changes; the color saved in settings.looks is left
+// alone and shows again in other modes.
+const TEAM_MODES = new Set(["ctf", "tdm"]);
+const TEAM_COLORS = { 1: 0xe01818, 2: 0x1850e8 };
+function teamColored(info) { return TEAM_MODES.has(scores.mode) && info && TEAM_COLORS[info.tm] ? info.tm : 0; }
 function playerColor(info) {
-  const t = ctfTeam(info);
-  return t ? new THREE.Color(CTF_TEAM_COLORS[t]) : hueColor(info && typeof info.h === "number" ? info.h : 0.5);
+  const t = teamColored(info);
+  return t ? new THREE.Color(TEAM_COLORS[t]) : hueColor(info && typeof info.h === "number" ? info.h : 0.5);
 }
 
 function makeLabel(text, color) {
@@ -699,8 +701,8 @@ function avatar(id) {
   arm.position.set(0.25, 1.3, -0.1);
   g.add(arm);
   const hatTop = addHat(g, info.ht || 0, body.top, color);
-  if (ctfTeam(info) && info.ht === 3) {
-    // the beanie is the opposite hue of the suit; in CTF it wears the team color too
+  if (teamColored(info) && info.ht === 3) {
+    // the beanie is the opposite hue of the suit; in team modes it wears the team color too
     const opposite = color.clone().offsetHSL(0.5, 0, 0).getHex();
     g.traverse((o) => { if (o.isMesh && o.material.color && o.material.color.getHex() === opposite) o.material.color.copy(color); });
   }
@@ -1250,8 +1252,9 @@ function onFx(m) {
     sparks(m.b[0], color, 4, 3, 0.25);
   } else if (m.w === 6) {
     const b = m.b[0];
-    // the Longshot pierces players and walls: the tracer runs the whole
-    // way, with a spark on each player it went through
+    // the Longshot pierces players and up to two thin walls: the tracer
+    // runs to where the server says the round stopped (a wall it couldn't
+    // pierce, or full range), with a spark on each player it went through
     beam(from, b, "#fff6e0", 0.015, 0.25);
     for (const q of m.h || []) sparks(q, "#ff5a4a", 8, 5, 0.35);
     sparks(b, "#ffe8c0", 6, 5, 0.3);
