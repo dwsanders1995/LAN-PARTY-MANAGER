@@ -13,6 +13,7 @@ func TestRulesApplyToEveryone(t *testing.T) {
 	defer s.Stop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.resetMatch() // skip the vote screen
 	p := s.addPlayer("Dalton", nil)
 	s.setRules(Rules{StartWeapons: "all", Off: []string{"lance", "blaster", "bogus"}, Damage: 2, InfiniteAmmo: true,
 		RespawnDelay: 5, StartHealth: 150, StartArmor: 50, HealthPickups: false, ArmorPickups: true})
@@ -60,6 +61,7 @@ func TestMatchWinReported(t *testing.T) {
 	s.Start()
 	defer s.Stop()
 	s.mu.Lock()
+	s.resetMatch() // skip the vote screen
 	a, b := s.addPlayer("Dalton", nil), s.addPlayer("Brody", nil)
 	s.respawn(a)
 	s.respawn(b)

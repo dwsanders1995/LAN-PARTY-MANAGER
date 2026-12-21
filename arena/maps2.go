@@ -37,8 +37,8 @@ func Topside() *Level {
 		z0 := 9.5 - float64(i)
 		add(box(16, 3, z0-1, 18, 3+0.5*float64(i+1), z0, "step"))
 	}
-	add(box(6, 3, -8, 8, 4.2, -4, "crate"))    // stacked materials
-	add(box(6, 3, 5, 9, 4.2, 7, "crate"))      //
+	add(box(6, 3, -8, 8, 4.2, -4, "crate")) // stacked materials
+	add(box(6, 3, 5, 9, 4.2, 7, "crate"))   //
 
 	L.Pads = append(L.Pads,
 		padTo(Vec{-15, 0, 8}, Vec{13, 7.5, -4}, 3),

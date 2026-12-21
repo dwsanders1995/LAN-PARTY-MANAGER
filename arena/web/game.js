@@ -235,6 +235,32 @@ function texSet(p, seed) {
 const tex = {
   foundry: texSet({ floor: "#4a3a2c", wall: "#5a4232", metal: "#5c5450", hull: "#3a302a", light: "rgba(255,220,180,.18)", dark: "rgba(0,0,0,.55)", accent: "rgba(255,120,40,.5)", hazard: "#c08a20" }, 100),
   space: texSet({ floor: "#3a3e46", wall: "#40444e", metal: "#50545c", hull: "#2c2e34", light: "rgba(200,220,255,.16)", dark: "rgba(0,0,0,.6)", accent: "rgba(80,180,255,.45)", hazard: "#c8a028" }, 200),
+  desert: texSet({ floor: "#a8865a", wall: "#8a5a3a", metal: "#7a5a44", hull: "#6a4a34", light: "rgba(255,230,190,.2)", dark: "rgba(40,20,5,.5)", accent: "rgba(200,90,30,.55)", hazard: "#d8a030" }, 300),
+  rooftop: texSet({ floor: "#5a5a5c", wall: "#6a6660", metal: "#56585e", hull: "#3a3c44", light: "rgba(255,255,255,.14)", dark: "rgba(0,0,0,.55)", accent: "rgba(255,170,60,.45)", hazard: "#e0b030" }, 400),
+  terminal: texSet({ floor: "#b8b4aa", wall: "#9aa4ae", metal: "#6a7480", hull: "#4a525c", light: "rgba(255,255,255,.3)", dark: "rgba(0,0,0,.25)", accent: "rgba(60,140,220,.6)", hazard: "#e8c040" }, 500),
+};
+// extra surfaces some arenas use, drawn the same way for every theme
+const extraTex = {
+  crate: canvasTex(64, (g, s) => {
+    grime(g, s, "#7a3a26", 601, 1.2);
+    for (let x = 0; x < s; x += 8) { g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x, 0, 2, s); g.fillStyle = "rgba(255,200,160,.12)"; g.fillRect(x + 3, 0, 1, s); }
+  }),
+  pipe: canvasTex(64, (g, s) => {
+    grime(g, s, "#8a4a22", 602, 1.6);
+    for (let y = 0; y < s; y += 32) { g.fillStyle = "rgba(0,0,0,.45)"; g.fillRect(0, y, s, 4); }
+  }),
+  facade: canvasTex(128, (g, s) => {
+    grime(g, s, "#2c3038", 603, 0.8);
+    for (let y = 4; y < s; y += 16) for (let x = 4; x < s; x += 16) {
+      g.fillStyle = (x * 7 + y * 13) % 5 === 0 ? "#e8c070" : "#141a24"; g.fillRect(x, y, 9, 10);
+    }
+  }),
+  ceiling: canvasTex(64, (g, s) => {
+    grime(g, s, "#d8d8d4", 604, 0.4);
+    g.fillStyle = "rgba(0,0,0,.2)"; g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
+    g.fillStyle = "#fffbe8"; g.fillRect(16, 28, 32, 8);
+  }),
+  seat: canvasTex(32, (g, s) => { grime(g, s, "#2a4a8a", 605, 0.8); g.fillStyle = "rgba(0,0,0,.3)"; for (let x = 0; x < s; x += 8) g.fillRect(x, 0, 1, s); }),
 };
 const mats = {
   floor: new THREE.MeshStandardMaterial({ map: tex.foundry.floor, roughness: 0.9, metalness: 0.15 }),
@@ -244,8 +270,14 @@ const mats = {
   hull: new THREE.MeshStandardMaterial({ map: tex.foundry.hull, roughness: 0.9, metalness: 0.3 }),
   trim: new THREE.MeshStandardMaterial({ color: 0x331a05, emissive: 0xff8a2a, emissiveIntensity: 1.4 }),
   glow: new THREE.MeshStandardMaterial({ color: 0x062430, emissive: 0x4fd8ff, emissiveIntensity: 1.6 }),
+  crate: new THREE.MeshStandardMaterial({ map: extraTex.crate, roughness: 0.8, metalness: 0.4 }),
+  pipe: new THREE.MeshStandardMaterial({ map: extraTex.pipe, roughness: 0.7, metalness: 0.5 }),
+  facade: new THREE.MeshStandardMaterial({ map: extraTex.facade, roughness: 0.6, metalness: 0.3, emissive: 0xffffff, emissiveMap: extraTex.facade, emissiveIntensity: 0.35 }),
+  ceiling: new THREE.MeshStandardMaterial({ map: extraTex.ceiling, roughness: 0.9, emissive: 0xffffff, emissiveMap: extraTex.ceiling, emissiveIntensity: 0.25 }),
+  glass: new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.35 }),
+  seat: new THREE.MeshStandardMaterial({ map: extraTex.seat, roughness: 0.6 }),
 };
-const texScale = { floor: 4, wall: 4, metal: 3, step: 1, hull: 5 };
+const texScale = { floor: 4, wall: 4, metal: 3, step: 1, hull: 5, crate: 2.5, pipe: 2, facade: 8, ceiling: 4, seat: 1 };
 
 // ---------- look ----------
 // Each arena has a theme: lights, sky and wall textures. Textures are small
@@ -276,7 +308,17 @@ function skyTexture(theme) {
   c.width = 2048; c.height = 1024;
   const g = c.getContext("2d");
   const rnd = seeded(theme === "space" ? 7 : 3);
-  if (theme === "space") {
+  if (theme === "desert" || theme === "rooftop" || theme === "terminal") {
+    const stops = {
+      desert: [["#5a8ac8", 0], ["#a8c0d8", 0.38], ["#f0c890", 0.5], ["#c89060", 0.52], ["#806048", 1]],
+      rooftop: [["#140c24", 0], ["#4a2448", 0.3], ["#e86a40", 0.48], ["#ffb070", 0.5], ["#1a1420", 0.52], ["#0a0810", 1]],
+      terminal: [["#dce4ec", 0], ["#c8d0d8", 1]],
+    }[theme];
+    const grad = g.createLinearGradient(0, 0, 0, 1024);
+    for (const [c, at] of stops) grad.addColorStop(at, c);
+    g.fillStyle = grad; g.fillRect(0, 0, 2048, 1024);
+    if (theme === "rooftop") for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(255,240,220,${rnd() * 0.5})`; g.fillRect(rnd() * 2048, rnd() * 300, 1, 1); }
+  } else if (theme === "space") {
     g.fillStyle = "#010106"; g.fillRect(0, 0, 2048, 1024);
     // nebula clouds
     const blobs = [["#5a1a6e", 0.5], ["#1a3a8a", 0.45], ["#8a2a3a", 0.35], ["#1a6a7a", 0.3]];
@@ -314,6 +356,20 @@ function buildSky(theme) {
   spinners.length = 0;
   skyGroup.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24),
     new THREE.MeshBasicMaterial({ map: skyTexture(theme), side: THREE.BackSide, fog: false, depthWrite: false })));
+  if (theme === "rooftop" || theme === "desert") {
+    // a skyline of towers round the arena (rooftop), or distant mesas (desert)
+    const rnd = seeded(theme === "rooftop" ? 21 : 22);
+    const mat = theme === "rooftop" ? mats.facade : new THREE.MeshStandardMaterial({ color: 0xa06a44, roughness: 1, flatShading: true });
+    for (let i = 0; i < (theme === "rooftop" ? 60 : 24); i++) {
+      const a = rnd() * Math.PI * 2, d = 50 + rnd() * 90;
+      const w = 6 + rnd() * 14, h = theme === "rooftop" ? 20 + rnd() * 80 : 6 + rnd() * 18;
+      const geo = theme === "rooftop" ? boxGeometry({ min: { X: -w / 2, Y: -60, Z: -w / 2 }, max: { X: w / 2, Y: h - 40, Z: w / 2 } }, 8) : new THREE.CylinderGeometry(w * 0.6, w, h, 6);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(Math.cos(a) * d, theme === "rooftop" ? 0 : h / 2 - 2, Math.sin(a) * d);
+      skyGroup.add(m);
+    }
+    return;
+  }
   if (theme !== "space") return;
   // a ringed planet and a hot star far away
   const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 32),
@@ -356,6 +412,9 @@ function buildSky(theme) {
 
 const themes = {
   foundry: { bg: 0x0a0605, fog: [0x0a0605, 45, 120], hemi: [0xffc8a0, 0x302018, 1.3], amb: [0x504038, 0.9], sun: [0xffd8b0, 2.4, [18, 40, 12]], lamp: 0xffb070, edge: 0xff8a2a },
+  desert: { bg: 0xd8a070, fog: [0xd8a878, 40, 140], hemi: [0xffe0b0, 0x6a4a30, 1.5], amb: [0x806048, 0.8], sun: [0xfff0d0, 3.2, [30, 45, -20]], lamp: 0xffc080, edge: 0xff9a40 },
+  rooftop: { bg: 0x2a1c30, fog: [0x3a2438, 60, 220], hemi: [0xffb080, 0x202030, 1.2], amb: [0x4a3848, 0.9], sun: [0xff9a60, 2.4, [-40, 25, 30]], lamp: 0xffd090, edge: 0xffaa40 },
+  terminal: { bg: 0xc8d0d8, fog: [0xc8d0d8, 50, 120], hemi: [0xf0f4ff, 0x807870, 2.0], amb: [0xb0b4bc, 1.2], sun: [0xffffff, 0.6, [10, 40, 10]], lamp: 0xfff4e0, edge: 0x3a8adc },
   space: { bg: 0x010106, fog: [0x020210, 70, 240], hemi: [0x9ab0ff, 0x1a1020, 1.1], amb: [0x30304a, 0.9], sun: [0xfff0d8, 3.0, [40, 50, 35]], lamp: 0x9fc0ff, edge: 0x4fd8ff },
 };
 let theme = themes.foundry;
@@ -369,7 +428,7 @@ function applyTheme(name) {
   sun.color.set(theme.sun[0]); sun.intensity = theme.sun[1]; sun.position.set(...theme.sun[2]);
   const set = tex[name] || tex.foundry;
   for (const k of ["floor", "wall", "metal", "step", "hull"]) { mats[k].map = set[k]; mats[k].needsUpdate = true; }
-  mats.trim.emissive.set(name === "space" ? 0x3fa8ff : 0xff6a1a);
+  mats.trim.emissive.set(theme.edge);
   buildSky(name);
 }
 
@@ -404,7 +463,7 @@ function buildLevel() {
   const edgeMat = new THREE.LineBasicMaterial({ color: theme.edge, transparent: true, opacity: 0.3 });
   for (const b of level.boxes) {
     const m = new THREE.Mesh(boxGeometry(b, texScale[b.mat] || 4), mats[b.mat] || mats.metal);
-    m.castShadow = b.mat !== "floor";
+    m.castShadow = b.mat !== "floor" && b.mat !== "ceiling" && b.mat !== "glass";
     m.receiveShadow = true;
     levelGroup.add(m);
     if (b.mat === "metal" || b.mat === "step") {
@@ -1204,8 +1263,8 @@ function renderScoreboard() {
   });
   $("sb-rows").replaceChildren(...rows);
   if (m.over) {
-    $("sb-title").textContent = m.win ? `${m.win} wins!` : "Match over";
-    $("sb-sub").textContent = `Next match in ${m.left} s`;
+    $("sb-title").textContent = m.win ? `${m.win} wins!` : m.vote ? "Pick the arena" : "Match over";
+    $("sb-sub").textContent = `${m.win ? "Next match" : "Match starts"} in ${m.left} s`;
   } else {
     $("sb-title").textContent = "Scores";
     $("sb-sub").textContent = `First to ${m.limit} frags · ${fmtTime(m.left)} left`;
@@ -1222,7 +1281,10 @@ function renderScoreboard() {
     el.classList.toggle("leading", leaderId === L.id);
   }
   scoreClockBase = { left: m.left, at: now(), over: m.over };
+  if (m.vote !== lastVoteOpen) { lastVoteOpen = m.vote; if (!m.vote) myVote = ""; }
+  renderVotes();
 }
+let lastVoteOpen = false;
 let scoreClockBase = { left: 0, at: 0, over: false };
 function fmtTime(s) { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
 
@@ -1361,6 +1423,10 @@ window.addEventListener("keydown", (e) => {
     if (split || !menuOpen) openMenu(!menuOpen);
     return;
   }
+  if (scores.vote && anyConnected() && /^Digit[1-9]$/.test(e.code)) {
+    const a = arenas[+e.code.slice(5) - 1];
+    if (a) { if (myVote !== a.key) castVote(a.key); return; }
+  }
   if (!locked || !kbmLocal) return;
   if (e.code === "KeyT" || e.code === "Enter") { e.preventDefault(); openChat(); return; }
   if (/^Digit[1-6]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
@@ -1486,8 +1552,13 @@ function readPad(L, pads, dt) {
   out.active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || down.some(Boolean);
   L.padFire = binds.fire.some((i) => down[i] || (p.buttons[i] && p.buttons[i].value > 0.3));
   if (!me.alive && (hit("jump") || hit("fire"))) send(L, { t: "respawn" });
-  if (hit("next")) cycleWeapon(L, 1);
-  if (hit("prev")) cycleWeapon(L, -1);
+  if (scores.vote) { // the vote screen: weapon buttons move the vote
+    if (hit("next")) stepVote(1);
+    if (hit("prev")) stepVote(-1);
+  } else {
+    if (hit("next")) cycleWeapon(L, 1);
+    if (hit("prev")) cycleWeapon(L, -1);
+  }
   if (hit("lance")) selectWeapon(L, 4);
   if (hit("launcher")) selectWeapon(L, 2);
   const scoresHeld = held("scores");
@@ -1600,26 +1671,38 @@ function renderPadStatus() {
 let arenas = [];   // [{key, name}] from the server
 let votes = {};    // arena key -> votes for the next match
 let myVote = "";   // this PC's vote ("" for none)
+function castVote(key) {
+  myVote = myVote === key ? "" : key; // pick again to take the vote back
+  for (const L of locals) if (L.connected) send(L, { t: "vote", map: myVote });
+  renderVotes();
+}
+// stepVote moves this PC's vote to the next or previous arena (controllers)
+function stepVote(dir) {
+  if (!arenas.length) return;
+  const i = arenas.findIndex((a) => a.key === myVote);
+  const n = arenas[((i < 0 ? (dir > 0 ? -1 : 0) : i) + dir + arenas.length) % arenas.length];
+  myVote = "";
+  castVote(n.key);
+}
 function renderVotes() {
   $("vote-box").hidden = !arenas.length;
-  $("vote-row").replaceChildren(...arenas.map((a) => {
+  $("sb-vote").hidden = !arenas.length || !scores.vote;
+  $("start-now").hidden = !isHost;
+  for (const row of ["vote-row", "sb-vote-row"]) $(row).replaceChildren(...arenas.map((a, idx) => {
     const b = document.createElement("button");
     b.type = "button";
     b.classList.toggle("mine", myVote === a.key);
     const n = votes[a.key] || 0;
     const title = document.createElement("b");
-    title.textContent = a.name;
+    title.textContent = `${idx + 1}. ${a.name}`;
     const sub = document.createElement("small");
     sub.textContent = `${n} vote${n === 1 ? "" : "s"}${level && level.key === a.key ? " · playing now" : ""}${myVote === a.key ? " · your vote" : ""}`;
     b.append(title, sub);
-    b.addEventListener("click", () => {
-      myVote = myVote === a.key ? "" : a.key; // pick again to take the vote back
-      for (const L of locals) if (L.connected) send(L, { t: "vote", map: myVote });
-      renderVotes();
-    });
+    b.addEventListener("click", () => castVote(a.key));
     return b;
   }));
 }
+$("start-now").addEventListener("click", () => sendHost({ t: "startnow" }));
 
 // ---------- controller button settings ----------
 let bindWait = null; // { key, until } while waiting for a button

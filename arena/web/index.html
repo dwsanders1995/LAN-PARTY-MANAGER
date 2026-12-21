@@ -52,6 +52,12 @@
 <div id="scoreboard" hidden>
   <h2 id="sb-title">Scores</h2>
   <p id="sb-sub"></p>
+  <div id="sb-vote" class="vote-box" hidden>
+    <span>Vote for the next arena</span>
+    <div id="sb-vote-row" class="vote-row"></div>
+    <p class="hint">Click, press 1-5, or use LB / RB on a controller. Most votes wins; a tie keeps this arena.</p>
+    <button id="start-now" type="button" hidden>Host: start now</button>
+  </div>
   <table>
     <thead><tr><th></th><th>Player</th><th>Frags</th><th>Deaths</th></tr></thead>
     <tbody id="sb-rows"></tbody>
@@ -91,6 +97,9 @@
           <select id="r-map">
             <option value="starfall">Starfall (floating platforms in space)</option>
             <option value="foundry">Foundry (walled yard)</option>
+            <option value="dustworks">Dustworks (desert yard with a tower)</option>
+            <option value="topside">Topside (rooftops high over the city)</option>
+            <option value="concourse">Concourse (airport terminal, three floors)</option>
           </select>
         </label>
         <label>Start with

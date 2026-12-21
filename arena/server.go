@@ -154,6 +154,7 @@ type Server struct {
 	nextProj   int
 	matchStart float64
 	matchOver  bool
+	voting     bool // the vote screen is up: before a match and in the break after one
 	restartAt  float64
 	winner     string
 	lastHuman  time.Time
@@ -305,6 +306,7 @@ func (s *Server) Start() {
 	s.lastHuman = time.Now()
 	s.resetMatch()
 	s.rebalanceBots()
+	s.openVote(voteSeconds)
 	go s.loop(s.stop)
 }
 
@@ -564,6 +566,10 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if m.Map != "" {
 			s.broadcastChat("", p.Name+" voted for "+NewLevel(m.Map).Name+" next")
 		}
+	case "startnow":
+		if p.c != nil && p.c.host && s.voting {
+			s.restartAt = s.now()
+		}
 	case "chat":
 		t := strings.TrimSpace(m.Text)
 		if r := []rune(t); len(r) > 120 {
@@ -612,6 +618,7 @@ func (s *Server) applyVote() bool {
 		}
 	}
 	if best == s.level.Key {
+		s.clearVotes()
 		return false
 	}
 	r := s.cfg.Rules
@@ -679,6 +686,7 @@ func (s *Server) resetMatch() {
 	now := s.now()
 	s.matchStart = now
 	s.matchOver = false
+	s.voting = false
 	s.winner = ""
 	s.projs = nil
 	s.items = s.items[:0]
@@ -883,7 +891,21 @@ func (s *Server) scores(now float64) map[string]any {
 		left = s.restartAt - now
 	}
 	return map[string]any{"t": "score", "ps": rows, "left": math.Max(0, math.Round(left)),
-		"over": s.matchOver, "win": s.winner, "limit": s.cfg.FragLimit}
+		"over": s.matchOver, "vote": s.voting, "win": s.winner, "limit": s.cfg.FragLimit}
+}
+
+// voteSeconds is how long the vote screen stays up before the first match.
+const voteSeconds = 20
+
+// openVote holds the match (no shooting, no damage) and shows everyone the
+// arena vote for secs seconds.
+func (s *Server) openVote(secs float64) {
+	s.matchOver = true
+	s.voting = true
+	s.winner = ""
+	s.restartAt = s.now() + secs
+	s.scoreDirty = true
+	s.broadcastVotes()
 }
 
 func (s *Server) endMatch() {
@@ -897,6 +919,7 @@ func (s *Server) endMatch() {
 		}
 	}
 	s.matchOver = true
+	s.voting = true
 	s.restartAt = s.now() + 12
 	if best != nil {
 		s.winner = best.Name
