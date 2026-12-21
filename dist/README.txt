@@ -51,10 +51,13 @@ top center of the window. Panels can be resized and minimized; press
 
 OVERCHARGE
 ----------
-Pick the arena in the Esc menu (host only): Starfall, platforms floating in
-space (falling off is death), or Foundry, a walled yard. Weapons: 1 Pulse
-Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster, 5 Lance,
-6 Ion Repeater.
+Five arenas: Starfall, Foundry, Dustworks, Topside and Concourse. Every
+match starts with a 20-second arena vote (also in the break after a match);
+the host can start right away or pick the arena in the Esc menu.
+Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
+5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
+Kill streaks (host can turn off): 3 Supply Drop, 5 Overdrive,
+7 Orbital Strike. Controller buttons can be changed in the Esc menu.
 
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.
