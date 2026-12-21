@@ -647,6 +647,18 @@ const avatars = new Map(); // id -> {group, gun, legs, label, ...}
 
 function hueColor(h, s = 0.75, l = 0.55) { return new THREE.Color().setHSL(h, s, l); }
 
+// Team modes (Capture the Flag and Team Deathmatch): everyone wears their
+// team color, a strong red or blue, instead of their own color. Only how
+// players are drawn changes; the color saved in settings.looks is left
+// alone and shows again in other modes.
+const TEAM_MODES = new Set(["ctf", "tdm"]);
+const TEAM_COLORS = { 1: 0xe01818, 2: 0x1850e8 };
+function teamColored(info) { return TEAM_MODES.has(scores.mode) && info && TEAM_COLORS[info.tm] ? info.tm : 0; }
+function playerColor(info) {
+  const t = teamColored(info);
+  return t ? new THREE.Color(TEAM_COLORS[t]) : hueColor(info && typeof info.h === "number" ? info.h : 0.5);
+}
+
 function makeLabel(text, color) {
   const c = document.createElement("canvas");
   c.width = 256; c.height = 64;
@@ -669,7 +681,7 @@ function avatar(id) {
   let a = avatars.get(id);
   if (a) return a;
   const info = names.get(id) || { n: "?", h: 0.5 };
-  const color = hueColor(info.h);
+  const color = playerColor(info);
   const g = new THREE.Group();
   const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.6, metalness: 0.5 });
@@ -689,6 +701,11 @@ function avatar(id) {
   arm.position.set(0.25, 1.3, -0.1);
   g.add(arm);
   const hatTop = addHat(g, info.ht || 0, body.top, color);
+  if (teamColored(info) && info.ht === 3) {
+    // the beanie is the opposite hue of the suit; in team modes it wears the team color too
+    const opposite = color.clone().offsetHSL(0.5, 0, 0).getHex();
+    g.traverse((o) => { if (o.isMesh && o.material.color && o.material.color.getHex() === opposite) o.material.color.copy(color); });
+  }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   const label = makeLabel(info.as ? info.n + " \u25CE" : info.n, "#" + color.getHexString()); // ◎ marks aim assist
   label.position.y = 2.4;
@@ -838,8 +855,8 @@ function explosion(pos) {
   }
 }
 
-function gibs(pos, hue) {
-  sparks([pos.x, pos.y + 1, pos.z], hueColor(hue), 26, 9, 1.1);
+function gibs(pos, info) {
+  sparks([pos.x, pos.y + 1, pos.z], typeof info === "number" ? hueColor(info) : playerColor(info), 26, 9, 1.1);
   sparks([pos.x, pos.y + 1, pos.z], 0xffffff, 10, 6, 0.6);
 }
 
@@ -1235,7 +1252,11 @@ function onFx(m) {
     sparks(m.b[0], color, 4, 3, 0.25);
   } else if (m.w === 6) {
     const b = m.b[0];
+    // the Longshot pierces players and up to two thin walls: the tracer
+    // runs to where the server says the round stopped (a wall it couldn't
+    // pierce, or full range), with a spark on each player it went through
     beam(from, b, "#fff6e0", 0.015, 0.25);
+    for (const q of m.h || []) sparks(q, "#ff5a4a", 8, 5, 0.35);
     sparks(b, "#ffe8c0", 6, 5, 0.3);
     if (!L) flash(from, "#fff0d0", 18, 0.1, 8);
   } else if (m.w === 4) {
@@ -1290,8 +1311,8 @@ function onKill(L, m, shared) {
     setTimeout(() => li.remove(), 5000);
     const a = avatars.get(m.v);
     const victimLocal = localById(m.v);
-    if (victimLocal) gibs(victimLocal.me.pos, (victim || { h: 0.5 }).h);
-    else if (a) { gibs(a.group.position, a.info.h); sfx.play("die", [a.group.position.x, a.group.position.y, a.group.position.z]); }
+    if (victimLocal) gibs(victimLocal.me.pos, victim || { h: 0.5 });
+    else if (a) { gibs(a.group.position, a.info); sfx.play("die", [a.group.position.x, a.group.position.y, a.group.position.z]); }
     if (a) { a.group.visible = false; a.alive = false; }
   }
   if (m.v === L.id) {
@@ -1349,8 +1370,9 @@ function onScores(m) {
   for (const r of m.ps) {
     seen.add(r.i);
     const old = names.get(r.i);
-    if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0) || old.as !== !!r.as) {
-      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0, as: !!r.as, tm: r.tm || 0, z: !!r.z });
+    const mode = m.mode || "ffa";
+    if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0) || old.as !== !!r.as || old.tm !== (r.tm || 0) || old.mode !== mode) {
+      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0, as: !!r.as, tm: r.tm || 0, z: !!r.z, mode });
       if (old) removeAvatar(r.i);
     }
   }
@@ -1369,7 +1391,7 @@ function renderScoreboard() {
     if (localById(r.i)) tr.className = "me";
     const sw = document.createElement("span");
     sw.className = "swatch";
-    sw.style.background = "#" + hueColor(r.h).getHexString();
+    sw.style.background = "#" + playerColor({ h: r.h, tm: r.tm || 0 }).getHexString();
     const name = document.createElement("td");
     name.append(sw, document.createTextNode(" " + r.n));
     if (r.i === leaderId) { const c = document.createElement("span"); c.className = "crown-icon"; c.textContent = " \u265B"; c.title = "Leading the match"; name.append(c); }
@@ -2054,6 +2076,7 @@ function updateZoom(L, dt) {
   }
   L.viewModel.visible = z < 0.5;
   L.hud.classList.toggle("scoped", z > 0.5);
+  L.hud.classList.toggle("sniper", L.me.alive && L.me.w === 6);
 }
 
 // ---------- arena vote ----------

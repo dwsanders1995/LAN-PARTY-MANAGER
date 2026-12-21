@@ -601,8 +601,8 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if math.IsNaN(np.X+np.Y+np.Z) || np.Y > 60 {
 			return
 		}
-		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 {
-			if np.Y < -30 {
+		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 || np.Y < s.fallLimit() {
+			if np.Y < -30 || np.Y < s.fallLimit() {
 				s.fellOff(p)
 			} else {
 				s.respawn(p) // flew far out past the walls: back to a spawn, no death
@@ -998,7 +998,7 @@ func (s *Server) step(dt float64) {
 			}
 			continue
 		}
-		if p.Pos.Y < -20 {
+		if p.Pos.Y < s.fallLimit() {
 			s.fellOff(p)
 			continue
 		}
@@ -1060,10 +1060,7 @@ func (s *Server) scores(now float64) map[string]any {
 	}
 	rows := []row{}
 	for _, p := range s.players {
-		hue := p.Hue
-		if p.team != 0 {
-			hue = teamHues[p.team] // team colors in team modes
-		}
+		hue := s.displayHue(p) // team colors in team modes
 		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(hue), p.Hat, p.Model, p.Chest, p.assist, p.team, p.zombie})
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -1238,6 +1235,26 @@ func (s *Server) fire(p *Player, now float64) {
 		if v, _ := s.trace(p, eye, dir, w.Range, rewind); v != nil {
 			s.damage(v, p, w.Damage, p.W, dir.Mul(0.25))
 		}
+	case WLongshot:
+		// The sniper round pierces players and some walls: it hits every
+		// player in its path until it runs out of range, has gone through
+		// longshotMaxWalls walls, or meets a wall too thick to pierce.
+		// Each wall it went through cuts the damage.
+		hits, pierced, end := s.tracePierce(p, eye, dir, w.Range, rewind)
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye),
+			"b": [][3]float64{vecJSON(end)}, "h": pierced})
+		heads := 0
+		for _, hit := range hits {
+			dmg := w.Damage * longshotWallScale(hit.walls)
+			if hit.at.Y-hit.p.posAt(rewind).Y > 1.4 {
+				dmg *= 1.5 // headshot, of the damage left after the walls
+				heads++
+			}
+			s.damage(hit.p, p, dmg, p.W, dir.Mul(dmg*0.05))
+		}
+		if heads > 0 && p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "headshot"})
+		}
 	default:
 		hits := map[*Player]float64{}
 		var ends [][3]float64
@@ -1299,6 +1316,142 @@ func (s *Server) trace(shooter *Player, o, d Vec, maxT, t float64) (*Player, Vec
 		}
 	}
 	return victim, o.Add(d.Mul(best))
+}
+
+// Longshot wall penetration. Walls are the level's solid boxes; boxes that
+// touch or overlap along the shot (a deck and the hull under it, stacked
+// steps) count as one wall. Across the maps, cover, pillars, columns, thin
+// walls and deck edges are 0.2 to 6 units through, while outer boundary
+// walls are 2 units thick, sheds, stair houses and building blocks 10 to
+// 16+, and platform and floor slabs shot along their length are longer
+// still.
+const (
+	longshotMaxWalls     = 2   // walls a round can pierce; it stops in the next one
+	longshotMaxThickness = 6.0 // a wall thicker than this (units along the shot) stops the round
+)
+
+// longshotWallScale is the share of the Longshot's damage left after
+// piercing walls: all of it, 75% after one wall, 50% after two.
+func longshotWallScale(walls int) float64 {
+	switch walls {
+	case 0:
+		return 1
+	case 1:
+		return 0.75
+	}
+	return 0.5
+}
+
+// outerWall reports whether b is an outer boundary wall of a walled arena:
+// such walls are 2 units thick and run the length of a side (56 or more).
+func outerWall(b Box) bool {
+	if b.Mat != "wall" {
+		return false
+	}
+	dx, dz := b.Max.X-b.Min.X, b.Max.Z-b.Min.Z
+	return math.Min(dx, dz) <= 2+1e-6 && math.Max(dx, dz) >= 50
+}
+
+// raySpan returns where the ray o + t*d enters and leaves box b.
+func raySpan(o, d Vec, b Box) (float64, float64, bool) {
+	tmin, tmax := math.Inf(-1), math.Inf(1)
+	for _, ax := range [3][4]float64{{o.X, d.X, b.Min.X, b.Max.X}, {o.Y, d.Y, b.Min.Y, b.Max.Y}, {o.Z, d.Z, b.Min.Z, b.Max.Z}} {
+		if math.Abs(ax[1]) < 1e-12 {
+			if ax[0] < ax[2] || ax[0] > ax[3] {
+				return 0, 0, false
+			}
+			continue
+		}
+		t1, t2 := (ax[2]-ax[0])/ax[1], (ax[3]-ax[0])/ax[1]
+		if t1 > t2 {
+			t1, t2 = t2, t1
+		}
+		tmin, tmax = math.Max(tmin, t1), math.Min(tmax, t2)
+		if tmin > tmax {
+			return 0, 0, false
+		}
+	}
+	return tmin, tmax, true
+}
+
+// solidSpan is a stretch of the shot's path inside level geometry.
+type solidSpan struct {
+	in, out float64
+	outer   bool // includes an outer boundary wall
+}
+
+// pierceHit is one player a piercing shot hit, where, and how many walls
+// the shot had gone through before reaching them.
+type pierceHit struct {
+	p     *Player
+	at    Vec
+	walls int
+}
+
+// tracePierce follows a Longshot round from o along d for up to maxT,
+// through players and walls. It returns every player it hits before it
+// stops (nearest first, each once, with the walls pierced before them),
+// those hit points for the clients' effects, and where the shot ends: at
+// maxT, or at the face of the wall that stops it. Players never slow or
+// stop it. A wall stops it if it is an outer boundary wall, is thicker
+// than longshotMaxThickness along the shot, or would be wall number
+// longshotMaxWalls+1.
+func (s *Server) tracePierce(shooter *Player, o, d Vec, maxT, t float64) ([]pierceHit, [][3]float64, Vec) {
+	const slack = 0.08
+	// solid stretches of the path, merged where boxes touch
+	var spans []solidSpan
+	for _, b := range s.level.Boxes {
+		in, out, ok := raySpan(o, d, b)
+		if !ok || out <= 0 || in >= maxT {
+			continue
+		}
+		spans = append(spans, solidSpan{math.Max(in, 0), out, outerWall(b)})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].in < spans[j].in })
+	merged := spans[:0]
+	for _, sp := range spans {
+		if n := len(merged); n > 0 && sp.in <= merged[n-1].out+1e-6 {
+			merged[n-1].out = math.Max(merged[n-1].out, sp.out)
+			merged[n-1].outer = merged[n-1].outer || sp.outer
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	end, walls := maxT, 0
+	piercedOut := []float64{} // exit distances of the walls the shot went through
+	for _, sp := range merged {
+		if sp.outer || sp.out-sp.in > longshotMaxThickness || walls >= longshotMaxWalls {
+			end = sp.in
+			break
+		}
+		walls++
+		piercedOut = append(piercedOut, sp.out)
+	}
+
+	var hits []pierceHit
+	for _, q := range s.players {
+		if q == shooter || !q.Alive {
+			continue
+		}
+		pos := q.posAt(t)
+		mn := Vec{pos.X - PlayerHalf - slack, pos.Y - slack, pos.Z - PlayerHalf - slack}
+		mx := Vec{pos.X + PlayerHalf + slack, pos.Y + PlayerHeight + slack, pos.Z + PlayerHalf + slack}
+		if hit, ok := rayBox(o, d, mn, mx); ok && hit < end {
+			through := 0
+			for _, out := range piercedOut {
+				if out <= hit {
+					through++
+				}
+			}
+			hits = append(hits, pierceHit{q, o.Add(d.Mul(hit)), through})
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return o.Dist(hits[i].at) < o.Dist(hits[j].at) })
+	var pts [][3]float64
+	for _, h := range hits {
+		pts = append(pts, vecJSON(h.at))
+	}
+	return hits, pts, o.Add(d.Mul(end))
 }
 
 func (s *Server) stepProjectiles(dt, now float64) {
