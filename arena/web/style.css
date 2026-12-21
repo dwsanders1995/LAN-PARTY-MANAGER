@@ -162,3 +162,16 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 #scoreboard .assist-tag { color: #ffd36b; border-color: #ffd36b; }
 #scoreboard .team-tag.t1 { color: #ff6a5a; }
 #scoreboard .team-tag.t2 { color: #6a9aff; }
+
+/* Longshot: a crisp red crosshair at the exact center, scoped or not */
+.phud.sniper .crosshair { display: block; width: 2px; height: 2px; margin: -1px 0 0 -1px; background: #ff2020;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.8); border-radius: 50%; }
+.phud.sniper .crosshair::before { left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 0; border-radius: 0;
+  clip-path: none; filter: drop-shadow(0 0 1px #000);
+  background:
+    linear-gradient(#ff2020, #ff2020) left center / 9px 2px no-repeat,
+    linear-gradient(#ff2020, #ff2020) right center / 9px 2px no-repeat,
+    linear-gradient(#ff2020, #ff2020) center top / 2px 9px no-repeat,
+    linear-gradient(#ff2020, #ff2020) center bottom / 2px 9px no-repeat; }
+.phud.sniper.scoped .crosshair { display: block; }
+.phud.sniper.scoped .scope::before, .phud.sniper.scoped .scope::after { background: rgba(255,32,32,.55); }

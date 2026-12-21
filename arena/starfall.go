@@ -180,3 +180,15 @@ func Starfall() *Level {
 	L.Lights = []Vec{{0, 8, 0}, {28, 5, 0}, {-28, 5, 0}, {0, 9, -28}, {0, 9, 28}}
 	return L
 }
+
+// fallLimit is the height below which a living player has fallen off the
+// map and respawns. On Starfall the lowest floors are at 0 and the hulls
+// under the platforms end at -4.5, so anyone below -8 is under the map.
+// Players' own clients stop falling at -15, above the usual -20 limit, so
+// without this they stayed stuck under Starfall. Other arenas keep -20.
+func (s *Server) fallLimit() float64 {
+	if s.level != nil && s.level.Key == "starfall" {
+		return -8
+	}
+	return -20
+}

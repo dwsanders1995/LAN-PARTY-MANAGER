@@ -1250,7 +1250,10 @@ function onFx(m) {
     sparks(m.b[0], color, 4, 3, 0.25);
   } else if (m.w === 6) {
     const b = m.b[0];
+    // the Longshot pierces players and walls: the tracer runs the whole
+    // way, with a spark on each player it went through
     beam(from, b, "#fff6e0", 0.015, 0.25);
+    for (const q of m.h || []) sparks(q, "#ff5a4a", 8, 5, 0.35);
     sparks(b, "#ffe8c0", 6, 5, 0.3);
     if (!L) flash(from, "#fff0d0", 18, 0.1, 8);
   } else if (m.w === 4) {
@@ -2070,6 +2073,7 @@ function updateZoom(L, dt) {
   }
   L.viewModel.visible = z < 0.5;
   L.hud.classList.toggle("scoped", z > 0.5);
+  L.hud.classList.toggle("sniper", L.me.alive && L.me.w === 6);
 }
 
 // ---------- arena vote ----------

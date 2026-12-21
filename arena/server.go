@@ -601,8 +601,8 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if math.IsNaN(np.X+np.Y+np.Z) || np.Y > 60 {
 			return
 		}
-		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 {
-			if np.Y < -30 {
+		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 || np.Y < s.fallLimit() {
+			if np.Y < -30 || np.Y < s.fallLimit() {
 				s.fellOff(p)
 			} else {
 				s.respawn(p) // flew far out past the walls: back to a spawn, no death
@@ -998,7 +998,7 @@ func (s *Server) step(dt float64) {
 			}
 			continue
 		}
-		if p.Pos.Y < -20 {
+		if p.Pos.Y < s.fallLimit() {
 			s.fellOff(p)
 			continue
 		}
@@ -1235,6 +1235,24 @@ func (s *Server) fire(p *Player, now float64) {
 		if v, _ := s.trace(p, eye, dir, w.Range, rewind); v != nil {
 			s.damage(v, p, w.Damage, p.W, dir.Mul(0.25))
 		}
+	case WLongshot:
+		// The sniper round pierces players and walls: it flies on to its
+		// full range and hits every player in its path.
+		hits, pierced, end := s.tracePierce(p, eye, dir, w.Range, rewind)
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye),
+			"b": [][3]float64{vecJSON(end)}, "h": pierced})
+		heads := 0
+		for _, hit := range hits {
+			dmg := w.Damage
+			if hit.at.Y-hit.p.posAt(rewind).Y > 1.4 {
+				dmg *= 1.5 // headshot
+				heads++
+			}
+			s.damage(hit.p, p, dmg, p.W, dir.Mul(dmg*0.05))
+		}
+		if heads > 0 && p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "headshot"})
+		}
 	default:
 		hits := map[*Player]float64{}
 		var ends [][3]float64
@@ -1296,6 +1314,37 @@ func (s *Server) trace(shooter *Player, o, d Vec, maxT, t float64) (*Player, Vec
 		}
 	}
 	return victim, o.Add(d.Mul(best))
+}
+
+// pierceHit is one player a piercing shot hit, and where.
+type pierceHit struct {
+	p  *Player
+	at Vec
+}
+
+// tracePierce follows a shot from o along d for maxT, through walls and
+// players. It returns every player it hits (nearest first, each once),
+// those hit points for the clients' effects, and where the shot ends.
+func (s *Server) tracePierce(shooter *Player, o, d Vec, maxT, t float64) ([]pierceHit, [][3]float64, Vec) {
+	const slack = 0.08
+	var hits []pierceHit
+	for _, q := range s.players {
+		if q == shooter || !q.Alive {
+			continue
+		}
+		pos := q.posAt(t)
+		mn := Vec{pos.X - PlayerHalf - slack, pos.Y - slack, pos.Z - PlayerHalf - slack}
+		mx := Vec{pos.X + PlayerHalf + slack, pos.Y + PlayerHeight + slack, pos.Z + PlayerHalf + slack}
+		if hit, ok := rayBox(o, d, mn, mx); ok && hit < maxT {
+			hits = append(hits, pierceHit{q, o.Add(d.Mul(hit))})
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return o.Dist(hits[i].at) < o.Dist(hits[j].at) })
+	var pts [][3]float64
+	for _, h := range hits {
+		pts = append(pts, vecJSON(h.at))
+	}
+	return hits, pts, o.Add(d.Mul(maxT))
 }
 
 func (s *Server) stepProjectiles(dt, now float64) {
