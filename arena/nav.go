@@ -22,8 +22,8 @@ type navGraph struct {
 func buildNav(L *Level) *navGraph {
 	g := &navGraph{}
 	const step = 2.0
-	for x := -29.0; x <= 29.0; x += step {
-		for z := -29.0; z <= 29.0; z += step {
+	for x := -59.0; x <= 59.0; x += step {
+		for z := -59.0; z <= 59.0; z += step {
 			var tops []float64
 			for i := range L.Boxes {
 				b := &L.Boxes[i]

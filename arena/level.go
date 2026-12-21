@@ -24,7 +24,7 @@ func (a Vec) Norm() Vec {
 type Box struct {
 	Min Vec    `json:"min"`
 	Max Vec    `json:"max"`
-	Mat string `json:"mat"` // look: floor, wall, trim, metal, step, glow
+	Mat string `json:"mat"` // look: floor, wall, trim, metal, step, glow, hull
 }
 
 // Pad is a launch pad: standing on it throws the player at Vel.
@@ -49,7 +49,9 @@ type ItemSpot struct {
 
 // Level is one arena map. The client draws it from the same data.
 type Level struct {
+	Key    string     `json:"key"`
 	Name   string     `json:"name"`
+	Theme  string     `json:"theme"` // the client's look: "foundry" or "space"
 	Boxes  []Box      `json:"boxes"`
 	Pads   []Pad      `json:"pads"`
 	Spawns []Spawn    `json:"spawns"`
@@ -101,7 +103,7 @@ func padTo(from, to Vec, apex float64) Pad {
 // decks, two high catwalks, and a central dais with the Lance on top.
 func Foundry() *Level {
 	const W = 30.0 // half width of the yard
-	L := &Level{Name: "Foundry", Bounds: W, WallTop: 14}
+	L := &Level{Key: "foundry", Name: "Foundry", Theme: "foundry", Bounds: W, WallTop: 14}
 	add := func(b Box) { L.Boxes = append(L.Boxes, b) }
 
 	// floor and outer walls
@@ -193,8 +195,8 @@ func Foundry() *Level {
 	it("ammo_arc", -4, 5, 28)
 	it("ammo_lance", 28, 5, 22)
 	it("ammo_scatter", -28, 5, -22)
-	it("ammo_blaster", 14, 0, 0)
-	it("ammo_blaster", -14, 0, 0)
+	it("ion", 14, 0, 0)
+	it("ammo_ion", -14, 0, 0)
 
 	L.Lights = []Vec{{0, 9, 0}, {-22, 10, -22}, {22, 10, 22}, {22, 10, -22}, {-22, 10, 22}}
 	return L

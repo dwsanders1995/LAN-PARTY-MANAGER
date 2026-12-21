@@ -6,12 +6,17 @@ import (
 )
 
 func TestNavGraphReachesItems(t *testing.T) {
-	L := Foundry()
+	for _, key := range LevelKeys {
+		t.Run(key, func(t *testing.T) { navReachesItems(t, NewLevel(key)) })
+	}
+}
+
+func navReachesItems(t *testing.T, L *Level) {
 	g := buildNav(L)
 	if len(g.Nodes) < 200 {
 		t.Fatalf("only %d nav nodes", len(g.Nodes))
 	}
-	start := g.nearest(Vec{0, 0, -22})
+	start := g.nearest(L.Spawns[0].Pos)
 	for _, it := range L.Items {
 		n := g.nearest(it.Pos)
 		if g.Nodes[n].Pos.Dist(it.Pos) > 2.5 {
@@ -24,7 +29,12 @@ func TestNavGraphReachesItems(t *testing.T) {
 }
 
 func TestSpawnsAreClear(t *testing.T) {
-	L := Foundry()
+	for _, key := range LevelKeys {
+		spawnsAreClear(t, NewLevel(key))
+	}
+}
+
+func spawnsAreClear(t *testing.T, L *Level) {
 	for _, sp := range L.Spawns {
 		if L.blocked(sp.Pos.Add(Vec{0, 0.01, 0})) {
 			t.Errorf("spawn %v is inside a wall", sp.Pos)
@@ -36,7 +46,12 @@ func TestSpawnsAreClear(t *testing.T) {
 }
 
 func TestPadsLandOnTarget(t *testing.T) {
-	L := Foundry()
+	for _, key := range LevelKeys {
+		padsLandOnTarget(t, NewLevel(key))
+	}
+}
+
+func padsLandOnTarget(t *testing.T, L *Level) {
 	for _, p := range L.Pads {
 		b := &Body{Pos: p.Pos, OnGround: true}
 		b.Vel = p.Vel
@@ -54,16 +69,35 @@ func TestPadsLandOnTarget(t *testing.T) {
 }
 
 func TestBotsPlayAMatch(t *testing.T) {
+	for _, key := range LevelKeys {
+		t.Run(key, func(t *testing.T) { botsPlayAMatch(t, key) })
+	}
+}
+
+func botsPlayAMatch(t *testing.T, key string) {
 	cfg := DefaultConfig()
+	cfg.Rules.Map = key
 	cfg.MinPlayers = 6
 	s := New(cfg)
 	s.running = true
 	s.resetMatch()
 	s.rebalanceBots()
 	// simulate three minutes of bots-only play without the real clock
+	falls := 0
+	falling := map[*Player]bool{}
 	for i := 0; i < 60*180; i++ {
 		s.epoch = s.epoch.Add(-time.Second / 60)
 		s.step(1.0 / 60)
+		for _, p := range s.players {
+			if p.Alive && p.Pos.Y < -3 && !falling[p] {
+				falls++
+			}
+			falling[p] = p.Alive && p.Pos.Y < -3
+		}
+	}
+	t.Logf("%d falls off the map", falls)
+	if falls > 12 {
+		t.Errorf("bots fell off the map %d times in three minutes", falls)
 	}
 	total := 0
 	for _, p := range s.players {
@@ -110,7 +144,9 @@ func TestOutOfBounds(t *testing.T) {
 }
 
 func TestOutOfBoundsPlayerDies(t *testing.T) {
-	s := New(DefaultConfig())
+	cfg := DefaultConfig()
+	cfg.Rules.Map = "foundry"
+	s := New(cfg)
 	p := s.addPlayer("tester", nil)
 	s.respawn(p)
 	p.Pos = Vec{0, 15, 33}

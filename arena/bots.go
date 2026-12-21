@@ -79,7 +79,7 @@ func itemValue(p *Player, kind string) float64 {
 	}
 	if w := weaponForItem(kind); w >= 0 {
 		if !p.Has[w] {
-			return []float64{0, 30, 55, 40, 50}[w]
+			return [NumWeapons]float64{0, 30, 55, 40, 50, 45}[w]
 		}
 		if p.Ammo[w] < Weapons[w].Max/2 {
 			return 6
@@ -205,6 +205,7 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			moveYaw = yawTo(wish)
 		}
 	}
+	pathWish := wish
 	b.jump = false
 	if target != nil && p.OnGround {
 		if now >= b.strafeUntil {
@@ -245,10 +246,14 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		p.W = w
 		aimAt := target.Pos.Add(Vec{0, 1.1, 0})
 		dist := aimAt.Dist(p.eye())
-		if w == WHavoc {
-			// lead the target and aim low for splash
-			lead := dist / Weapons[WHavoc].Speed
-			aimAt = target.Pos.Add(Vec{target.Vel.X * lead, 0.3, target.Vel.Z * lead})
+		if sp := Weapons[w].Speed; sp > 0 {
+			// lead the target; aim low with rockets for splash
+			lead := dist / sp
+			y := 1.0
+			if w == WHavoc {
+				y = 0.3
+			}
+			aimAt = target.Pos.Add(Vec{target.Vel.X * lead, y, target.Vel.Z * lead})
 		}
 		d := aimAt.Sub(p.eye())
 		wantYaw := yawTo(d) + b.aimErrYaw
@@ -271,6 +276,15 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		turn := 6 * dt
 		p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(moveYaw, p.Yaw)))
 		p.Pitch *= 1 - dt*3
+	}
+
+	// don't strafe or hop off a ledge into a long drop or open space
+	if p.OnGround && !s.level.safeAhead(p.Pos, wish, b.jump, 3) {
+		wish = pathWish
+		b.jump = false
+		if !s.level.safeAhead(p.Pos, wish, false, 1e6) {
+			wish = Vec{}
+		}
 	}
 
 	body := &p.Body
@@ -297,6 +311,11 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 				return 5
 			}
 			return 60
+		case WIon:
+			if d < 16 {
+				return 62
+			}
+			return 35 - d/4
 		case WScatter:
 			if d < 8 {
 				return 75

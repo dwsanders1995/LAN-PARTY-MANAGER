@@ -3,6 +3,8 @@ package arena
 // Rules are the host's match settings, changed from the game's Esc menu and
 // applied to every player.
 type Rules struct {
+	// Map is the arena's key, one of LevelKeys.
+	Map string `json:"map"`
 	// StartWeapons is "blaster" (everyone starts with the Pulse Blaster) or
 	// "all" (everyone starts with every weapon that is turned on).
 	StartWeapons string `json:"startWeapons"`
@@ -29,12 +31,15 @@ type Rules struct {
 
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
-	return Rules{StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
+	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
 		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1}
 }
 
 // clean keeps every setting in a sensible range.
 func (r Rules) clean() Rules {
+	if !contains(LevelKeys, r.Map) {
+		r.Map = LevelKeys[0]
+	}
 	if r.StartWeapons != "all" {
 		r.StartWeapons = "blaster"
 	}

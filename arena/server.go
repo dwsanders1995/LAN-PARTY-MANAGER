@@ -115,6 +115,7 @@ type item struct {
 
 type proj struct {
 	id    int
+	w     int
 	owner *Player
 	pos   Vec
 	vel   Vec
@@ -183,6 +184,14 @@ func (s *Server) SetRules(r Rules) {
 
 func (s *Server) setRules(r Rules) {
 	s.cfg.Rules = r.clean()
+	if s.level.Key != s.cfg.Rules.Map {
+		s.loadLevel()
+		s.broadcast(map[string]any{"t": "level", "level": s.level})
+		if s.running {
+			s.resetMatch()
+			s.broadcast(map[string]any{"t": "match", "k": "start"})
+		}
+	}
 	s.level.GravityScale = s.cfg.Rules.Gravity
 	for _, it := range s.items {
 		if !s.cfg.Rules.itemOn(it.Kind) {
@@ -240,17 +249,20 @@ func isLoopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// loadLevel builds the arena the rules pick, with its bot routes.
+func (s *Server) loadLevel() {
+	s.level = NewLevel(s.cfg.Rules.Map)
+	s.level.GravityScale = s.cfg.Rules.Gravity
+	s.nav = buildNav(s.level)
+}
+
 func New(cfg Config) *Server {
-	L := Foundry()
 	cfg.Rules = cfg.Rules.clean()
 	if cfg.Rules.StartHealth == 0 {
 		cfg.Rules = DefaultRules()
 	}
-	L.GravityScale = cfg.Rules.Gravity
-	return &Server{
+	s := &Server{
 		cfg:     cfg,
-		level:   L,
-		nav:     buildNav(L),
 		players: map[int]*Player{},
 		clients: map[*client]bool{},
 		epoch:   time.Now(),
@@ -258,6 +270,8 @@ func New(cfg Config) *Server {
 		botNames: []string{"Rivet", "Kestrel", "Volt", "Brine", "Ember", "Quill", "Talon",
 			"Nyx", "Sable", "Cinder", "Mako", "Juno", "Flint", "Wren", "Onyx"},
 	}
+	s.loadLevel()
+	return s
 }
 
 func (s *Server) now() float64 { return time.Since(s.epoch).Seconds() }
@@ -488,7 +502,11 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			return
 		}
 		np := Vec{m.P[0], m.P[1], m.P[2]}
-		if math.IsNaN(np.X+np.Y+np.Z) || math.Abs(np.X) > 60 || math.Abs(np.Z) > 60 || np.Y < -30 || np.Y > 60 {
+		if math.IsNaN(np.X+np.Y+np.Z) || np.Y > 60 {
+			return
+		}
+		if math.Abs(np.X) > 60 || math.Abs(np.Z) > 60 || np.Y < -30 {
+			s.damage(p, nil, 999, -1, Vec{}) // flew or fell far out of the arena
 			return
 		}
 		p.Pos = np
@@ -843,10 +861,11 @@ func (s *Server) sendSnapshots(now float64) {
 		I int        `json:"i"`
 		P [3]float64 `json:"p"`
 		V [3]float64 `json:"v"`
+		W int        `json:"w"`
 	}
 	projs := make([]pj, 0, len(s.projs))
 	for _, q := range s.projs {
-		projs = append(projs, pj{q.id, vecJSON(q.pos), vecJSON(q.vel)})
+		projs = append(projs, pj{q.id, vecJSON(q.pos), vecJSON(q.vel), q.w})
 	}
 	var items strings.Builder
 	for _, it := range s.items {
@@ -878,7 +897,7 @@ func (s *Server) sendSnapshots(now float64) {
 
 // bestWeapon picks the strongest weapon p has ammo for.
 func bestWeapon(p *Player) int {
-	for _, w := range []int{WHavoc, WLance, WArc, WScatter, WBlaster} {
+	for _, w := range []int{WHavoc, WLance, WIon, WArc, WScatter, WBlaster} {
 		if p.Has[w] && p.Ammo[w] > 0 {
 			return w
 		}
@@ -910,13 +929,13 @@ func (s *Server) fire(p *Player, now float64) {
 	}
 
 	switch p.W {
-	case WHavoc:
+	case WHavoc, WIon:
 		s.nextProj++
 		start := eye.Add(dir.Mul(0.6)).Add(Vec{0, -0.2, 0})
 		if !s.level.Visible(eye, start) {
 			start = eye
 		}
-		s.projs = append(s.projs, &proj{id: s.nextProj, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now})
+		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now})
 		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
 	case WArc:
 		p.arcUntil = now + 0.12
@@ -996,7 +1015,7 @@ func (s *Server) stepProjectiles(dt, now float64) {
 		}
 		if t < dist || now-q.born > 6 {
 			at := q.pos.Add(dir.Mul(math.Max(0, t-0.05)))
-			s.explode(q.owner, at, direct)
+			s.explode(q.owner, q.w, at, direct)
 			continue
 		}
 		q.pos = q.pos.Add(step)
@@ -1005,9 +1024,9 @@ func (s *Server) stepProjectiles(dt, now float64) {
 	s.projs = keep
 }
 
-func (s *Server) explode(owner *Player, at Vec, direct *Player) {
-	w := &Weapons[WHavoc]
-	s.broadcast(map[string]any{"t": "fx", "k": "boom", "a": vecJSON(at)})
+func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
+	w := &Weapons[wi]
+	s.broadcast(map[string]any{"t": "fx", "k": "boom", "w": wi, "a": vecJSON(at)})
 	for _, p := range s.players {
 		if !p.Alive {
 			continue
@@ -1023,7 +1042,7 @@ func (s *Server) explode(owner *Player, at Vec, direct *Player) {
 		if p == direct {
 			dmg = w.Damage
 		} else if d < w.Splash && s.level.Visible(at, center) {
-			dmg = w.Damage * 0.9 * (1 - d/w.Splash)
+			dmg = w.SplashD * (1 - d/w.Splash)
 		}
 		if dmg <= 0 {
 			continue
@@ -1036,7 +1055,7 @@ func (s *Server) explode(owner *Player, at Vec, direct *Player) {
 		if p == owner {
 			dmg *= 0.5
 		}
-		s.damage(p, owner, dmg, WHavoc, knock)
+		s.damage(p, owner, dmg, wi, knock)
 	}
 }
 
