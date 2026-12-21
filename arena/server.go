@@ -63,34 +63,59 @@ type Player struct {
 	Body
 	Yaw, Pitch float64
 
-	HP, Armor   float64
-	Has         [NumWeapons]bool
-	Ammo        [NumWeapons]int
-	W           int
-	Alive       bool
-	diedAt      float64
-	unstickAt   float64
-	autoHue     float64
-	team        int     // TeamRed or TeamBlue in team modes, else 0
-	zombie      bool    // a zombie in zombies mode
-	nukes       int     // Drone Nukes ready to call in
-	shieldUntil float64 // spawn protection: others can't hurt the player until then
-	lock        bool    // the host is holding lock-on (see Rules.HostLockOn)
-	respawnAt   float64
-	Frags       int
-	Deaths      int
-	nextFire    float64
-	Fire        bool
-	arcUntil    float64
-	viewTime    float64
-	spawnSeq    int
-	vote        string  // arena this player wants next, "" for none
-	assistReq   bool    // asked the host for aim assist
-	assist      bool    // the host approved aim assist
-	streak      int     // kills since this player last died
-	boostUntil  float64 // Overdrive: double damage until then
-	hist        [histLen]histEntry
-	histN       int
+	HP, Armor       float64
+	Has             [NumWeapons]bool
+	Ammo            [NumWeapons]int
+	W               int
+	Alive           bool
+	diedAt          float64
+	unstickAt       float64
+	autoHue         float64
+	team            int     // TeamRed or TeamBlue in team modes, else 0
+	zombie          bool    // a zombie in zombies mode
+	nukes           int     // Drone Nukes ready to call in
+	shieldUntil     float64 // spawn protection: others can't hurt the player until then
+	paused          bool    // the player has the Esc menu open
+	pauseGraceUntil float64 // pause protection lasts until then after unpausing
+	lock            bool    // the host is holding lock-on (see Rules.HostLockOn)
+	respawnAt       float64
+	Frags           int
+	Deaths          int
+	nextFire        float64
+	Fire            bool
+	arcUntil        float64
+	viewTime        float64
+	spawnSeq        int
+	vote            string  // arena this player wants next, "" for none
+	assistReq       bool    // asked the host for aim assist
+	assist          bool    // the host approved aim assist
+	streak          int     // kills since this player last died
+	boostUntil      float64 // Overdrive: double damage until then
+	hist            [histLen]histEntry
+	histN           int
+}
+
+// pauseGrace is how long a player stays protected after unpausing.
+const pauseGrace = 1.0
+
+// pauseProtected reports whether p can't be hurt because they are paused
+// (Esc menu open) or unpaused less than pauseGrace seconds ago.
+func (p *Player) pauseProtected(now float64) bool {
+	return p.paused || now < p.pauseGraceUntil
+}
+
+// setPaused records whether p has the Esc menu open. Unpausing keeps p
+// protected for pauseGrace.
+func (s *Server) setPaused(p *Player, on bool) {
+	if p.paused == on {
+		return
+	}
+	p.paused = on
+	if on {
+		p.Fire = false
+	} else {
+		p.pauseGraceUntil = s.now() + pauseGrace
+	}
 }
 
 func (p *Player) eye() Vec { return p.Pos.Add(Vec{0, EyeHeight, 0}) }
@@ -417,6 +442,8 @@ type inMsg struct {
 	Map   string     `json:"map"`
 	L     bool       `json:"l"`
 	Look  *Look      `json:"look"`
+	PZ    *bool      `json:"pz"` // paused (Esc menu open); absent from older clients
+	On    bool       `json:"on"` // "pause" message: menu opened or closed
 }
 
 // Look is a player's character color, hat and body, from the Esc menu.
@@ -586,11 +613,16 @@ func itoa(i int) string {
 
 func (s *Server) handleMsg(p *Player, m *inMsg) {
 	switch m.T {
+	case "pause":
+		s.setPaused(p, m.On)
 	case "in":
+		if m.PZ != nil {
+			s.setPaused(p, *m.PZ)
+		}
 		if m.W >= 0 && m.W < NumWeapons && p.Has[m.W] {
 			p.W = m.W
 		}
-		p.Fire = m.F
+		p.Fire = m.F && !p.paused
 		p.lock = m.L && p.c != nil && p.c.host && s.cfg.Rules.HostLockOn
 		p.Yaw, p.Pitch = m.Yaw, math.Max(-1.55, math.Min(1.55, m.Pitch))
 		p.viewTime = m.VT
@@ -1008,7 +1040,7 @@ func (s *Server) step(dt float64) {
 			s.respawn(p)
 			continue
 		}
-		if p.Fire && now >= p.nextFire && !s.matchOver {
+		if p.Fire && !p.paused && now >= p.nextFire && !s.matchOver {
 			s.fire(p, now)
 		}
 	}
@@ -1118,20 +1150,21 @@ func (s *Server) endMatch() {
 
 func (s *Server) sendSnapshots(now float64) {
 	type ps struct {
-		I int        `json:"i"`
-		P [3]float64 `json:"p"`
-		Y float64    `json:"y"`
-		X float64    `json:"x"`
-		W int        `json:"w"`
-		A bool       `json:"a"`
-		F bool       `json:"f,omitempty"`
-		O bool       `json:"o,omitempty"` // Overdrive
-		S bool       `json:"s,omitempty"` // spawn protection
-		H int        `json:"h"`           // health, for the bar over their head
+		I  int        `json:"i"`
+		P  [3]float64 `json:"p"`
+		Y  float64    `json:"y"`
+		X  float64    `json:"x"`
+		W  int        `json:"w"`
+		A  bool       `json:"a"`
+		F  bool       `json:"f,omitempty"`
+		O  bool       `json:"o,omitempty"`  // Overdrive
+		S  bool       `json:"s,omitempty"`  // spawn protection
+		PZ bool       `json:"pz,omitempty"` // pause protection (paused, or just unpaused)
+		H  int        `json:"h"`            // health, for the bar over their head
 	}
 	players := make([]ps, 0, len(s.players))
 	for _, p := range s.players {
-		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil, int(math.Ceil(math.Max(0, p.HP)))})
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil, p.pauseProtected(now), int(math.Ceil(math.Max(0, p.HP)))})
 	}
 	type pj struct {
 		I int        `json:"i"`
@@ -1588,6 +1621,9 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	}
 	if attacker != nil && attacker != p && !s.foes(attacker, p) {
 		return // no friendly fire
+	}
+	if p.pauseProtected(s.now()) {
+		return // paused, or within 1 s of unpausing
 	}
 	if attacker != nil && attacker != p && s.now() < p.shieldUntil {
 		return // spawn protection

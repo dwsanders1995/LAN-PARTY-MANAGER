@@ -509,7 +509,7 @@ func (s *Server) zombieBite(z *Player, now float64) {
 
 // callNuke sends p's Drone Nuke at the enemy nearest p's crosshair.
 func (s *Server) callNuke(p *Player) {
-	if p.nukes <= 0 || !p.Alive || s.matchOver {
+	if p.nukes <= 0 || !p.Alive || s.matchOver || p.paused {
 		return
 	}
 	aim := aimDir(p.Yaw, p.Pitch)

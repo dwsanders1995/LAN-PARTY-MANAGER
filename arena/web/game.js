@@ -103,7 +103,7 @@ function makeLocal(i, d) {
       nextFire: 0, stepped: 0,
     },
     camera, viewModel, viewGunIdx: -1, muzzle, muzzleUntil: 0, recoil: 0, bob: 0, viewOff: 0,
-    firing: false, padFire: false, padPrev: [], hurtFlash: 0, shake: 0, lastSend: 0,
+    firing: false, padFire: false, padPrev: [], jumpPress: false, hurtFlash: 0, shake: 0, lastSend: 0,
     hud, rect: { x: 0, y: 0, w: 1, h: 1 }, timers: {}, kbmIdle: false,
   };
 }
@@ -965,17 +965,19 @@ function runScale() { return rules && rules.runSpeed > 0 ? rules.runSpeed : 1.4;
 
 // walk moves a body for one frame. run is Shift held; jump is the jump
 // button held. A fresh press in mid-air is the double jump, when the host
-// has it on.
-function walk(b, wx, wz, jump, dt, run) {
+// has it on. pressed is set when the jump button went down since the last
+// step, even if it was released again before this step.
+function walk(b, wx, wz, jump, dt, run, pressed = false) {
   const ev = {};
   const wasGround = b.onGround;
   const fallSpeed = b.vel.y;
   const speed = P.run * (run ? runScale() : 1);
-  const fresh = jump && !b.jumpHeld;
+  const fresh = pressed || (jump && !b.jumpHeld);
   b.jumpHeld = jump;
   if (b.onGround) {
     b.airJumps = 0;
-    if (jump) {
+    // held jumps (hold to hop); a tap that ended before this step jumps too
+    if (jump || pressed) {
       b.vel.y = P.jump; b.onGround = false; ev.jump = true;
       accelerate(b.vel, wx, wz, Math.min(speed, P.airCap), P.airAccel, dt);
     } else {
@@ -1606,8 +1608,20 @@ document.addEventListener("pointerlockerror", () => {
 // menuBy is the player who opened the menu: the keyboard player, or the
 // controller player who pressed Start.
 let menuBy = null;
+// pausedFrom is when the Esc menu was opened during a match (0 if closed):
+// after resuming, the server's 1 s of pause protection is shown until then.
+let pausedFrom = 0;
+function pausedNow() { return menuOpen && anyConnected() && !ended; }
 function openMenu(on) {
+  const wasPaused = pausedNow();
   menuOpen = on && !ended;
+  const isPaused = pausedNow();
+  if (isPaused && !wasPaused) pausedFrom = now();
+  if (wasPaused && !isPaused && pausedFrom) {
+    for (const L of locals) if (L.connected) centerMsg(L, "Protected", 1);
+    pausedFrom = 0;
+  }
+  if (isPaused !== wasPaused) for (const L of locals) if (L.connected) send(L, { t: "pause", on: isPaused });
   if (menuOpen) menuBy = kbmLocal || primary();
   $("menu").hidden = !menuOpen;
   if (menuOpen) {
@@ -1677,6 +1691,9 @@ window.addEventListener("keydown", (e) => {
   if (/^Digit[1-9]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
   if (e.code === "KeyN" && kbmLocal.nukes > 0) send(kbmLocal, { t: "nuke" });
   if (e.code === "Space") e.preventDefault();
+  // remember the press itself: a tap that is down and up again before the
+  // next frame would otherwise never be seen by the frame loop
+  if (e.code === "Space" && !e.repeat && locked && kbmLocal) kbmLocal.jumpPress = true;
   keys.add(e.code);
 });
 window.addEventListener("keyup", (e) => {
@@ -1796,6 +1813,7 @@ function readPad(L, pads, dt) {
   const hit = (k) => binds[k].some((i) => pressed(i));
   L.zoomHeld = held("zoom");
   out.jump = held("jump");
+  if (hit("jump")) L.jumpPress = true; // latched until the next movement step
   // the run button turns running on; it stays on until you stop moving
   if (hit("run")) L.padRun = true;
   if (!lx && !ly) L.padRun = false;
@@ -2394,9 +2412,9 @@ function interpPlayers(rt) {
     av.alive = alive;
     av.group.visible = alive;
     av.crown.visible = alive && pb.i === leaderId;
-    av.aura.visible = alive && (!!pb.o || !!pb.s);
+    av.aura.visible = alive && (!!pb.o || !!pb.s || !!pb.pz);
     setHealthBar(av, alive && !L ? pb.h : -1);
-    if (av.aura.visible) av.aura.material.color.setHex(pb.o ? 0xff3a2a : 0x5fd8ff); // red Overdrive, blue spawn protection
+    if (av.aura.visible) av.aura.material.color.setHex(pb.o ? 0xff3a2a : 0x5fd8ff); // red Overdrive, blue spawn/pause protection
     if (!alive) { if (av.beam) av.beam.visible = false; continue; }
     if (L) {
       // players on this PC are drawn where they really are, without delay
@@ -2477,7 +2495,15 @@ function stepPlayer(L, pads, t, dt) {
   let pad = { mx: 0, mz: 0, jump: false, active: false };
   if (L.dev !== "kbm") pad = readPad(L, pads, dt);
   if (!L.connected) return;
-  if (me.alive && !menuOpen) {
+  if (me.alive && menuOpen) {
+    // paused: no movement, look or fire input, but gravity, collisions and
+    // jump pads keep running, so a player who paused mid-air falls to the
+    // ground (and the position below keeps going to the server)
+    me.jumpHeld = false;
+    L.jumpPress = false;
+    walk(me, 0, 0, false, dt, false);
+    if (me.pos.y < -15) me.pos.y = -15;
+  } else if (me.alive && !menuOpen) {
     let fwd = 0, side = 0, jump = false, run = false;
     if (L === kbmLocal && locked && !chatting) {
       run = keys.has("ShiftLeft") || keys.has("ShiftRight");
@@ -2492,7 +2518,9 @@ function stepPlayer(L, pads, t, dt) {
     let fz = -Math.cos(me.yaw) * fwd - Math.sin(me.yaw) * side;
     const l = Math.hypot(fx, fz);
     if (l > 0) { fx /= l; fz /= l; }
-    const ev = walk(me, fx, fz, jump, dt, run);
+    const pressed = L.jumpPress;
+    L.jumpPress = false;
+    const ev = walk(me, fx, fz, jump, dt, run, pressed);
     if (ev.jump) sfx.play("jump");
     if (ev.pad) sfx.play("pad");
     if (ev.land) sfx.play("land");
@@ -2502,6 +2530,7 @@ function stepPlayer(L, pads, t, dt) {
     localFire(L, t);
   } else if (!me.alive) {
     me.vel.x *= 0.95; me.vel.z *= 0.95; // drift down after dying
+    L.jumpPress = false;
   }
   // glide the camera up steps instead of popping up each one
   if (me.stepped) { L.viewOff = Math.max(-1, L.viewOff - me.stepped); me.stepped = 0; }
@@ -2512,7 +2541,7 @@ function stepPlayer(L, pads, t, dt) {
     send(L, {
       t: "in", p: [me.pos.x, me.pos.y, me.pos.z], v: [me.vel.x, me.vel.y, me.vel.z],
       yaw: me.yaw, pitch: me.pitch, g: me.onGround, w: me.w, f: (L.firing || L.padFire) && me.alive && !menuOpen,
-      vt: serverNow() - INTERP, sn: me.sn, l: !!L.lockOn,
+      vt: serverNow() - INTERP, sn: me.sn, l: !!L.lockOn, pz: pausedNow(),
     });
   }
 }
