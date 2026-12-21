@@ -9,9 +9,13 @@ const (
 	WLance
 	WIon
 	WLongshot
+	WKnife
+	WGrenade
 	NumWeapons
 	// WStrike marks a kill by an Orbital Strike kill streak, not a weapon.
 	WStrike = 100
+	// WNuke marks a kill by a Drone Nuke kill streak.
+	WNuke = 101
 )
 
 // WeaponDef describes one weapon. The client gets the table in its welcome.
@@ -39,6 +43,8 @@ var Weapons = [NumWeapons]WeaponDef{
 	WArc:      {Name: "Arc Caster", Key: "arc", Refire: 0.05, Damage: 6, Pellets: 1, Range: 22, Start: 100, Pickup: 50, Max: 200, Color: "#9fd4ff"},
 	WLance:    {Name: "Lance", Key: "lance", Refire: 1.5, Damage: 100, Pellets: 1, Range: 300, Start: 10, Pickup: 5, Max: 25, Color: "#7dff8a"},
 	WLongshot: {Name: "Longshot", Key: "longshot", Refire: 1.25, Damage: 90, Pellets: 1, Range: 400, Start: 8, Pickup: 5, Max: 20, Color: "#e8e4d8"},
+	WKnife:    {Name: "Knife", Key: "knife", Refire: 0.55, Damage: 100, Pellets: 1, Range: 2.4, Start: 1, Max: 1, Color: "#d8dee8"},
+	WGrenade:  {Name: "Grenades", Key: "grenade", Refire: 0.9, Pellets: 1, Range: 200, Speed: 19, Splash: 6.5, SplashD: 140, Start: 2, Pickup: 1, Max: 4, Color: "#8fd06b"},
 	WIon:      {Name: "Ion Repeater", Key: "ion", Refire: 0.1, Damage: 20, Pellets: 1, Range: 200, Speed: 50, Splash: 1.3, SplashD: 15, Start: 50, Pickup: 30, Max: 200, Color: "#6b8cff"},
 }
 
@@ -49,7 +55,7 @@ func itemRespawn(kind string) float64 {
 		return 35
 	case "health", "armor_light", "armor_heavy", "shard":
 		return 25
-	case "scatter", "havoc", "arc", "lance", "ion", "longshot":
+	case "scatter", "havoc", "arc", "lance", "ion", "longshot", "grenade":
 		return 5
 	}
 	return 30
@@ -70,3 +76,6 @@ func weaponForAmmo(kind string) int {
 	}
 	return -1
 }
+
+// Grenades bounce for grenadeFuse seconds, then blow up.
+const grenadeFuse = 2.2

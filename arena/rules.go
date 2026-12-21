@@ -39,6 +39,11 @@ type Rules struct {
 	// enemy, see enemies through walls and shoot through walls. Off unless
 	// the host turns it on.
 	HostLockOn bool `json:"hostLockOn"`
+	// Mode is the game mode: "ffa" (free-for-all), "gungame", "tdm" (team
+	// deathmatch), "ctf" (capture the flag) or "zombies" (co-op waves).
+	Mode string `json:"mode"`
+	// GrenadeDamage scales grenade damage (0 means normal).
+	GrenadeDamage float64 `json:"grenadeDamage"`
 	// AssistStrength is how strongly aim assist helps the controller players
 	// the host approved it for, from 0.1 (a nudge) to 1 (strong).
 	AssistStrength float64 `json:"assistStrength"`
@@ -50,7 +55,8 @@ const DefaultSpawnShield = 2
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
 	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1, SpawnShield: DefaultSpawnShield,
-		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1}
+		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1,
+		Mode: "ffa", GrenadeDamage: 1}
 }
 
 // clean keeps every setting in a sensible range.
@@ -58,6 +64,13 @@ func (r Rules) clean() Rules {
 	if !contains(LevelKeys, r.Map) {
 		r.Map = LevelKeys[0]
 	}
+	if !contains(Modes, r.Mode) {
+		r.Mode = "ffa"
+	}
+	if r.GrenadeDamage == 0 || math.IsNaN(r.GrenadeDamage) {
+		r.GrenadeDamage = 1
+	}
+	r.GrenadeDamage = clamp(r.GrenadeDamage, 0.25, 4)
 	if r.StartWeapons != "all" {
 		r.StartWeapons = "blaster"
 	}
@@ -125,7 +138,7 @@ func contains(list []string, s string) bool {
 
 // weaponOn reports whether weapon w is in the arena.
 func (r *Rules) weaponOn(w int) bool {
-	return w == WBlaster || !contains(r.Off, Weapons[w].Key)
+	return w == WBlaster || w == WKnife || !contains(r.Off, Weapons[w].Key)
 }
 
 // itemOn reports whether pickups of kind appear in the arena.

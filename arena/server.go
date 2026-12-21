@@ -71,6 +71,9 @@ type Player struct {
 	diedAt      float64
 	unstickAt   float64
 	autoHue     float64
+	team        int     // TeamRed or TeamBlue in team modes, else 0
+	zombie      bool    // a zombie in zombies mode
+	nukes       int     // Drone Nukes ready to call in
 	shieldUntil float64 // spawn protection: others can't hurt the player until then
 	lock        bool    // the host is holding lock-on (see Rules.HostLockOn)
 	respawnAt   float64
@@ -162,12 +165,22 @@ type Server struct {
 	level *Level
 	nav   *navGraph
 
-	mu         sync.Mutex
-	running    bool
-	stop       chan struct{}
-	epoch      time.Time
-	tick       int
-	players    map[int]*Player
+	mu      sync.Mutex
+	running bool
+	stop    chan struct{}
+	epoch   time.Time
+	tick    int
+	players map[int]*Player
+	// game modes (see modes.go)
+	flags      []*flag
+	drones     []*drone
+	nextDrone  int
+	caps       [3]int
+	bases      [3]Vec
+	wave       int // zombies: the current wave (negative during the break after it)
+	waveLeft   int
+	waveAt     float64
+	nextZombie float64
 	clients    map[*client]bool
 	nextID     int
 	items      []*item
@@ -207,7 +220,15 @@ func (s *Server) SetRules(r Rules) {
 }
 
 func (s *Server) setRules(r Rules) {
+	oldMode := s.cfg.Rules.Mode
 	s.cfg.Rules = r.clean()
+	if s.cfg.Rules.Mode != oldMode && s.level.Key == s.cfg.Rules.Map && s.running {
+		defer func() {
+			s.resetMatch()
+			s.broadcast(map[string]any{"t": "match", "k": "start"})
+			s.broadcastChat("", "Game mode: "+modeName(s.cfg.Rules.Mode))
+		}()
+	}
 	if s.level.Key != s.cfg.Rules.Map {
 		s.clearVotes()
 		s.loadLevel()
@@ -587,6 +608,8 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if !p.Alive && s.now() >= p.diedAt+s.cfg.Rules.RespawnDelay && !s.matchOver {
 			s.respawn(p)
 		}
+	case "nuke":
+		s.callNuke(p)
 	case "look":
 		s.setLook(p, m.Look)
 	case "unstick":
@@ -738,7 +761,7 @@ func (s *Server) welcome(p *Player) map[string]any {
 	return map[string]any{
 		"votes": s.votes(), "maps": arenaList(),
 		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
-		"phys": Physics(), "time": s.now(), "fragLimit": s.cfg.FragLimit,
+		"phys": Physics(), "time": s.now(), "fragLimit": s.fragLimit(),
 		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers, "rules": s.cfg.Rules,
 	}
 }
@@ -747,6 +770,7 @@ func (s *Server) addPlayer(name string, b *bot) *Player {
 	s.nextID++
 	p := &Player{ID: s.nextID, Name: name, bot: b, Hue: math.Mod(float64(s.nextID)*0.618034, 1)}
 	p.autoHue = p.Hue
+	s.joinTeam(p)
 	if b != nil {
 		p.Hat, p.Model = s.rng.Intn(NumHats+1), s.rng.Intn(NumModels)
 	}
@@ -764,7 +788,7 @@ func (s *Server) rebalanceBots() {
 	}
 	var bots []*Player
 	for _, p := range s.players {
-		if p.bot != nil {
+		if p.bot != nil && !p.zombie {
 			bots = append(bots, p)
 		}
 	}
@@ -805,7 +829,11 @@ func (s *Server) resetMatch() {
 		s.items = append(s.items, &item{ItemSpot: sp, avail: s.cfg.Rules.itemOn(sp.Kind)})
 	}
 	for _, p := range s.players {
-		p.Frags, p.Deaths = 0, 0
+		p.Frags, p.Deaths, p.nukes = 0, 0, 0
+		p.streak, p.boostUntil = 0, 0
+	}
+	s.setupMode()
+	for _, p := range s.players {
 		s.respawn(p)
 	}
 	s.scoreDirty = true
@@ -818,11 +846,17 @@ func (s *Server) respawn(p *Player) {
 		sp    Spawn
 		score float64
 	}
+	// a flag carrier who leaves the arena or respawns sends the flag home
+	for _, f := range s.flags {
+		if f.carrier == p {
+			s.returnFlag(f, "")
+		}
+	}
 	var cs []cand
-	for _, sp := range s.level.Spawns {
+	for _, sp := range s.teamSpawns(p, s.level.Spawns) {
 		d := 1000.0
 		for _, q := range s.players {
-			if q != p && q.Alive {
+			if q != p && q.Alive && s.foes(p, q) {
 				d = math.Min(d, q.Pos.Dist(sp.Pos))
 			}
 		}
@@ -838,6 +872,10 @@ func (s *Server) respawn(p *Player) {
 	p.Has = [NumWeapons]bool{WBlaster: true}
 	p.Ammo = [NumWeapons]int{WBlaster: Weapons[WBlaster].Start}
 	p.W = WBlaster
+	p.Has[WKnife], p.Ammo[WKnife] = true, 1
+	if r.weaponOn(WGrenade) {
+		p.Has[WGrenade], p.Ammo[WGrenade] = true, Weapons[WGrenade].Start
+	}
 	if r.StartWeapons == "all" {
 		for w := range Weapons {
 			if r.weaponOn(w) {
@@ -848,6 +886,13 @@ func (s *Server) respawn(p *Player) {
 		if p.bot != nil {
 			p.W = bestWeapon(p)
 		}
+	}
+	switch {
+	case p.zombie:
+		p.Has, p.Ammo = [NumWeapons]bool{}, [NumWeapons]int{}
+		p.HP, p.Armor = 60+12*float64(max(s.wave, -s.wave, 1)), 0
+	case r.Mode == "gungame":
+		s.gunGameLoadout(p)
 	}
 	p.Alive = true
 	p.Fire = false
@@ -940,8 +985,8 @@ func (s *Server) step(dt float64) {
 			if p.bot != nil {
 				auto = s.cfg.Rules.RespawnDelay + 1
 			}
-			if now >= p.diedAt+auto && !s.matchOver {
-				s.respawn(p)
+			if now >= p.diedAt+auto && !s.matchOver && !s.zombieMode() {
+				s.respawn(p) // in zombies the fallen come back with the next wave
 			}
 			continue
 		}
@@ -957,6 +1002,7 @@ func (s *Server) step(dt float64) {
 	}
 	s.stepProjectiles(dt, now)
 	s.stepStrikes(now)
+	s.stepMode(now, dt)
 	s.stepItems(now)
 
 	if s.tick%tickRate == 0 {
@@ -968,7 +1014,7 @@ func (s *Server) step(dt float64) {
 				p.Armor--
 			}
 		}
-		if !s.matchOver && now-s.matchStart >= s.cfg.TimeLimit.Seconds() {
+		if !s.matchOver && !s.zombieMode() && now-s.matchStart >= s.cfg.TimeLimit.Seconds() {
 			s.endMatch()
 		}
 	}
@@ -997,10 +1043,16 @@ func (s *Server) scores(now float64) map[string]any {
 		Bd int     `json:"bd"`
 		Cs float64 `json:"cs"`
 		As bool    `json:"as,omitempty"` // using aim assist
+		Tm int     `json:"tm,omitempty"` // team
+		Z  bool    `json:"z,omitempty"`  // a zombie
 	}
 	rows := []row{}
 	for _, p := range s.players {
-		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue), p.Hat, p.Model, p.Chest, p.assist})
+		hue := p.Hue
+		if p.team != 0 {
+			hue = teamHues[p.team] // team colors in team modes
+		}
+		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(hue), p.Hat, p.Model, p.Chest, p.assist, p.team, p.zombie})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].F != rows[j].F {
@@ -1012,8 +1064,13 @@ func (s *Server) scores(now float64) map[string]any {
 	if s.matchOver {
 		left = s.restartAt - now
 	}
-	return map[string]any{"t": "score", "ps": rows, "left": math.Max(0, math.Round(left)),
-		"over": s.matchOver, "vote": s.voting, "win": s.winner, "limit": s.cfg.FragLimit}
+	m := map[string]any{"t": "score", "ps": rows, "left": math.Max(0, math.Round(left)),
+		"over": s.matchOver, "vote": s.voting, "win": s.winner, "limit": s.fragLimit()}
+	if s.zombieMode() && !s.matchOver {
+		m["left"] = -1 // no time limit
+	}
+	s.modeScores(m)
+	return m
 }
 
 // voteSeconds is how long the vote screen stays up before the first match.
@@ -1034,23 +1091,18 @@ func (s *Server) endMatch() {
 	if s.matchOver {
 		return
 	}
-	var best *Player
-	for _, p := range s.players {
-		if best == nil || p.Frags > best.Frags || (p.Frags == best.Frags && p.Deaths < best.Deaths) {
-			best = p
-		}
-	}
+	name, human := s.winnerName()
 	s.matchOver = true
 	s.voting = true
 	s.restartAt = s.now() + 12
-	if best != nil {
-		s.winner = best.Name
+	if name != "" {
+		s.winner = name
 		if fn := s.OnMatchEnd; fn != nil {
-			name, human := best.Name, best.bot == nil
 			go fn(name, human)
 		}
 	}
 	s.projs = nil
+	s.drones = nil
 	s.scoreDirty = true
 	s.broadcast(map[string]any{"t": "match", "k": "over", "win": s.winner})
 }
@@ -1089,7 +1141,9 @@ func (s *Server) sendSnapshots(now float64) {
 			items.WriteByte('0')
 		}
 	}
-	shared, _ := json.Marshal(map[string]any{"ps": players, "pr": projs, "it": items.String(), "tm": r2(now)})
+	snap := map[string]any{"ps": players, "pr": projs, "it": items.String(), "tm": r2(now)}
+	s.modeSnapshot(snap)
+	shared, _ := json.Marshal(snap)
 	for c := range s.clients {
 		p := c.p
 		var has int
@@ -1099,7 +1153,7 @@ func (s *Server) sendSnapshots(now float64) {
 			}
 		}
 		me, _ := json.Marshal(map[string]any{"hp": math.Ceil(p.HP), "ar": math.Ceil(p.Armor), "am": p.Ammo,
-			"has": has, "w": p.W, "alive": p.Alive, "st": p.streak, "od": math.Ceil(math.Max(0, p.boostUntil-now))})
+			"has": has, "w": p.W, "alive": p.Alive, "st": p.streak, "od": math.Ceil(math.Max(0, p.boostUntil-now)), "nk": p.nukes, "tm": p.team})
 		msg := make([]byte, 0, len(shared)+len(me)+16)
 		msg = append(msg, `{"t":"s","me":`...)
 		msg = append(msg, me...)
@@ -1133,7 +1187,7 @@ func (s *Server) fire(p *Player, now float64) {
 	w := &Weapons[p.W]
 	p.nextFire = now + w.Refire
 	p.shieldUntil = 0 // firing ends spawn protection
-	if !s.cfg.Rules.InfiniteAmmo {
+	if !s.cfg.Rules.InfiniteAmmo && p.W != WKnife {
 		p.Ammo[p.W]--
 	}
 	eye := p.eye()
@@ -1152,6 +1206,20 @@ func (s *Server) fire(p *Player, now float64) {
 		}
 		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now, ghost: p.lock})
 		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
+	case WGrenade:
+		s.nextProj++
+		start := eye.Add(dir.Mul(0.5))
+		if !s.level.Visible(eye, start) {
+			start = eye
+		}
+		vel := dir.Mul(w.Speed).Add(Vec{0, 4, 0}).Add(Vec{p.Vel.X, 0, p.Vel.Z}.Mul(0.5))
+		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: vel, born: now, ghost: p.lock})
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
+	case WKnife:
+		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
+		if v, _ := s.trace(p, eye, dir, w.Range, rewind); v != nil {
+			s.damage(v, p, w.Damage, p.W, dir.Mul(3))
+		}
 	case WArc:
 		p.arcUntil = now + 0.12
 		if v, _ := s.trace(p, eye, dir, w.Range, rewind); v != nil {
@@ -1223,6 +1291,12 @@ func (s *Server) trace(shooter *Player, o, d Vec, maxT, t float64) (*Player, Vec
 func (s *Server) stepProjectiles(dt, now float64) {
 	keep := s.projs[:0]
 	for _, q := range s.projs {
+		if q.w == WGrenade {
+			if s.stepGrenade(q, dt, now) {
+				keep = append(keep, q)
+			}
+			continue
+		}
 		step := q.vel.Mul(dt)
 		dist := step.Len()
 		dir := step.Mul(1 / dist)
@@ -1250,6 +1324,57 @@ func (s *Server) stepProjectiles(dt, now float64) {
 		keep = append(keep, q)
 	}
 	s.projs = keep
+}
+
+// stepGrenade bounces a grenade along and blows it up when its fuse runs
+// out or it hits an enemy. It returns false once it has blown up.
+func (s *Server) stepGrenade(q *proj, dt, now float64) bool {
+	q.vel.Y -= Gravity * s.level.gravity() * dt
+	for _, p := range s.players {
+		if p == q.owner || !p.Alive || !s.foes(q.owner, p) {
+			continue
+		}
+		c := p.Pos.Add(Vec{0, PlayerHeight / 2, 0})
+		if q.pos.FlatDist(c) < PlayerHalf+0.2 && math.Abs(q.pos.Y-c.Y) < PlayerHeight/2+0.2 {
+			s.explode(q.owner, q.w, q.pos, nil)
+			return false
+		}
+	}
+	// move one axis at a time so it bounces off floors and walls
+	for axis := 0; axis < 3; axis++ {
+		var d Vec
+		switch axis {
+		case 0:
+			d = Vec{q.vel.X * dt, 0, 0}
+		case 1:
+			d = Vec{0, q.vel.Y * dt, 0}
+		default:
+			d = Vec{0, 0, q.vel.Z * dt}
+		}
+		l := d.Len()
+		if l < 1e-6 {
+			continue
+		}
+		if !q.ghost && s.level.Ray(q.pos, d.Mul(1/l), l+0.12) <= l+0.1 {
+			switch axis {
+			case 0:
+				q.vel.X *= -0.45
+			case 1:
+				q.vel.Y *= -0.35
+				q.vel.X *= 0.7
+				q.vel.Z *= 0.7
+			default:
+				q.vel.Z *= -0.45
+			}
+			continue
+		}
+		q.pos = q.pos.Add(d)
+	}
+	if now-q.born >= grenadeFuse || q.pos.Y < -30 {
+		s.explode(q.owner, q.w, q.pos.Add(Vec{0, 0.2, 0}), nil)
+		return false
+	}
+	return true
 }
 
 func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
@@ -1280,6 +1405,9 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 			push = Vec{0, 1, 0}
 		}
 		knock := push.Norm().Mul(dmg * 0.16)
+		if wi == WGrenade {
+			dmg *= s.cfg.Rules.GrenadeDamage
+		}
 		if p == owner {
 			dmg *= 0.5
 		}
@@ -1291,6 +1419,9 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec) {
 	if !p.Alive || s.matchOver {
 		return
+	}
+	if attacker != nil && attacker != p && !s.foes(attacker, p) {
+		return // no friendly fire
 	}
 	if attacker != nil && attacker != p && s.now() < p.shieldUntil {
 		return // spawn protection
@@ -1337,22 +1468,16 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	p.streak = 0
 	p.boostUntil = 0
 	killer := -1
-	if attacker == nil || attacker == p {
-		p.Frags--
-	} else {
-		attacker.Frags++
+	if attacker != nil && attacker != p {
 		killer = attacker.ID
 	}
-	defer func() {
-		if attacker != nil && attacker != p && attacker.Alive {
-			attacker.streak++
-			s.streakReward(attacker)
-		}
-	}()
+	s.dropFlag(p)
 	s.scoreDirty = true
 	s.broadcast(map[string]any{"t": "kill", "k": killer, "v": p.ID, "w": weapon})
-	if attacker != nil && attacker.Frags >= s.cfg.FragLimit {
-		s.endMatch()
+	s.scoreKill(p, attacker, weapon)
+	if attacker != nil && attacker != p && attacker.Alive && !attacker.zombie && !s.matchOver {
+		attacker.streak++
+		s.streakReward(attacker)
 	}
 }
 
@@ -1437,14 +1562,13 @@ func (s *Server) pickup(p *Player, kind string) bool {
 
 // Kill streak rewards, in kills since the player last died.
 const (
-	streakSupply    = 3 // Supply Drop: armor and ammo
-	streakOverdrive = 5 // Overdrive: double damage for a while
-	streakStrike    = 7 // Orbital Strike: blasts land on every enemy
-	overdriveTime   = 15.0
+	streakSupply = 3 // Supply Drop: armor and ammo
+	streakNuke   = 5 // Drone Nuke: a drone hunts a player down and blows up
+	streakStrike = 7 // Orbital Strike: blasts land on every enemy
 )
 
 func (s *Server) streakReward(p *Player) {
-	if s.cfg.Rules.StreaksOff || s.matchOver {
+	if s.cfg.Rules.StreaksOff || s.matchOver || s.mode() == "gungame" {
 		return
 	}
 	var kind, label string
@@ -1457,9 +1581,14 @@ func (s *Server) streakReward(p *Player) {
 				p.Ammo[w] = Weapons[w].Max
 			}
 		}
-	case streakOverdrive:
-		kind, label = "overdrive", "Overdrive"
-		p.boostUntil = s.now() + overdriveTime
+	case streakNuke:
+		kind, label = "nuke", "Drone Nuke"
+		p.nukes++
+		if p.bot != nil {
+			defer s.callNuke(p)
+		} else if p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "note", "text": "Drone Nuke ready! Aim at a player and press N (or D-pad up)."})
+		}
 	case streakStrike:
 		kind, label = "strike", "Orbital Strike"
 		now := s.now()
@@ -1534,4 +1663,19 @@ func (s *Server) sendAssistList() {
 			s.sendTo(c, map[string]any{"t": "assists", "ps": rows})
 		}
 	}
+}
+
+// modeName is a mode's name for chat.
+func modeName(m string) string {
+	switch m {
+	case "gungame":
+		return "Gun Game"
+	case "tdm":
+		return "Team Deathmatch"
+	case "ctf":
+		return "Capture the Flag"
+	case "zombies":
+		return "Zombies (co-op)"
+	}
+	return "Free-for-all"
 }

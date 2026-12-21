@@ -94,6 +94,9 @@ func itemValue(p *Player, kind string) float64 {
 
 func (s *Server) pickGoal(p *Player) int {
 	b := p.bot
+	if n, ok := s.ctfGoal(p); ok {
+		return n
+	}
 	bestScore, bestNode := 0.0, -1
 	for _, it := range s.items {
 		if !it.avail {
@@ -116,7 +119,7 @@ func (s *Server) pickGoal(p *Player) int {
 	if b.rng.Float64() < 0.7 {
 		var near *Player
 		for _, q := range s.players {
-			if q != p && q.Alive && (near == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(near.Pos)) {
+			if s.foes(p, q) && q.Alive && (near == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(near.Pos)) {
 				near = q
 			}
 		}
@@ -153,7 +156,7 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		eye := p.eye()
 		best, bestD := 0, math.MaxFloat64
 		for _, q := range s.players {
-			if q == p || !q.Alive {
+			if q == p || !q.Alive || !s.foes(p, q) {
 				continue
 			}
 			d := q.Pos.Dist(p.Pos)
@@ -181,6 +184,10 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			b.lastSeen = now
 		}
 		b.target = best
+	}
+	if p.zombie {
+		s.zombieThink(p, dt, now)
+		return
 	}
 	target := s.players[b.target]
 	if target != nil && !target.Alive {
@@ -268,6 +275,9 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			if w == WHavoc {
 				y = 0.3
 			}
+			if w == WGrenade {
+				y = -2 + dist*0.12 // lob it
+			}
 			aimAt = target.Pos.Add(Vec{target.Vel.X * lead, y, target.Vel.Z * lead})
 		}
 		d := aimAt.Sub(p.eye())
@@ -348,6 +358,16 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 				return 75
 			}
 			return 30 - d
+		case WKnife:
+			if d < 2.2 {
+				return 95
+			}
+			return -1
+		case WGrenade:
+			if d > 7 && d < 16 && s.rng.Float64() < 0.15 {
+				return 72
+			}
+			return -1
 		}
 		return 20
 	}
@@ -358,4 +378,100 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 		}
 	}
 	return best
+}
+
+// ctfGoal sends capture the flag bots after the flags: carriers run home,
+// others go for the enemy flag or chase down their own.
+func (s *Server) ctfGoal(p *Player) (int, bool) {
+	if len(s.flags) < 2 || p.team == 0 {
+		return 0, false
+	}
+	own, enemy := s.flags[p.team-1], s.flags[2-p.team]
+	node := func(v Vec) (int, bool) {
+		n := s.nav.nearest(v)
+		return n, n >= 0
+	}
+	if enemy.carrier == p {
+		return node(own.base)
+	}
+	r := p.bot.rng.Float64()
+	if (own.carrier != nil || own.dropped) && r < 0.6 {
+		return node(own.pos)
+	}
+	if enemy.carrier == nil && r < 0.75 {
+		return node(enemy.pos)
+	}
+	return 0, false
+}
+
+// zombieThink walks a zombie straight at the nearest survivor and claws
+// them. Zombies are a little slower than players.
+func (s *Server) zombieThink(p *Player, dt, now float64) {
+	b := p.bot
+	p.Fire = false
+	if !p.Alive {
+		return
+	}
+	var target *Player
+	for _, q := range s.players {
+		if q.Alive && !q.zombie && (target == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(target.Pos)) {
+			target = q
+		}
+	}
+	var wish Vec
+	if target != nil {
+		toT := target.Pos.Sub(p.Pos)
+		if toT.Len() < 8 && math.Abs(toT.Y) < 1.5 && s.level.Visible(p.eye(), target.eye()) {
+			wish = Vec{toT.X, 0, toT.Z}.Norm()
+			b.path = nil
+		} else {
+			if len(b.path) == 0 || now >= b.repathAt {
+				b.path = s.nav.path(s.nav.nearest(p.Pos), s.nav.nearest(target.Pos))
+				b.repathAt = now + 1 + b.rng.Float64()*0.5
+			}
+			if len(b.path) > 0 && !b.flying {
+				next := s.nav.Nodes[b.path[0]].Pos
+				d := next.Sub(p.Pos)
+				d.Y = 0
+				if d.Len() < 0.7 && math.Abs(next.Y-p.Pos.Y) < 1.5 {
+					b.path = b.path[1:]
+				} else {
+					wish = d.Norm()
+				}
+			}
+		}
+		if wish.Len() > 0 {
+			want := yawTo(wish)
+			turn := 8 * dt
+			p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(want, p.Yaw)))
+		}
+		s.zombieBite(p, now)
+	}
+	if p.OnGround {
+		b.flying = false
+	} else if p.Vel.Y > JumpSpeed+1 {
+		b.flying = true
+	}
+	jump := false
+	if now >= b.stuckAt {
+		if wish.Len() > 0 && p.Pos.Dist(b.stuckPos) < 0.5 {
+			jump = true
+			b.path = nil
+		}
+		b.stuckPos = p.Pos
+		b.stuckAt = now + 1
+	}
+	if p.OnGround && !s.level.safeAhead(p.Pos, wish, jump, 3) {
+		jump = false
+		if !s.level.safeAhead(p.Pos, wish, false, 1e6) {
+			wish = Vec{}
+		}
+	}
+	s.level.Walk(&p.Body, wish, jump, dt)
+	// a bit slower than a person running
+	if flat := math.Hypot(p.Vel.X, p.Vel.Z); flat > RunSpeed*0.8 && p.OnGround {
+		k := RunSpeed * 0.8 / flat
+		p.Vel.X *= k
+		p.Vel.Z *= k
+	}
 }
