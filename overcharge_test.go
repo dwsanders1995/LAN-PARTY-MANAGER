@@ -114,3 +114,20 @@ func TestClientPassesLocalPlayersToGame(t *testing.T) {
 		t.Fatalf("one keyboard player needs no locals: %s", got)
 	}
 }
+
+func TestOverchargeModeFromLobby(t *testing.T) {
+	app := newTestApp(t, nil)
+	var saved Config
+	app.saveCfg = func(c Config) error { saved = c; return nil }
+	h := app.Handler()
+	tok := joinNative(t, h, "Dalton")
+	if rec := postJSON(t, h, "/api/overchargemode", tok, `{"Mode":"zombies"}`, "127.0.0.1:5000"); rec.Code != 200 {
+		t.Fatalf("mode = %d %s", rec.Code, rec.Body.String())
+	}
+	if app.arena.Rules().Mode != "zombies" || saved.OverchargeRules == nil || saved.OverchargeRules.Mode != "zombies" {
+		t.Fatal("mode not applied and saved")
+	}
+	if rec := postJSON(t, h, "/api/overchargemode", tok, `{"Mode":"chess"}`, "127.0.0.1:5000"); rec.Code == 200 {
+		t.Fatal("unknown mode accepted")
+	}
+}

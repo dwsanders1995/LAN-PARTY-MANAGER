@@ -57,8 +57,11 @@ type SteamSource struct {
 type Config struct {
 	PlayerName   string `json:"playerName"`
 	LobbyAddress string `json:"lobbyAddress"` // host's public address, for players outside the LAN
-	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
-	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
+	// LastAddress is the last host address this PC joined by, kept when a
+	// later join leaves the address empty, so the join screen offers it again.
+	LastAddress string `json:"lastAddress,omitempty"`
+	LobbyPort   int    `json:"lobbyPort"` // UDP port launchers use to find each other
+	WebPort     int    `json:"webPort"`   // TCP port of the lobby page
 	// ArenaPort is the TCP port the host serves Overcharge on. It is separate
 	// from WebPort so it can be forwarded for internet players without also
 	// exposing the LAN game-file sync.
@@ -261,6 +264,9 @@ func mergeGames(loaded []Game) []Game {
 		}
 		g.Kind = def.Kind
 		g.SetupHelp = def.SetupHelp
+		if def.Browser() {
+			g.Name = def.Name // built-in games keep their current name
+		}
 		if def.Steam != nil {
 			if g.Steam == nil {
 				g.Steam = def.Steam
@@ -291,7 +297,7 @@ func mergeGames(loaded []Game) []Game {
 // overchargeGame is Overcharge, the arena shooter built into the launcher
 // (see arena/).
 func overchargeGame() Game {
-	return Game{ID: "overcharge", Name: "Overcharge: Arena Free-for-all", Kind: "browser", JoinDelay: 2,
+	return Game{ID: "overcharge", Name: "Overcharge: Arena Shooter", Kind: "browser", JoinDelay: 2,
 		SetupHelp: "Built into the launcher. It runs in a browser window, so there is nothing to install."}
 }
 
@@ -389,4 +395,43 @@ func truncateRunes(s string, max int) string {
 		count++
 	}
 	return s
+}
+
+// lastAddressFile keeps the last host address in the user's own settings
+// folder too, so a new launcher version unzipped somewhere else still offers it.
+func lastAddressFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "LANParty", "last-host-address.txt")
+}
+
+// rememberAddress saves addr as the last host address this PC joined by.
+func rememberAddress(cfg *Config, addr string) {
+	if addr == "" {
+		return
+	}
+	cfg.LastAddress = addr
+	if f := lastAddressFile(); f != "" {
+		_ = os.MkdirAll(filepath.Dir(f), 0o755)
+		_ = os.WriteFile(f, []byte(addr), 0o644)
+	}
+}
+
+// previousAddress is the host address to offer on the join screen: the one
+// used last time, from launcher.json or else from the user's settings folder.
+func previousAddress(cfg Config) string {
+	if cfg.LobbyAddress != "" {
+		return cfg.LobbyAddress
+	}
+	if cfg.LastAddress != "" {
+		return cfg.LastAddress
+	}
+	if f := lastAddressFile(); f != "" {
+		if b, err := os.ReadFile(f); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
 }

@@ -24,7 +24,7 @@ func (a Vec) Norm() Vec {
 type Box struct {
 	Min Vec    `json:"min"`
 	Max Vec    `json:"max"`
-	Mat string `json:"mat"` // look: floor, wall, trim, metal, step, glow
+	Mat string `json:"mat"` // look: floor, wall, trim, metal, step, glow, hull
 }
 
 // Pad is a launch pad: standing on it throws the player at Vel.
@@ -49,7 +49,9 @@ type ItemSpot struct {
 
 // Level is one arena map. The client draws it from the same data.
 type Level struct {
+	Key    string     `json:"key"`
 	Name   string     `json:"name"`
+	Theme  string     `json:"theme"` // the client's look: "foundry" or "space"
 	Boxes  []Box      `json:"boxes"`
 	Pads   []Pad      `json:"pads"`
 	Spawns []Spawn    `json:"spawns"`
@@ -58,6 +60,26 @@ type Level struct {
 	// GravityScale is the host's gravity setting (0 means normal). The
 	// client gets it with the rules, so it isn't part of the level JSON.
 	GravityScale float64 `json:"-"`
+	// Bounds is the half width of the square the outer walls enclose and
+	// WallTop is how high those walls go. A player past the walls or on top
+	// of them is out of bounds and dies. Bounds 0 means no check.
+	Bounds  float64 `json:"-"`
+	WallTop float64 `json:"-"`
+}
+
+// OutOfBounds reports whether a player standing at p has left the arena:
+// through or over an outer wall, or up on top of one. Hugging a wall from
+// the inside is fine.
+func (L *Level) OutOfBounds(p Vec) bool {
+	if L.Bounds <= 0 {
+		return false
+	}
+	edge := L.Bounds - PlayerHalf // farthest a player's center gets inside the walls
+	far := math.Max(math.Abs(p.X), math.Abs(p.Z))
+	if far > edge+0.05 {
+		return true
+	}
+	return far > edge-0.01 && p.Y >= L.WallTop-0.01
 }
 
 func box(x0, y0, z0, x1, y1, z1 float64, mat string) Box {
@@ -80,16 +102,16 @@ func padTo(from, to Vec, apex float64) Pad {
 // Foundry is the built-in arena: a sunken yard ringed by raised corner
 // decks, two high catwalks, and a central dais with the Lance on top.
 func Foundry() *Level {
-	L := &Level{Name: "Foundry"}
-	add := func(b Box) { L.Boxes = append(L.Boxes, b) }
 	const W = 30.0 // half width of the yard
+	L := &Level{Key: "foundry", Name: "Foundry", Theme: "foundry", Bounds: W, WallTop: 14}
+	add := func(b Box) { L.Boxes = append(L.Boxes, b) }
 
 	// floor and outer walls
 	add(box(-W-1, -1, -W-1, W+1, 0, W+1, "floor"))
-	add(box(-W-1, 0, -W-1, W+1, 14, -W, "wall"))
-	add(box(-W-1, 0, W, W+1, 14, W+1, "wall"))
-	add(box(-W-1, 0, -W, -W, 14, W, "wall"))
-	add(box(W, 0, -W, W+1, 14, W, "wall"))
+	add(box(-W-1, 0, -W-1, W+1, L.WallTop, -W, "wall"))
+	add(box(-W-1, 0, W, W+1, L.WallTop, W+1, "wall"))
+	add(box(-W-1, 0, -W, -W, L.WallTop, W, "wall"))
+	add(box(W, 0, -W, W+1, L.WallTop, W, "wall"))
 
 	for _, sx := range []float64{-1, 1} {
 		for _, sz := range []float64{-1, 1} {
@@ -153,6 +175,8 @@ func Foundry() *Level {
 		L.Items = append(L.Items, ItemSpot{kind, Vec{x, y, z}})
 	}
 	it("lance", 0, 3, 0)
+	it("longshot", -23, 5, 23)
+	it("ammo_longshot", 23, 5, -23)
 	it("havoc", 0, 5, -28)
 	it("arc", 0, 5, 28)
 	it("scatter", -22, 0, 0)
@@ -173,8 +197,8 @@ func Foundry() *Level {
 	it("ammo_arc", -4, 5, 28)
 	it("ammo_lance", 28, 5, 22)
 	it("ammo_scatter", -28, 5, -22)
-	it("ammo_blaster", 14, 0, 0)
-	it("ammo_blaster", -14, 0, 0)
+	it("ion", 14, 0, 0)
+	it("ammo_ion", -14, 0, 0)
 
 	L.Lights = []Vec{{0, 9, 0}, {-22, 10, -22}, {22, 10, 22}, {22, 10, -22}, {-22, 10, 22}}
 	return L

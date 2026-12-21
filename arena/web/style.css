@@ -122,3 +122,43 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .players-box ol { margin: 4px 0 8px; padding-left: 0; list-style: none; display: grid; gap: 3px; font-size: 14px; }
 .players-box li.waiting { color: #ffb36b; }
 .pad-focus { outline: 3px solid #4fd8ff !important; outline-offset: 2px; }
+
+.binds { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; align-items: center; margin: 8px 0; }
+.binds .bind-name { font-size: 14px; }
+.binds kbd { white-space: nowrap; }
+.binds button { padding: 4px 12px; }
+.binds button.listening { border-color: #ffb347; color: #ffb347; }
+
+.vote-box { margin: 12px 0 0; display: grid; gap: 6px; }
+.vote-box > span { font-size: 14px; color: #9fb4cc; }
+.vote-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.vote-row button { flex: 1 1 120px; display: grid; gap: 2px; text-align: center; }
+.vote-row button small { color: #789; font-size: 11px; }
+.vote-row button.mine { border-color: #4fd8ff; background: #123a52; }
+.vote-box .hint { margin: 0; }
+
+/* Longshot scope: a dark ring round a clear circle, with fine cross lines */
+.phud .scope { position: absolute; inset: 0; display: none; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 34vmin, rgba(0,0,0,.92) 34.4vmin); }
+.phud .scope::before, .phud .scope::after { content: ""; position: absolute; background: rgba(0,0,0,.85); }
+.phud .scope::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.phud .scope::after { top: 50%; left: 0; right: 0; height: 1px; }
+.phud.scoped .scope { display: block; }
+.phud.scoped .crosshair { display: none; }
+.phud .streak { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); font: 700 14px system-ui, sans-serif;
+  letter-spacing: .12em; color: #ffd36b; text-shadow: 0 0 8px rgba(0,0,0,.8); pointer-events: none; }
+.phud .streak.od { color: #ff5a4f; font-size: 18px; animation: odpulse .6s ease-in-out infinite alternate; }
+@keyframes odpulse { from { opacity: .7; } to { opacity: 1; } }
+
+.assist-box { margin: 10px 0 0; }
+.assist-box .hint { margin: 4px 0 0; }
+.assist-host { margin: 10px 0 0; display: grid; gap: 4px; }
+.assist-host > span { font-size: 14px; color: #9fb4cc; }
+.look-colors { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.look-colors button { min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; }
+.look-colors .swatch { width: 30px; padding: 0; border: 2px solid transparent; }
+.look-colors button.on { outline: 2px solid #fff; outline-offset: 1px; }
+#look-who { color: #9fb4cc; font-size: 13px; }
+#scoreboard .assist-tag { color: #ffd36b; border-color: #ffd36b; }
+#scoreboard .team-tag.t1 { color: #ff6a5a; }
+#scoreboard .team-tag.t2 { color: #6a9aff; }

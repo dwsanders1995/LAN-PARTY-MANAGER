@@ -43,12 +43,35 @@ SCOREBOARD
 Overcharge winners are added automatically. For other games, the host picks
 the winner under Scoreboard and presses "Record win".
 
-MUSIC
------
-The host can share a Spotify playlist from the Music card, and everyone gets
-a player. For song requests (Spotify Premium), the host opens
-"Host: set up Spotify" and follows the three steps there. Players request
-songs, vote to skip, and see who requested what is playing.
+LOBBY LAYOUT
+------------
+The games are a list in the middle. The host's Start button stays at the
+top center of the window. Panels can be resized and minimized; press
+"Default view" at the top to put them all back.
+
+OVERCHARGE
+----------
+Five arenas: Starfall, Foundry, Dustworks, Topside and Concourse. Every
+match starts with a 20-second arena vote (also in the break after a match);
+the host can start right away or pick the arena in the Esc menu.
+Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
+5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
+Kill streaks (host can turn off): 3 Supply Drop, 5 Drone Nuke,
+7 Orbital Strike. Controller buttons can be changed in the Esc menu.
+Game modes (host picks under Overcharge in the lobby, or in the Esc menu): Free-for-all, Gun Game, Team Deathmatch,
+Capture the Flag and Zombies (co-op waves). Everyone has a knife (8) and
+grenades (9); the host sets grenade damage. 5 kills in a row gives a Drone
+Nuke: aim at a player and press N (D-pad up on a controller).
+Health bars over every player's head.
+Spawn protection: 2 seconds by default, the host can change it.
+Character (Esc menu): pick a color, one of six bodies and one of five hats.
+Respawn in the Esc menu if you're stuck. Going past the walls respawns you
+for free; falling off the map costs a frag and respawns you right away.
+Host lock-on (off by default, Host settings in the Esc menu): the host
+holds right-click to lock on, see and shoot through walls.
+Aim assist: controller players ask for it in the Esc menu and the host
+approves it there; the host sets its strength in Host settings.
+Joining over the internet: the launcher remembers the last host address.
 
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.

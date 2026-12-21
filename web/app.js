@@ -104,6 +104,7 @@ function showLanding(message = "") {
     if (info.name && !input.value) input.value = info.name;
     if (allowRemote && info.address) {
       $("address-input").value = info.address;
+      $("address-remembered").hidden = false;
       $("remote-box").open = true;
     }
   }).catch(() => {});
@@ -215,7 +216,6 @@ function render() {
   if (changed("board", s.board, s.canScore, s.players.map((p) => p.name), s.games.map((g) => g.id), selectedGame)) {
     renderBoard(s);
   }
-  renderMusic(s, native, isHost);
   $("scan-note").textContent = native && s.lastScan ? "Last checked " + s.lastScan : "";
   $("scan-btn").hidden = !native;
   if (s.chatCleared > chatCleared) {
@@ -224,7 +224,7 @@ function render() {
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role)) {
+  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
     renderGames(s.games, native, s.inGame);
   }
 
@@ -315,7 +315,7 @@ function selectGame(id) {
   if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
     renderBoard(state);
   }
-  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role)) {
+  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
     renderGames(state.games, native, state.inGame);
   }
 }
@@ -452,18 +452,36 @@ function renderGames(games, native, inGame) {
     },
   },
     el("b", {}, g.name),
-    ...renderGameStatus(g, native)));
+    el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
+    g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
   const canHost = !!(state && state.me.canHost);
   btn.hidden = !canHost;
   btn.disabled = !native || !canHost || inGame || !selectedGame;
+  const picked = games.find((g) => g.id === selectedGame);
+  btn.textContent = picked ? `Start ${picked.name} for everyone` : "Start for everyone";
+  btn.title = btn.textContent;
   $("start-note").textContent = !native
     ? "Games start from PCs running the launcher. Download the launcher above to play."
     : inGame ? "A game is running on this PC."
     : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";
+}
+
+// Overcharge's game modes: the host picks one before (or during) a match.
+const OVERCHARGE_MODES = [["ffa", "Free-for-all"], ["gungame", "Gun Game"], ["tdm", "Team Deathmatch"], ["ctf", "Capture the Flag"], ["zombies", "Zombies (co-op)"]];
+function renderModes(current) {
+  return el("div", { class: "modes", role: "radiogroup", "aria-label": "Overcharge game mode" },
+    el("span", { class: "modes-label" }, "Mode"),
+    ...OVERCHARGE_MODES.map(([key, name]) => el("button", {
+      type: "button",
+      class: "mode" + (key === current ? " on" : ""),
+      role: "radio",
+      "aria-checked": String(key === current),
+      onclick: (e) => { e.stopPropagation(); if (key !== current) act("/api/overchargemode", { mode: key }); },
+    }, name)));
 }
 
 async function act(path, body) {
@@ -605,7 +623,6 @@ function copyButton(btnId, srcId) {
 }
 copyButton("copy-ip", "host-ip");
 copyButton("copy-public", "public-ip");
-copyButton("copy-redirect", "redirect-uri");
 
 /* Scoreboard */
 
@@ -843,151 +860,12 @@ function padLoop() {
 updatePadBadge();
 requestAnimationFrame(padLoop);
 
-/* Music: the host's Spotify playlist, song requests and skip votes */
-
-let muted = localStorage.getItem("lobbyMuted") === "1";
-let volTimer = 0;
-
-function renderMusic(s, native, isHost) {
-  const m = s.music || {};
-  const host = !!s.canScore; // the host's own player on the host PC
-  // playlist: everyone gets the embedded player, unless they muted it
-  const embed = m.pl && !muted ? m.pl + "?utm_source=generator&theme=0" : "";
-  if (changed("playlist", embed)) {
-    $("playlist-frame").src = embed || "about:blank";
-  }
-  $("playlist-box").hidden = !embed;
-  $("mute-btn").textContent = muted ? "Unmute" : "Mute";
-  $("mute-btn").classList.toggle("copied", muted);
-  $("vol").hidden = !(host && m.ok);
-  // now playing on the host's Spotify, and who asked for it
-  const now = m.now;
-  $("now").hidden = !now;
-  if (now) {
-    if ($("now-art").getAttribute("src") !== (now.art || "")) $("now-art").src = now.art || "";
-    $("now-art").hidden = !now.art;
-    $("now-title").textContent = now.name;
-    $("now-artist").textContent = now.artist + (m.on ? "" : " (paused)");
-    $("now-by").textContent = m.by ? "Requested by " + m.by : "";
-    $("vote-btn").hidden = host;
-    $("vote-btn").textContent = `Vote to skip (${m.v || 0}/${m.n || 1})`;
-  }
-  // the host's own Spotify buttons: previous, play/pause, next
-  $("transport").hidden = !(host && m.ok);
-  $("play-btn").classList.toggle("playing", !!m.on);
-  $("play-btn").title = m.on ? "Pause" : "Play";
-  $("play-btn").setAttribute("aria-label", $("play-btn").title);
-  if (changed("queue", m.q)) {
-    $("queue-list").replaceChildren(...(m.q || []).map((r, i) => el("li", {},
-      el("span", { class: "muted small-text" }, i === 0 ? "Next" : String(i + 1)),
-      r.art ? el("img", { src: r.art, alt: "" }) : null,
-      el("span", { class: "q-text", title: `${r.name} by ${r.artist}` }, `${r.name} · ${r.artist}`),
-      el("span", { class: "q-by" }, "requested by " + r.by))));
-  }
-  $("song-search").hidden = !m.ok;
-  $("song-q").placeholder = host ? "Search for a song or playlist to play" : "Search for a song to request";
-  if (!m.ok) $("song-results").replaceChildren();
-  $("music-note").textContent = m.ok
-    ? (now ? "" : "Spotify is linked. Request a song, or start playing on the host's Spotify.")
-    : m.pl ? "" : host ? "Share a playlist or link Spotify below to get music going." : "No music yet. The host can share a Spotify playlist or turn on song requests.";
-  // host setup
-  const setup = s.musicSetup;
-  $("music-setup").hidden = !setup;
-  if (setup) {
-    $("redirect-uri").textContent = setup.redirect;
-    if (document.activeElement !== $("client-id") && !$("client-id").value) $("client-id").value = setup.clientId || "";
-    $("link-spotify").hidden = !setup.clientId || setup.linked;
-    $("unlink-spotify").hidden = !setup.linked;
-    $("music-error").textContent = setup.error || "";
-    if (!setup.clientId && !m.pl && !$("music-setup").dataset.opened) { $("music-setup").open = true; $("music-setup").dataset.opened = "1"; }
-  }
-}
-
-$("mute-btn").addEventListener("click", () => {
-  muted = !muted;
-  localStorage.setItem("lobbyMuted", muted ? "1" : "0");
-  // the host's mute also turns down their Spotify, which everyone in the room hears
-  if (state && state.canScore && state.music && state.music.ok) {
-    api("/api/music/volume", { percent: muted ? 0 : +$("vol").value }).catch(() => {});
-  }
-  delete rendered.playlist;
-  if (state) renderMusic(state, state.me.native, state.role === "host");
-});
-$("vol").value = localStorage.getItem("lobbyVolume") || "60";
-$("vol").addEventListener("input", () => {
-  localStorage.setItem("lobbyVolume", $("vol").value);
-  clearTimeout(volTimer);
-  volTimer = setTimeout(() => {
-    if (muted) { muted = false; localStorage.setItem("lobbyMuted", "0"); delete rendered.playlist; }
-    api("/api/music/volume", { percent: +$("vol").value }).catch((err) => { $("start-error").textContent = err.message; });
-  }, 250);
-});
-$("skip-btn").addEventListener("click", () => act("/api/music/skip", {}));
-$("prev-btn").addEventListener("click", () => act("/api/music/control", { action: "prev" }));
-$("play-btn").addEventListener("click", () => {
-  const playing = $("play-btn").classList.toggle("playing"); // show it right away
-  act("/api/music/control", { action: playing ? "play" : "pause" });
-});
-$("vote-btn").addEventListener("click", () => act("/api/music/vote", {}));
-$("song-search").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("song-q").value.trim();
-  if (!q) return;
-  $("song-results").replaceChildren(el("li", { class: "muted" }, "Searching..."));
-  try {
-    const res = await api("/api/music/search?q=" + encodeURIComponent(q));
-    const host = !!(state && state.canScore);
-    const button = (label, cls, done, run) => el("button", {
-      type: "button", class: "small" + (cls ? " " + cls : ""), textContent: label,
-      onclick: async (ev) => {
-        ev.target.disabled = true;
-        try {
-          await run();
-          ev.target.textContent = done;
-        } catch (err) {
-          ev.target.disabled = false;
-          $("start-error").textContent = err.message;
-        }
-      },
-    });
-    // the host plays a song or playlist right away; everyone can request songs
-    const items = (res.tracks || []).map((t) => el("li", {},
-      t.art ? el("img", { src: t.art, alt: "" }) : null,
-      el("span", { class: "q-text", title: `${t.name} by ${t.artist}` }, `${t.name} · ${t.artist}`),
-      host ? button("Play now", "primary", "Playing", () => api("/api/music/play", { uri: t.uri, name: `${t.name} by ${t.artist}` })) : null,
-      button(host ? "Queue" : "Request", "", host ? "Queued" : "Requested", () => api("/api/music/request", { uri: t.uri }))));
-    const lists = (res.playlists || []);
-    if (host && lists.length) {
-      items.push(el("li", { class: "results-head" }, "Playlists"));
-      for (const p of lists) {
-        items.push(el("li", {},
-          p.art ? el("img", { src: p.art, alt: "" }) : null,
-          el("span", { class: "q-text", title: `${p.name} by ${p.owner}` }, `${p.name} · ${p.tracks} songs`),
-          button("Play", "primary", "Playing", () => api("/api/music/play", { uri: p.uri, name: `the playlist ${p.name}` }))));
-      }
-    }
-    $("song-results").replaceChildren(...(items.length ? items : [el("li", { class: "muted" }, "No songs found.")]));
-  } catch (err) {
-    $("song-results").replaceChildren(el("li", { class: "error" }, err.message));
-  }
-});
-$("playlist-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  act("/api/music/setup", { playlist: $("playlist-link").value.trim() });
-  $("playlist-link").value = "";
-});
-$("playlist-clear").addEventListener("click", () => act("/api/music/setup", { playlist: "" }));
-$("client-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  act("/api/music/setup", { clientId: $("client-id").value.trim() });
-});
-$("unlink-spotify").addEventListener("click", () => act("/api/music/setup", { unlink: true }));
-
 /* Panel layout: drag the gutters to change column widths, drag a panel's
    bottom-right corner to change its height, minimize a panel to its title
    bar. All of it is remembered on this PC. */
 
-const layoutKey = "lobbyLayout";
+const layoutKey = "lobbyLayout2"; // v2.0.0 moved the panels, so older saved layouts are dropped
+localStorage.removeItem("lobbyLayout");
 let layout = {};
 try { layout = JSON.parse(localStorage.getItem(layoutKey)) || {}; } catch (_) { layout = {}; }
 layout.min = layout.min || {};
@@ -1077,4 +955,5 @@ $("layout-reset").addEventListener("click", () => {
   saveLayout();
   applyWidths();
   for (const card of panels) { card.style.height = ""; setMin(card, false); }
+  window.scrollTo(0, 0);
 });

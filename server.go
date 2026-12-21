@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -73,7 +74,8 @@ type App struct {
 	music       *music        // Spotify playlist and song requests, kept by the host
 
 	saveCfg func(Config) error
-	onQuit  func() // called when this PC's player leaves the lobby
+	onQuit  func()   // called when this PC's player leaves the lobby
+	audio   audioHub // the host's Spotify sound, streamed to players
 }
 
 func NewApp(cfg Config, lobby *Lobby, port int) *App {
@@ -190,6 +192,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
+	mux.HandleFunc("POST /api/overchargemode", a.handleOverchargeMode)
 	mux.HandleFunc("POST /api/clearchat", a.handleClearChat)
 	mux.HandleFunc("POST /api/locate", a.handleLocate)
 	mux.HandleFunc("POST /api/gamefolder", a.handleGameFolder)
@@ -202,6 +205,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/music/search", a.handleMusicSearch)
 	mux.HandleFunc("POST /api/music/request", a.handleMusicRequest)
 	mux.HandleFunc("POST /api/music/vote", a.handleMusicVote)
+	mux.HandleFunc("GET /api/music/listen", a.handleMusicListen)
 	mux.HandleFunc("POST /api/music/skip", a.handleMusicSkip)
 	mux.HandleFunc("POST /api/music/volume", a.handleMusicVolume)
 	mux.HandleFunc("POST /api/music/control", a.handleMusicControl)
@@ -395,7 +399,7 @@ func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		info["name"] = a.cfg.PlayerName
 		if !isHostRole(a.role) {
-			info["address"] = a.cfg.LobbyAddress
+			info["address"] = previousAddress(a.cfg)
 		}
 		a.mu.Unlock()
 	}
@@ -436,6 +440,7 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		a.lobby.SetName(name)
 		a.setFirstLocal(name)
 		a.cfg.PlayerName, a.cfg.LobbyAddress = name, address
+		rememberAddress(&a.cfg, address)
 		if a.saveCfg != nil {
 			a.saveCfg(a.cfg)
 		}
@@ -494,6 +499,39 @@ func (a *App) clearChat(by string) {
 		by = "The host"
 	}
 	a.addChat("* " + by + " cleared the chat")
+}
+
+// handleOverchargeMode lets the host pick Overcharge's game mode from the
+// lobby's game list. It's saved with the other Overcharge rules.
+func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
+	if a.nativeSession(w, r) == nil {
+		return
+	}
+	var req struct{ Mode string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if !a.isHost() {
+		apiError(w, "Only the host can change the game mode.")
+		return
+	}
+	if !slices.Contains(arena.Modes, req.Mode) {
+		apiError(w, "Unknown game mode.")
+		return
+	}
+	rules := a.arena.Rules()
+	rules.Mode = req.Mode
+	a.arena.SetRules(rules)
+	rules = a.arena.Rules()
+	a.mu.Lock()
+	a.cfg.OverchargeRules = &rules
+	cfg := a.cfg
+	a.mu.Unlock()
+	if a.saveCfg != nil {
+		a.saveCfg(cfg)
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // handleKick lets the host (the player at a launcher PC that did not join
@@ -812,6 +850,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"lastScan":    scan,
 	}
 	a.mu.Unlock()
+	if canHost {
+		state["overchargeMode"] = a.arena.Rules().Mode
+	}
 	state["board"] = a.boardRows(peers)
 	state["music"] = a.hostMusic(peers)
 	if canHost {

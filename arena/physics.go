@@ -246,3 +246,23 @@ func (L *Level) supportBelow(x, z, y float64) float64 {
 	}
 	return best
 }
+
+// safeAhead reports whether moving along dir (flat) from pos keeps solid
+// ground no more than maxDrop below: checked a step or two ahead, and
+// farther when jumping.
+func (L *Level) safeAhead(pos, dir Vec, jump bool, maxDrop float64) bool {
+	if dir.X == 0 && dir.Z == 0 {
+		return true
+	}
+	dists := []float64{0.8, 1.6, 2.4}
+	if jump {
+		dists = append(dists, 3.2, 4.5, 6, 7.5)
+	}
+	for _, d := range dists {
+		x, z := pos.X+dir.X*d, pos.Z+dir.Z*d
+		if pos.Y-L.supportBelow(x, z, pos.Y) > maxDrop {
+			return false
+		}
+	}
+	return true
+}

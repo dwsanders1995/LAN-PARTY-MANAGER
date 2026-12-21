@@ -79,7 +79,7 @@ func itemValue(p *Player, kind string) float64 {
 	}
 	if w := weaponForItem(kind); w >= 0 {
 		if !p.Has[w] {
-			return []float64{0, 30, 55, 40, 50}[w]
+			return [NumWeapons]float64{0, 30, 55, 40, 50, 45, 45}[w]
 		}
 		if p.Ammo[w] < Weapons[w].Max/2 {
 			return 6
@@ -94,6 +94,9 @@ func itemValue(p *Player, kind string) float64 {
 
 func (s *Server) pickGoal(p *Player) int {
 	b := p.bot
+	if n, ok := s.ctfGoal(p); ok {
+		return n
+	}
 	bestScore, bestNode := 0.0, -1
 	for _, it := range s.items {
 		if !it.avail {
@@ -110,6 +113,21 @@ func (s *Server) pickGoal(p *Player) int {
 	}
 	if bestNode >= 0 && bestScore > 0.15 {
 		return bestNode
+	}
+	// The arenas are big, so most of the time go looking for the nearest
+	// enemy instead of wandering.
+	if b.rng.Float64() < 0.7 {
+		var near *Player
+		for _, q := range s.players {
+			if s.foes(p, q) && q.Alive && (near == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(near.Pos)) {
+				near = q
+			}
+		}
+		if near != nil {
+			if n := s.nav.nearest(near.Pos); n >= 0 && len(s.nav.Nodes[n].Links) > 0 {
+				return n
+			}
+		}
 	}
 	for i := 0; i < 10; i++ {
 		n := b.rng.Intn(len(s.nav.Nodes))
@@ -138,11 +156,11 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		eye := p.eye()
 		best, bestD := 0, math.MaxFloat64
 		for _, q := range s.players {
-			if q == p || !q.Alive {
+			if q == p || !q.Alive || !s.foes(p, q) {
 				continue
 			}
 			d := q.Pos.Dist(p.Pos)
-			if d > 60 || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
+			if d > 90 || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
 				continue
 			}
 			// bots see in front of them much better than behind
@@ -166,6 +184,10 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			b.lastSeen = now
 		}
 		b.target = best
+	}
+	if p.zombie {
+		s.zombieThink(p, dt, now)
+		return
 	}
 	target := s.players[b.target]
 	if target != nil && !target.Alive {
@@ -205,6 +227,7 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			moveYaw = yawTo(wish)
 		}
 	}
+	pathWish := wish
 	b.jump = false
 	if target != nil && p.OnGround {
 		if now >= b.strafeUntil {
@@ -245,10 +268,17 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		p.W = w
 		aimAt := target.Pos.Add(Vec{0, 1.1, 0})
 		dist := aimAt.Dist(p.eye())
-		if w == WHavoc {
-			// lead the target and aim low for splash
-			lead := dist / Weapons[WHavoc].Speed
-			aimAt = target.Pos.Add(Vec{target.Vel.X * lead, 0.3, target.Vel.Z * lead})
+		if sp := Weapons[w].Speed; sp > 0 {
+			// lead the target; aim low with rockets for splash
+			lead := dist / sp
+			y := 1.0
+			if w == WHavoc {
+				y = 0.3
+			}
+			if w == WGrenade {
+				y = -2 + dist*0.12 // lob it
+			}
+			aimAt = target.Pos.Add(Vec{target.Vel.X * lead, y, target.Vel.Z * lead})
 		}
 		d := aimAt.Sub(p.eye())
 		wantYaw := yawTo(d) + b.aimErrYaw
@@ -273,6 +303,22 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		p.Pitch *= 1 - dt*3
 	}
 
+	// don't strafe or hop off a ledge into a long drop or open space
+	if p.OnGround && !s.level.safeAhead(p.Pos, wish, b.jump, 3) {
+		wish = pathWish
+		b.jump = false
+		if !s.level.safeAhead(p.Pos, wish, false, 1e6) {
+			wish = Vec{}
+		}
+	}
+	// and brake when already sliding toward open space
+	if flat := (Vec{p.Vel.X, 0, p.Vel.Z}); p.OnGround && flat.Len() > 1 {
+		if v := flat.Norm(); !s.level.safeAhead(p.Pos, v, false, 1e6) && wish.Dot(v) >= 0 {
+			wish = v.Mul(-1)
+			b.jump = false
+		}
+	}
+
 	body := &p.Body
 	s.level.Walk(body, wish, b.jump, dt)
 }
@@ -287,6 +333,11 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 		switch w {
 		case WLance:
 			return 40 + math.Min(d, 40)
+		case WLongshot:
+			if d < 12 {
+				return 15
+			}
+			return 38 + math.Min(d, 45)
 		case WHavoc:
 			if d < 3 {
 				return 10
@@ -297,11 +348,26 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 				return 5
 			}
 			return 60
+		case WIon:
+			if d < 16 {
+				return 62
+			}
+			return 35 - d/4
 		case WScatter:
 			if d < 8 {
 				return 75
 			}
 			return 30 - d
+		case WKnife:
+			if d < 2.2 {
+				return 95
+			}
+			return -1
+		case WGrenade:
+			if d > 7 && d < 16 && s.rng.Float64() < 0.15 {
+				return 72
+			}
+			return -1
 		}
 		return 20
 	}
@@ -312,4 +378,100 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 		}
 	}
 	return best
+}
+
+// ctfGoal sends capture the flag bots after the flags: carriers run home,
+// others go for the enemy flag or chase down their own.
+func (s *Server) ctfGoal(p *Player) (int, bool) {
+	if len(s.flags) < 2 || p.team == 0 {
+		return 0, false
+	}
+	own, enemy := s.flags[p.team-1], s.flags[2-p.team]
+	node := func(v Vec) (int, bool) {
+		n := s.nav.nearest(v)
+		return n, n >= 0
+	}
+	if enemy.carrier == p {
+		return node(own.base)
+	}
+	r := p.bot.rng.Float64()
+	if (own.carrier != nil || own.dropped) && r < 0.6 {
+		return node(own.pos)
+	}
+	if enemy.carrier == nil && r < 0.75 {
+		return node(enemy.pos)
+	}
+	return 0, false
+}
+
+// zombieThink walks a zombie straight at the nearest survivor and claws
+// them. Zombies are a little slower than players.
+func (s *Server) zombieThink(p *Player, dt, now float64) {
+	b := p.bot
+	p.Fire = false
+	if !p.Alive {
+		return
+	}
+	var target *Player
+	for _, q := range s.players {
+		if q.Alive && !q.zombie && (target == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(target.Pos)) {
+			target = q
+		}
+	}
+	var wish Vec
+	if target != nil {
+		toT := target.Pos.Sub(p.Pos)
+		if toT.Len() < 8 && math.Abs(toT.Y) < 1.5 && s.level.Visible(p.eye(), target.eye()) {
+			wish = Vec{toT.X, 0, toT.Z}.Norm()
+			b.path = nil
+		} else {
+			if len(b.path) == 0 || now >= b.repathAt {
+				b.path = s.nav.path(s.nav.nearest(p.Pos), s.nav.nearest(target.Pos))
+				b.repathAt = now + 1 + b.rng.Float64()*0.5
+			}
+			if len(b.path) > 0 && !b.flying {
+				next := s.nav.Nodes[b.path[0]].Pos
+				d := next.Sub(p.Pos)
+				d.Y = 0
+				if d.Len() < 0.7 && math.Abs(next.Y-p.Pos.Y) < 1.5 {
+					b.path = b.path[1:]
+				} else {
+					wish = d.Norm()
+				}
+			}
+		}
+		if wish.Len() > 0 {
+			want := yawTo(wish)
+			turn := 8 * dt
+			p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(want, p.Yaw)))
+		}
+		s.zombieBite(p, now)
+	}
+	if p.OnGround {
+		b.flying = false
+	} else if p.Vel.Y > JumpSpeed+1 {
+		b.flying = true
+	}
+	jump := false
+	if now >= b.stuckAt {
+		if wish.Len() > 0 && p.Pos.Dist(b.stuckPos) < 0.5 {
+			jump = true
+			b.path = nil
+		}
+		b.stuckPos = p.Pos
+		b.stuckAt = now + 1
+	}
+	if p.OnGround && !s.level.safeAhead(p.Pos, wish, jump, 3) {
+		jump = false
+		if !s.level.safeAhead(p.Pos, wish, false, 1e6) {
+			wish = Vec{}
+		}
+	}
+	s.level.Walk(&p.Body, wish, jump, dt)
+	// a bit slower than a person running
+	if flat := math.Hypot(p.Vel.X, p.Vel.Z); flat > RunSpeed*0.8 && p.OnGround {
+		k := RunSpeed * 0.8 / flat
+		p.Vel.X *= k
+		p.Vel.Z *= k
+	}
 }

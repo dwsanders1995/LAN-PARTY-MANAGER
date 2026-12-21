@@ -108,11 +108,36 @@ const recipes = {
     tone("sawtooth", 110 + Math.random() * 30, 90, 0.07, 0.16, d);
     noise("highpass", 3000, 5000, 1, 0.05, 0.12, d);
   },
+  ion(d) {
+    tone("sine", 1200, 380, 0.09, 0.2, d);
+    noise("bandpass", 2500, 900, 4, 0.07, 0.15, d);
+  },
+  pop(d) {
+    noise("bandpass", 1800, 400, 2, 0.15, 0.4, d);
+    tone("sine", 500, 120, 0.12, 0.2, d);
+  },
+  longshot(d) {
+    noise("lowpass", 6000, 200, 0.7, 0.5, 1.1, d);
+    tone("square", 180, 40, 0.3, 0.35, d);
+    noise("bandpass", 3000, 800, 3, 0.25, 0.3, d, 0.05);
+  },
+  streak(d) {
+    tone("square", 440, 440, 0.1, 0.2, d);
+    tone("square", 660, 660, 0.1, 0.2, d, 0.1);
+    tone("square", 880, 880, 0.25, 0.25, d, 0.2);
+  },
+  mark(d) {
+    tone("sawtooth", 900, 900, 0.15, 0.25, d);
+    tone("sawtooth", 900, 900, 0.15, 0.25, d, 0.3);
+    tone("sawtooth", 900, 900, 0.15, 0.25, d, 0.6);
+  },
   lance(d) {
     tone("sine", 2600, 120, 0.55, 0.45, d);
     noise("bandpass", 5000, 400, 3, 0.5, 0.35, d);
     tone("square", 300, 60, 0.3, 0.12, d);
   },
+  knife(d) { noise("highpass", 3000, 6000, 1, 0.1, 0.25, d); },
+  grenade(d) { tone("sine", 600, 300, 0.12, 0.15, d); noise("lowpass", 800, 300, 1, 0.08, 0.1, d); },
   jump(d) { tone("sine", 220, 420, 0.1, 0.12, d); },
   land(d) { noise("lowpass", 500, 100, 1, 0.08, 0.15, d); },
   pad(d) {

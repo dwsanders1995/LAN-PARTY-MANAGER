@@ -1,8 +1,12 @@
 package arena
 
+import "math"
+
 // Rules are the host's match settings, changed from the game's Esc menu and
 // applied to every player.
 type Rules struct {
+	// Map is the arena's key, one of LevelKeys.
+	Map string `json:"map"`
 	// StartWeapons is "blaster" (everyone starts with the Pulse Blaster) or
 	// "all" (everyone starts with every weapon that is turned on).
 	StartWeapons string `json:"startWeapons"`
@@ -13,7 +17,11 @@ type Rules struct {
 	InfiniteAmmo bool     `json:"infiniteAmmo"`
 	// RespawnDelay is how long the dead wait before they can respawn;
 	// they come back on their own two seconds later.
-	RespawnDelay  float64 `json:"respawnDelay"`
+	RespawnDelay float64 `json:"respawnDelay"`
+	// SpawnShield is how many seconds a player who just spawned can't be
+	// hurt by others (it ends early when they fire). 0 means the normal
+	// 2 seconds, so older saved settings get it too; -1 turns it off.
+	SpawnShield   float64 `json:"spawnShield"`
 	StartHealth   int     `json:"startHealth"`
 	StartArmor    int     `json:"startArmor"`
 	HealthPickups bool    `json:"healthPickups"` // health and Overcharge Health in the arena
@@ -25,16 +33,48 @@ type Rules struct {
 	DoubleJump bool `json:"doubleJump"`
 	// Gravity scales the arena's gravity for everyone, bots included.
 	Gravity float64 `json:"gravity"`
+	// StreaksOff turns off the kill streak rewards.
+	StreaksOff bool `json:"streaksOff"`
+	// HostLockOn lets the host hold right-click to lock onto the nearest
+	// enemy, see enemies through walls and shoot through walls. Off unless
+	// the host turns it on.
+	HostLockOn bool `json:"hostLockOn"`
+	// Mode is the game mode: "ffa" (free-for-all), "gungame", "tdm" (team
+	// deathmatch), "ctf" (capture the flag) or "zombies" (co-op waves).
+	Mode string `json:"mode"`
+	// FallNoPenalty stops falling off the map from costing a frag. It's
+	// false by default, so falling off costs a frag unless the host turns
+	// the penalty off.
+	FallNoPenalty bool `json:"fallNoPenalty"`
+	// GrenadeDamage scales grenade damage (0 means normal).
+	GrenadeDamage float64 `json:"grenadeDamage"`
+	// AssistStrength is how strongly aim assist helps the controller players
+	// the host approved it for, from 0.1 (a nudge) to 1 (strong).
+	AssistStrength float64 `json:"assistStrength"`
 }
+
+// DefaultSpawnShield is the normal spawn protection, in seconds.
+const DefaultSpawnShield = 2
 
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
-	return Rules{StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
-		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1}
+	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1, SpawnShield: DefaultSpawnShield,
+		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1,
+		Mode: "ffa", GrenadeDamage: 1}
 }
 
 // clean keeps every setting in a sensible range.
 func (r Rules) clean() Rules {
+	if !contains(LevelKeys, r.Map) {
+		r.Map = LevelKeys[0]
+	}
+	if !contains(Modes, r.Mode) {
+		r.Mode = "ffa"
+	}
+	if r.GrenadeDamage == 0 || math.IsNaN(r.GrenadeDamage) {
+		r.GrenadeDamage = 1
+	}
+	r.GrenadeDamage = clamp(r.GrenadeDamage, 0.25, 4)
 	if r.StartWeapons != "all" {
 		r.StartWeapons = "blaster"
 	}
@@ -53,6 +93,14 @@ func (r Rules) clean() Rules {
 	}
 	r.Damage = clamp(r.Damage, 0.25, 4)
 	r.RespawnDelay = clamp(r.RespawnDelay, 0, 30)
+	switch {
+	case r.SpawnShield < 0:
+		r.SpawnShield = -1
+	case r.SpawnShield == 0 || math.IsNaN(r.SpawnShield):
+		r.SpawnShield = DefaultSpawnShield
+	default:
+		r.SpawnShield = clamp(r.SpawnShield, 0.5, 10)
+	}
 	if r.StartHealth <= 0 {
 		r.StartHealth = 100
 	}
@@ -66,6 +114,10 @@ func (r Rules) clean() Rules {
 		r.Gravity = 1
 	}
 	r.Gravity = clamp(r.Gravity, 0.25, 2)
+	if r.AssistStrength <= 0 || r.AssistStrength != r.AssistStrength {
+		r.AssistStrength = 0.5
+	}
+	r.AssistStrength = clamp(r.AssistStrength, 0.1, 1)
 	return r
 }
 
@@ -90,7 +142,7 @@ func contains(list []string, s string) bool {
 
 // weaponOn reports whether weapon w is in the arena.
 func (r *Rules) weaponOn(w int) bool {
-	return w == WBlaster || !contains(r.Off, Weapons[w].Key)
+	return w == WBlaster || w == WKnife || !contains(r.Off, Weapons[w].Key)
 }
 
 // itemOn reports whether pickups of kind appear in the arena.

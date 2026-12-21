@@ -22,8 +22,11 @@ type navGraph struct {
 func buildNav(L *Level) *navGraph {
 	g := &navGraph{}
 	const step = 2.0
-	for x := -29.0; x <= 29.0; x += step {
-		for z := -29.0; z <= 29.0; z += step {
+	// The grid sits half a meter off whole numbers so its lines never fall
+	// on a box edge or a stair step.
+	const reach = 60.0 * MapScale
+	for x := -reach + 1.5; x <= reach; x += step {
+		for z := -reach + 1.5; z <= reach; z += step {
 			var tops []float64
 			for i := range L.Boxes {
 				b := &L.Boxes[i]
@@ -92,7 +95,9 @@ func walkable(L *Level, a, b Vec) bool {
 		if h < -1e8 {
 			return false
 		}
-		if L.blocked(Vec{x, h + 0.01, z}) {
+		// test the room a step higher, as a player's front edge is
+		// already over the next stair here and steps up onto it
+		if L.blocked(Vec{x, h + StepHeight + 0.01, z}) {
 			return false
 		}
 		y = h
