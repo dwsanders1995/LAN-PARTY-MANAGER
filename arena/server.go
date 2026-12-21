@@ -57,7 +57,7 @@ type Player struct {
 	// player's look, picked in the Esc menu.
 	Hat   int
 	Model int
-	Chest float64 // the female body's chest slider, 0-1
+	Chest float64 // the female body's chest slider, 0-MaxChest
 	bot   *bot
 	c     *client
 	Body
@@ -433,6 +433,10 @@ type Look struct {
 const (
 	NumHats   = 5
 	NumModels = 6
+	// MaxChest is the top of the female body's chest slider. 0-1 is the
+	// original range; above 1 the chest is scaled by the slider value, so
+	// 50 makes it 50x the size it is at 1.
+	MaxChest = 50
 )
 
 func (s *Server) setLook(p *Player, lk *Look) {
@@ -449,7 +453,7 @@ func (s *Server) setLook(p *Player, lk *Look) {
 	if math.IsNaN(lk.Chest) {
 		lk.Chest = 0
 	}
-	p.Chest = math.Round(max(0, min(1, lk.Chest))*20) / 20
+	p.Chest = math.Round(max(0, min(MaxChest, lk.Chest))*20) / 20
 	s.scoreDirty = true
 }
 
