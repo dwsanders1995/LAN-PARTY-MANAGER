@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -201,5 +202,57 @@ func TestHelloCarriesMusic(t *testing.T) {
 	sanitizePacket(&p)
 	if p.Music.Playlist != "" || p.Music.Now.Art != "" || p.Music.NowBy != "Dalton" {
 		t.Fatalf("%+v", p.Music)
+	}
+}
+
+// A player on a client launcher searches and votes through the host, even
+// when the host sees their launcher at another address than its lobby
+// packets (a router rewriting forwarded connections, a VPN).
+func TestClientMusicThroughHostAtAnotherAddress(t *testing.T) {
+	f := &fakeSpotify{}
+	spot := httptest.NewServer(f.handler())
+	defer spot.Close()
+	oldTok, oldAPI := spotifyTokenURL, spotifyAPI
+	spotifyTokenURL, spotifyAPI = spot.URL+"/token", spot.URL+"/v1"
+	defer func() { spotifyTokenURL, spotifyAPI = oldTok, oldAPI }()
+
+	host := newTestApp(t, nil)
+	host.music.clientID, host.music.refresh = "abc", "refresh"
+	hostSrv := httptest.NewServer(host.Handler())
+	defer hostSrv.Close()
+	port := hostSrv.Listener.Addr().(*net.TCPAddr).Port
+
+	client := newTestAppWithRole(t, nil, RoleClient)
+	client.lobby.peers["h1"] = &Peer{ID: "h1", Name: "Dalton", IP: "127.0.0.1", Role: RoleHost, WebPort: port, LastSeen: time.Now()}
+	// the host knows the client by its public address, not 127.0.0.1
+	host.lobby.peers[client.lobby.ID] = &Peer{ID: client.lobby.ID, Name: "Brody", IP: "203.0.113.9", Role: RoleClient,
+		LastSeen: time.Now(), Players: []PlayerInfo{{Name: "Brody"}}}
+
+	ch := client.Handler()
+	tok := joinNative(t, ch, "Brody")
+	req := httptest.NewRequest(http.MethodGet, "/api/music/search?q=song", nil)
+	req.Header.Set("X-Token", tok)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	ch.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "spotify:track:aaaaaaaaaaaaaaaaaaaaaa") {
+		t.Fatalf("search = %d %s", rec.Code, rec.Body.String())
+	}
+
+	f.mu.Lock()
+	f.playing = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb"
+	f.mu.Unlock()
+	if _, err := host.music.poll(); err != nil {
+		t.Fatal(err)
+	}
+	rec = postJSON(t, ch, "/api/music/vote", tok, `{}`, "127.0.0.1:5000")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"votes":1`) {
+		t.Fatalf("vote = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// a stranger with a made-up id still can't
+	rec = postJSON(t, host.Handler(), "/api/music/vote", "", `{"Name":"Brody"}`, "198.51.100.1:4000")
+	if rec.Code == 200 {
+		t.Fatal("a stranger voted")
 	}
 }

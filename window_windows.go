@@ -25,6 +25,8 @@ func openWindow(url string) *exec.Cmd {
 		}
 		cmd := exec.Command(browser, "--app="+url, "--user-data-dir="+profile,
 			"--window-size=980,680", "--no-first-run", "--no-default-browser-check",
+			// players hear the host's music as soon as the lobby opens
+			"--autoplay-policy=no-user-gesture-required",
 			// keep the lobby checking in while a game is fullscreen on top of it
 			"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
 			"--disable-backgrounding-occluded-windows")

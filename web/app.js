@@ -845,6 +845,104 @@ requestAnimationFrame(padLoop);
 
 /* Music: the host's Spotify playlist, song requests and skip votes */
 
+// The host's Spotify, streamed from the host's PC as 16-bit stereo PCM and
+// played here with this player's own volume.
+const stream = {
+  want: false, ctx: null, gain: null, abort: null, next: 0, retry: 0, rest: null,
+  setVolume() {
+    if (this.gain) this.gain.gain.value = Math.pow(+$("vol").value / 100, 2);
+  },
+  note(text) { $("listen-note").textContent = text; },
+  async start() {
+    if (this.abort) return;
+    clearTimeout(this.retry);
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+      this.gain = this.ctx.createGain();
+      this.gain.connect(this.ctx.destination);
+    }
+    this.setVolume();
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    const abort = new AbortController();
+    this.abort = abort;
+    this.next = 0;
+    this.rest = null;
+    let heard = false;
+    try {
+      const res = await fetch("/api/music/listen", { headers: { "X-Token": token }, signal: abort.signal });
+      if (!res.ok) {
+        const ct = res.headers.get("Content-Type") || "";
+        const data = ct.includes("json") ? await res.json() : { error: (await res.text()).trim() };
+        throw new Error(data.error || "Couldn't get the music from the host.");
+      }
+      const rate = +res.headers.get("X-Audio-Rate") || 32000;
+      this.note("Playing the host's Spotify");
+      const reader = res.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        heard = true;
+        this.play(value, rate);
+      }
+      throw new Error("The music stopped on the host's PC.");
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      this.note(err.message + (heard ? " Reconnecting..." : " Trying again shortly."));
+    } finally {
+      if (this.abort === abort) this.abort = null;
+    }
+    if (this.want) this.retry = setTimeout(() => this.want && this.start(), heard ? 1000 : 5000);
+  },
+  stop() {
+    clearTimeout(this.retry);
+    if (this.abort) { this.abort.abort(); this.abort = null; }
+    if (this.ctx) { this.ctx.close().catch(() => {}); this.ctx = null; this.gain = null; }
+    this.note("");
+  },
+  play(bytes, rate) {
+    if (this.rest) { // the half sample left from last time
+      const joined = new Uint8Array(this.rest.length + bytes.length);
+      joined.set(this.rest);
+      joined.set(bytes, this.rest.length);
+      bytes = joined;
+    }
+    const frames = Math.floor(bytes.length / 4);
+    this.rest = bytes.length > frames * 4 ? bytes.slice(frames * 4) : null;
+    if (!frames || !this.ctx) return;
+    const buf = this.ctx.createBuffer(2, frames, rate);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, frames * 4);
+    const l = buf.getChannelData(0), r = buf.getChannelData(1);
+    for (let i = 0; i < frames; i++) {
+      l[i] = view.getInt16(i * 4, true) / 32768;
+      r[i] = view.getInt16(i * 4 + 2, true) / 32768;
+    }
+    const now = this.ctx.currentTime;
+    // keep about half a second of sound ready, so a slow moment on the
+    // network doesn't cut out; start over if we fell behind or got ahead
+    if (this.next < now + 0.05 || this.next > now + 3) this.next = now + 0.5;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.gain);
+    src.start(this.next);
+    this.next += buf.duration;
+    $("listen-btn").hidden = this.ctx.state !== "suspended";
+  },
+};
+
+function setStream(want) {
+  if (want === stream.want) return;
+  stream.want = want;
+  if (want) stream.start(); else stream.stop();
+}
+
+// browsers only play sound after a click on the page
+$("listen-btn").addEventListener("click", () => {
+  if (stream.ctx) stream.ctx.resume().then(() => { $("listen-btn").hidden = true; }).catch(() => {});
+});
+document.addEventListener("click", () => {
+  if (stream.ctx && stream.ctx.state === "suspended") stream.ctx.resume().then(() => { $("listen-btn").hidden = true; }).catch(() => {});
+});
+
 let muted = localStorage.getItem("lobbyMuted") === "1";
 let volTimer = 0;
 
@@ -859,7 +957,13 @@ function renderMusic(s, native, isHost) {
   $("playlist-box").hidden = !embed;
   $("mute-btn").textContent = muted ? "Unmute" : "Mute";
   $("mute-btn").classList.toggle("copied", muted);
-  $("vol").hidden = !(host && m.ok);
+  // players on other PCs hear the host's Spotify streamed from the host's PC
+  const listen = !host && !!m.st;
+  $("vol").hidden = !(host ? m.ok : listen);
+  $("vol").title = host ? "Volume of the host's Spotify" : "Music volume on this PC";
+  $("vol").setAttribute("aria-label", host ? "Spotify volume" : "Music volume");
+  $("listen-row").hidden = !listen;
+  setStream(listen && !muted);
   // now playing on the host's Spotify, and who asked for it
   const now = m.now;
   $("now").hidden = !now;
@@ -889,7 +993,7 @@ function renderMusic(s, native, isHost) {
   if (!m.ok) $("song-results").replaceChildren();
   $("music-note").textContent = m.ok
     ? (now ? "" : "Spotify is linked. Request a song, or start playing on the host's Spotify.")
-    : m.pl ? "" : host ? "Share a playlist or link Spotify below to get music going." : "No music yet. The host can share a Spotify playlist or turn on song requests.";
+    : m.pl || listen ? "" : host ? "Share a playlist or link Spotify below to get music going." : "No music yet. The host can share a Spotify playlist or turn on song requests.";
   // host setup
   const setup = s.musicSetup;
   $("music-setup").hidden = !setup;
@@ -916,6 +1020,11 @@ $("mute-btn").addEventListener("click", () => {
 $("vol").value = localStorage.getItem("lobbyVolume") || "60";
 $("vol").addEventListener("input", () => {
   localStorage.setItem("lobbyVolume", $("vol").value);
+  if (!(state && state.canScore)) { // a player's own volume, on this PC
+    if (muted && +$("vol").value > 0) { muted = false; localStorage.setItem("lobbyMuted", "0"); delete rendered.playlist; renderMusic(state, state.me.native, state.role === "host"); }
+    stream.setVolume();
+    return;
+  }
   clearTimeout(volTimer);
   volTimer = setTimeout(() => {
     if (muted) { muted = false; localStorage.setItem("lobbyMuted", "0"); delete rendered.playlist; }
