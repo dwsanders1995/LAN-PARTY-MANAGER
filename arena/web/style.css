@@ -136,3 +136,16 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .vote-row button small { color: #789; font-size: 11px; }
 .vote-row button.mine { border-color: #4fd8ff; background: #123a52; }
 .vote-box .hint { margin: 0; }
+
+/* Longshot scope: a dark ring round a clear circle, with fine cross lines */
+.phud .scope { position: absolute; inset: 0; display: none; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 34vmin, rgba(0,0,0,.92) 34.4vmin); }
+.phud .scope::before, .phud .scope::after { content: ""; position: absolute; background: rgba(0,0,0,.85); }
+.phud .scope::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.phud .scope::after { top: 50%; left: 0; right: 0; height: 1px; }
+.phud.scoped .scope { display: block; }
+.phud.scoped .crosshair { display: none; }
+.phud .streak { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); font: 700 14px system-ui, sans-serif;
+  letter-spacing: .12em; color: #ffd36b; text-shadow: 0 0 8px rgba(0,0,0,.8); pointer-events: none; }
+.phud .streak.od { color: #ff5a4f; font-size: 18px; animation: odpulse .6s ease-in-out infinite alternate; }
+@keyframes odpulse { from { opacity: .7; } to { opacity: 1; } }

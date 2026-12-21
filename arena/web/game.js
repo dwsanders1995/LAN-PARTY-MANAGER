@@ -138,7 +138,9 @@ function resize() {
     const hf = THREE.MathUtils.degToRad(settings.fov);
     let vf = 2 * Math.atan(Math.tan(hf / 2) / L.camera.aspect);
     vf = Math.max(vf, THREE.MathUtils.degToRad(split ? 50 : 30));
-    L.camera.fov = THREE.MathUtils.radToDeg(vf);
+    L.baseFov = THREE.MathUtils.radToDeg(vf);
+    L.camera.fov = L.baseFov;
+    L.zoom = 0;
     L.camera.updateProjectionMatrix();
   });
 }
@@ -565,6 +567,14 @@ function makeGun(idx) {
       add(new THREE.BoxGeometry(0.02, 0.2, 0.8), glow, 0, 0.06, -0.18);
       add(new THREE.BoxGeometry(0.14, 0.03, 0.6), glow, 0, -0.02, -0.25);
       break;
+    case 6: { // longshot: long thin rifle with a scope on top
+      add(new THREE.BoxGeometry(0.08, 0.12, 0.6), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.022, 0.022, 0.75, 8), body, 0, 0.02, -0.62, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.04, 0.04, 0.3, 10), body, 0, 0.12, -0.05, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.035, 0.035, 0.02, 10), glow, 0, 0.12, -0.21, Math.PI / 2);
+      add(new THREE.BoxGeometry(0.06, 0.14, 0.18), body, 0, -0.04, 0.32);
+      break;
+    }
     case 5: // ion repeater: squat body with glowing rings round the barrel
       add(new THREE.BoxGeometry(0.18, 0.16, 0.5), body, 0, 0, 0);
       add(new THREE.CylinderGeometry(0.05, 0.06, 0.4, 10), body, 0, 0.02, -0.38, Math.PI / 2);
@@ -676,7 +686,13 @@ function avatar(id) {
   crown.visible = false;
   g.add(crown);
   scene.add(g);
-  a = { group: g, arm, gun: null, gunIdx: -1, legs, label, crown, walk: 0, last: new THREE.Vector3(), alive: true, info, firing: false, beam: null };
+  const aura = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }));
+  aura.position.y = 0.95;
+  aura.scale.y = 1.25;
+  aura.visible = false;
+  g.add(aura);
+  a = { group: g, arm, gun: null, gunIdx: -1, legs, label, crown, aura, walk: 0, last: new THREE.Vector3(), alive: true, info, firing: false, beam: null };
   avatars.set(id, a);
   return a;
 }
@@ -1074,6 +1090,8 @@ function onMessage(L, m) {
       L.shake = Math.max(L.shake, Math.min(0.4, m.d / 150));
       rumble(L, Math.min(1, 0.3 + m.d / 80), 160);
       break;
+    case "headshot": centerMsg(L, "Headshot!", 1); sfx.play("hit"); break;
+    case "streak": if (shared) onStreak(m); break;
     case "hit":
       sfx.play("hit");
       h(L, "hitmarker").classList.add("on");
@@ -1120,6 +1138,9 @@ function onSnapshot(L, m, shared) {
   }
   const s = m.me, me = L.me;
   me.hp = s.hp; me.ar = s.ar; me.am = s.am; me.has = s.has;
+  const od = s.od || 0, st = s.st || 0;
+  h(L, "streak").textContent = od > 0 ? `OVERDRIVE ${od}s` : st >= 2 && !(rules && rules.streaksOff) ? `Streak ${st}` : "";
+  h(L, "streak").classList.toggle("od", od > 0);
   if (!(me.has & (1 << me.w))) me.w = s.w;
   if (me.alive && !s.alive) me.alive = false;
 }
@@ -1127,8 +1148,17 @@ function onSnapshot(L, m, shared) {
 function onFx(m) {
   if (m.k === "boom") {
     if (m.w === 5) { sparks(m.a, "#8fa8ff", 8, 4, 0.3); flash(m.a, "#6b8cff", 8, 0.12, 5); sfx.play("pop", m.a, 0.8); return; }
+    if (m.w === 100) { // orbital strike: a beam from the sky, then a big blast
+      beam([m.a[0], m.a[1] + 60, m.a[2]], m.a, "#ffd8a0", 0.5, 0.5);
+      for (let i = 0; i < 3; i++) explosion([m.a[0] + (i - 1) * 1.2, m.a[1] + 0.5, m.a[2] + (i % 2) * 1.2]);
+      flash(m.a, "#ffb060", 60, 0.5, 18);
+      sfx.play("boom", m.a, 2);
+      for (const L of locals) if (L.connected) L.shake = Math.max(L.shake, 0.3);
+      return;
+    }
     explosion(m.a); sfx.play("boom", m.a, 1.2); return;
   }
+  if (m.k === "mark") { strikeMark(m.a, m.d); sfx.play("mark", m.a, 1); return; }
   if (m.k === "item") { sfx.play("respawnItem", m.a, 0.7); return; }
   if (m.k === "spawn") { spawnFx(m.a); const p = primary().me.pos; if (Math.hypot(m.a[0] - p.x, m.a[2] - p.z) > 1) sfx.play("spawn", m.a, 0.5); return; }
   if (m.k !== "shot") return;
@@ -1146,6 +1176,11 @@ function onFx(m) {
   } else if (m.w === 1) {
     for (const b of m.b) { beam(from, b, color, 0, 0.12); }
     sparks(m.b[0], color, 4, 3, 0.25);
+  } else if (m.w === 6) {
+    const b = m.b[0];
+    beam(from, b, "#fff6e0", 0.015, 0.25);
+    sparks(b, "#ffe8c0", 6, 5, 0.3);
+    if (!L) flash(from, "#fff0d0", 18, 0.1, 8);
   } else if (m.w === 4) {
     const b = m.b[0];
     beam(from, b, color, 0.06, 0.7);
@@ -1157,6 +1192,28 @@ function onFx(m) {
   if (!L) flash(from, color, 12, 0.08, 6);
 }
 
+const streakNames = { supply: "Supply Drop", overdrive: "Overdrive", strike: "Orbital Strike" };
+const streakHelp = { supply: "+75 armor, full ammo", overdrive: "double damage for 15 s", strike: "blasts are landing on every enemy" };
+function onStreak(m) {
+  const who = names.get(m.p);
+  for (const L of locals) {
+    if (!L.connected) continue;
+    if (L.id === m.p) centerMsg(L, `${m.n} kill streak: ${streakNames[m.k]}! (${streakHelp[m.k]})`, 3);
+    else if (m.k === "strike") centerMsg(L, `${who ? who.n : "Someone"} called an Orbital Strike: move!`, 2.5);
+  }
+  sfx.play("streak");
+}
+
+// strikeMark shows where an Orbital Strike blast is about to land.
+function strikeMark(a, secs) {
+  const ring = new THREE.Mesh(new THREE.RingGeometry(4.6, 5, 40),
+    new THREE.MeshBasicMaterial({ color: 0xff4020, transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(a[0], a[1] + 0.08, a[2]);
+  const life = Math.max(0.3, secs);
+  addEffect(ring, life, (t) => { ring.material.opacity = 0.5 + 0.5 * Math.sin(t * life * 18); ring.scale.setScalar(1.15 - t * 0.15); });
+}
+
 function onKill(L, m, shared) {
   const killer = names.get(m.k), victim = names.get(m.v);
   const vName = victim ? victim.n : "?";
@@ -1166,7 +1223,7 @@ function onKill(L, m, shared) {
     if (m.k < 0 || m.k === m.v) {
       li.append(nameSpan(m.v, vName), document.createTextNode(m.w < 0 ? " left the arena" : " blew themself up"));
     } else {
-      const w = document.createElement("span"); w.className = "w"; w.textContent = W[m.w] ? W[m.w].name : "";
+      const w = document.createElement("span"); w.className = "w"; w.textContent = m.w === 100 ? "Orbital Strike" : W[m.w] ? W[m.w].name : "";
       li.append(nameSpan(m.k, killer ? killer.n : "?"), w, nameSpan(m.v, vName));
     }
     $("feed").append(li);
@@ -1386,11 +1443,17 @@ canvas.addEventListener("mousedown", (e) => {
     if (!kbmLocal.me.alive) { send(kbmLocal, { t: "respawn" }); return; }
     kbmLocal.firing = true;
   }
+  if (e.button === 2) kbmLocal.zoomHeld = true; // right button: Longshot scope
 });
-document.addEventListener("mouseup", (e) => { if (e.button === 0 && kbmLocal) kbmLocal.firing = false; });
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener("mouseup", (e) => {
+  if (!kbmLocal) return;
+  if (e.button === 0) kbmLocal.firing = false;
+  if (e.button === 2) kbmLocal.zoomHeld = false;
+});
 document.addEventListener("mousemove", (e) => {
   if (!locked || !kbmLocal) return;
-  const k = settings.sens * 0.0011;
+  const k = settings.sens * 0.0011 * zoomScale(kbmLocal);
   const me = kbmLocal.me;
   me.yaw -= e.movementX * k;
   me.pitch -= e.movementY * k * (settings.invert ? -1 : 1);
@@ -1429,7 +1492,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (!locked || !kbmLocal) return;
   if (e.code === "KeyT" || e.code === "Enter") { e.preventDefault(); openChat(); return; }
-  if (/^Digit[1-6]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
+  if (/^Digit[1-7]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
   if (e.code === "Space") e.preventDefault();
   keys.add(e.code);
 });
@@ -1475,6 +1538,7 @@ const PAD_ACTIONS = [
   { key: "lance", name: "Lance", def: [12] },
   { key: "launcher", name: "Havoc Launcher", def: [13] },
   { key: "scores", name: "Scores (hold)", def: [8] },
+  { key: "zoom", name: "Longshot scope (hold)", def: [6] },
 ];
 const PAD_BUTTONS = ["A / \u2715", "B / \u25cb", "X / \u25a1", "Y / \u25b3", "LB / L1", "RB / R1", "LT / L2", "RT / R2",
   "View / Share", "Menu / Options", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Guide / PS"];
@@ -1537,13 +1601,14 @@ function readPad(L, pads, dt) {
   const lx = deadzone(p.axes[0] || 0), ly = deadzone(p.axes[1] || 0);
   const rx = deadzone(p.axes[2] || 0, 0.12), ry = deadzone(p.axes[3] || 0, 0.12);
   // look: a curve gives fine aim near the center and fast turns at the edge
-  const rate = 3.4 * settings.padSens;
+  const rate = 3.4 * settings.padSens * zoomScale(L);
   me.yaw -= Math.sign(rx) * rx * rx * rate * dt;
   me.pitch -= Math.sign(ry) * ry * ry * rate * 0.7 * dt * (settings.padInvert ? -1 : 1);
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
   out.mx = lx; out.mz = ly;
   const held = (k) => binds[k].some((i) => down[i]);
   const hit = (k) => binds[k].some((i) => pressed(i));
+  L.zoomHeld = held("zoom");
   out.jump = held("jump");
   // the run button turns running on; it stays on until you stop moving
   if (hit("run")) L.padRun = true;
@@ -1665,6 +1730,23 @@ function renderPadStatus() {
     return li;
   });
   $("players-list").replaceChildren(...rows);
+}
+
+// ---------- Longshot scope ----------
+const SCOPE = 0.22; // the scope narrows the view to this much of normal
+function zoomScale(L) { return L.camera.fov / (L.baseFov || L.camera.fov); }
+// updateZoom eases the camera in and out of the scope while the Longshot is
+// out and the scope button is held.
+function updateZoom(L, dt) {
+  const want = L.zoomHeld && L.me.alive && L.me.w === 6 && !menuOpen ? 1 : 0;
+  const z = want ? Math.min(1, (L.zoom || 0) + dt * 8) : Math.max(0, (L.zoom || 0) - dt * 10);
+  if (z !== L.zoom) {
+    L.zoom = z;
+    L.camera.fov = L.baseFov * (1 - (1 - SCOPE) * z);
+    L.camera.updateProjectionMatrix();
+  }
+  L.viewModel.visible = z < 0.5;
+  L.hud.classList.toggle("scoped", z > 0.5);
 }
 
 // ---------- arena vote ----------
@@ -1801,7 +1883,7 @@ function setBotsSelect(n) {
 $("bots").addEventListener("change", () => sendHost({ t: "bots", n: +$("bots").value }));
 
 // host match settings: weapons, respawn and health for everyone
-const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion"];
+const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot"];
 function setRulesUI(r) {
   rules = r;
   $("r-map").value = r.map || "starfall";
@@ -1816,6 +1898,7 @@ function setRulesUI(r) {
   $("r-ar-pickups").checked = !!r.armorPickups;
   setSelectNear("r-run", r.runSpeed || 1.4);
   $("r-double").checked = !!r.doubleJump;
+  $("r-streaks").checked = !r.streaksOff;
   setSelectNear("r-gravity", r.gravity || 1);
 }
 function setSelectNear(id, v) {
@@ -1837,6 +1920,7 @@ function collectRules() {
     armorPickups: $("r-ar-pickups").checked,
     runSpeed: +$("r-run").value,
     doubleJump: $("r-double").checked,
+    streaksOff: !$("r-streaks").checked,
     gravity: +$("r-gravity").value,
   };
 }
@@ -1844,7 +1928,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1 },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false },
 }));
 
 // End game: host only, and a second press confirms
@@ -1911,6 +1995,7 @@ function interpPlayers(rt) {
     av.alive = alive;
     av.group.visible = alive;
     av.crown.visible = alive && pb.i === leaderId;
+    av.aura.visible = alive && !!pb.o;
     if (!alive) { if (av.beam) av.beam.visible = false; continue; }
     if (L) {
       // players on this PC are drawn where they really are, without delay
@@ -1968,7 +2053,7 @@ function localFire(L, t) {
   const firing = L.firing || L.padFire;
   if (!w || !firing || !me.alive || t < me.nextFire || me.am[me.w] <= 0 || scores.over) return;
   me.nextFire = t + w.refire;
-  L.recoil = Math.min(1, L.recoil + (me.w === 4 ? 1 : me.w === 1 || me.w === 2 ? 0.7 : me.w === 3 ? 0.08 : 0.25));
+  L.recoil = Math.min(1, L.recoil + (me.w === 4 || me.w === 6 ? 1 : me.w === 1 || me.w === 2 ? 0.7 : me.w === 3 ? 0.08 : 0.25));
   L.muzzle.material.color.set(w.color);
   L.muzzle.visible = true;
   L.muzzleUntil = t + 0.05;
@@ -2055,7 +2140,7 @@ function frame() {
   const pads = allPads();
   menuPads(pads);
   if (level && P) {
-    for (const L of locals) stepPlayer(L, pads, t, dt);
+    for (const L of locals) { stepPlayer(L, pads, t, dt); updateZoom(L, dt); }
     const rt = serverNow() - INTERP;
     interpPlayers(rt);
     animateAvatars(dt, t);

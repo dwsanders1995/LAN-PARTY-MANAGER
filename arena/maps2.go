@@ -62,6 +62,8 @@ func Topside() *Level {
 		L.Items = append(L.Items, ItemSpot{kind, Vec{x, y, z}})
 	}
 	it("lance", 16, 7.5, -1)
+	it("longshot", -12, 4, -6)
+	it("ammo_longshot", 17, 7.5, -9)
 	it("havoc", -15, 4, -8)
 	it("ammo_havoc", 7, 3, 0)
 	it("scatter", -4, 0, 0)
@@ -159,6 +161,8 @@ func Concourse() *Level {
 		L.Items = append(L.Items, ItemSpot{kind, Vec{x, y, z}})
 	}
 	it("lance", 16, 9, -11)
+	it("longshot", 13, 9, -9)
+	it("ammo_longshot", -20, 4.5, -12)
 	it("havoc", 0, 4.5, -3)
 	it("ammo_havoc", -20, 4.5, 11)
 	it("scatter", -11, 0, 0)

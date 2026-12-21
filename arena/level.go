@@ -175,6 +175,8 @@ func Foundry() *Level {
 		L.Items = append(L.Items, ItemSpot{kind, Vec{x, y, z}})
 	}
 	it("lance", 0, 3, 0)
+	it("longshot", -23, 5, 23)
+	it("ammo_longshot", 23, 5, -23)
 	it("havoc", 0, 5, -28)
 	it("arc", 0, 5, 28)
 	it("scatter", -22, 0, 0)

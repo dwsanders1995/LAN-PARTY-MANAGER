@@ -19,8 +19,10 @@
 
 <template id="hud-tpl">
   <div class="phud">
+    <div class="scope"></div>
     <div class="crosshair"></div>
     <div class="hitmarker"></div>
+    <div class="streak"></div>
     <div class="vignette"></div>
     <div class="pname"></div>
     <div class="standing"></div>
@@ -115,6 +117,7 @@
           <label class="check"><input type="checkbox" id="r-w-arc"> Arc Caster</label>
           <label class="check"><input type="checkbox" id="r-w-lance"> Lance</label>
           <label class="check"><input type="checkbox" id="r-w-ion"> Ion Repeater</label>
+          <label class="check"><input type="checkbox" id="r-w-longshot"> Longshot (sniper)</label>
         </div>
         <label>Weapon damage
           <select id="r-damage">
@@ -149,6 +152,7 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="r-double"> Double jump</label>
+        <label class="check" title="3 kills: Supply Drop (armor and ammo) · 5: Overdrive (double damage for 15 s) · 7: Orbital Strike (blasts on every enemy)"><input type="checkbox" id="r-streaks"> Kill streak rewards</label>
         <label>Gravity
           <select id="r-gravity">
             <option value="0.25">Moon (25%)</option><option value="0.5">Low (50%)</option><option value="0.75">75%</option>
@@ -179,7 +183,7 @@
     </details>
     <div class="keys">
       <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span><span><kbd>Shift</kbd> run</span>
-      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>6</kbd> / wheel weapons</span>
+      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>7</kbd> / wheel weapons</span><span><kbd>Right mouse</kbd> Longshot scope</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
     </div>
     <div class="keys" id="pad-keys"></div>

@@ -174,3 +174,67 @@ func TestArenaVote(t *testing.T) {
 		t.Fatalf("host's pick was undone: %s", s.level.Key)
 	}
 }
+
+func TestKillStreaks(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MinPlayers = 0
+	cfg.Rules.Map = "foundry"
+	s := New(cfg)
+	s.running = true
+	s.resetMatch()
+	a := s.addPlayer("A", nil)
+	s.respawn(a)
+	var victims []*Player
+	for i := 0; i < 7; i++ {
+		v := s.addPlayer("V"+itoa(i), nil)
+		s.respawn(v)
+		victims = append(victims, v)
+	}
+	kill := func(v *Player) { s.damage(v, a, 999, WLance, Vec{}) }
+	a.Armor = 0
+	for _, v := range victims[:3] {
+		kill(v)
+	}
+	if a.streak != 3 || a.Armor != 75 || a.Ammo[WBlaster] != Weapons[WBlaster].Max {
+		t.Fatalf("after 3 kills: streak %d armor %v ammo %d", a.streak, a.Armor, a.Ammo[WBlaster])
+	}
+	kill(victims[3])
+	kill(victims[4])
+	if s.now() >= a.boostUntil {
+		t.Fatal("no Overdrive after 5 kills")
+	}
+	b := s.addPlayer("B", nil)
+	s.respawn(b)
+	b.Armor = 0
+	s.damage(b, a, 10, WBlaster, Vec{})
+	if b.HP != 80 {
+		t.Fatalf("Overdrive hit for %v, want 20", 100-b.HP)
+	}
+	for _, v := range victims[:2] { // two more to reach 7
+		s.respawn(v)
+		kill(v)
+	}
+	if len(s.strikes) == 0 {
+		t.Fatal("no Orbital Strike after 7 kills")
+	}
+	s.stepStrikes(s.now() + 10)
+	if b.Alive {
+		t.Fatal("the Orbital Strike missed")
+	}
+	// dying ends the streak; the host can turn streaks off
+	s.damage(a, nil, 999, -1, Vec{})
+	if a.streak != 0 {
+		t.Fatal("streak kept after dying")
+	}
+	r := s.cfg.Rules
+	r.StreaksOff = true
+	s.setRules(r)
+	s.respawn(a)
+	for _, v := range victims[:3] {
+		s.respawn(v)
+		kill(v)
+	}
+	if a.Armor != 0 {
+		t.Fatalf("Supply Drop with streaks off: armor %v", a.Armor)
+	}
+}

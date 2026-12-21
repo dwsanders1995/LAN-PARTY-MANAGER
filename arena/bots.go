@@ -79,7 +79,7 @@ func itemValue(p *Player, kind string) float64 {
 	}
 	if w := weaponForItem(kind); w >= 0 {
 		if !p.Has[w] {
-			return [NumWeapons]float64{0, 30, 55, 40, 50, 45}[w]
+			return [NumWeapons]float64{0, 30, 55, 40, 50, 45, 45}[w]
 		}
 		if p.Ammo[w] < Weapons[w].Max/2 {
 			return 6
@@ -308,6 +308,11 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 		switch w {
 		case WLance:
 			return 40 + math.Min(d, 40)
+		case WLongshot:
+			if d < 12 {
+				return 15
+			}
+			return 38 + math.Min(d, 45)
 		case WHavoc:
 			if d < 3 {
 				return 10

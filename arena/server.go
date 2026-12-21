@@ -58,23 +58,25 @@ type Player struct {
 	Body
 	Yaw, Pitch float64
 
-	HP, Armor float64
-	Has       [NumWeapons]bool
-	Ammo      [NumWeapons]int
-	W         int
-	Alive     bool
-	diedAt    float64
-	respawnAt float64
-	Frags     int
-	Deaths    int
-	nextFire  float64
-	Fire      bool
-	arcUntil  float64
-	viewTime  float64
-	spawnSeq  int
-	vote      string // arena this player wants next, "" for none
-	hist      [histLen]histEntry
-	histN     int
+	HP, Armor  float64
+	Has        [NumWeapons]bool
+	Ammo       [NumWeapons]int
+	W          int
+	Alive      bool
+	diedAt     float64
+	respawnAt  float64
+	Frags      int
+	Deaths     int
+	nextFire   float64
+	Fire       bool
+	arcUntil   float64
+	viewTime   float64
+	spawnSeq   int
+	vote       string  // arena this player wants next, "" for none
+	streak     int     // kills since this player last died
+	boostUntil float64 // Overdrive: double damage until then
+	hist       [histLen]histEntry
+	histN      int
 }
 
 func (p *Player) eye() Vec { return p.Pos.Add(Vec{0, EyeHeight, 0}) }
@@ -123,6 +125,13 @@ type proj struct {
 	born  float64
 }
 
+// strike is one blast of an Orbital Strike, landing at time at.
+type strike struct {
+	owner *Player
+	pos   Vec
+	at    float64
+}
+
 type client struct {
 	conn *websocket.Conn
 	send chan []byte
@@ -152,6 +161,7 @@ type Server struct {
 	items      []*item
 	projs      []*proj
 	nextProj   int
+	strikes    []strike
 	matchStart float64
 	matchOver  bool
 	voting     bool // the vote screen is up: before a match and in the break after one
@@ -689,6 +699,7 @@ func (s *Server) resetMatch() {
 	s.voting = false
 	s.winner = ""
 	s.projs = nil
+	s.strikes = nil
 	s.items = s.items[:0]
 	for _, sp := range s.level.Items {
 		s.items = append(s.items, &item{ItemSpot: sp, avail: s.cfg.Rules.itemOn(sp.Kind)})
@@ -839,6 +850,7 @@ func (s *Server) step(dt float64) {
 		}
 	}
 	s.stepProjectiles(dt, now)
+	s.stepStrikes(now)
 	s.stepItems(now)
 
 	if s.tick%tickRate == 0 {
@@ -942,10 +954,11 @@ func (s *Server) sendSnapshots(now float64) {
 		W int        `json:"w"`
 		A bool       `json:"a"`
 		F bool       `json:"f,omitempty"`
+		O bool       `json:"o,omitempty"` // Overdrive
 	}
 	players := make([]ps, 0, len(s.players))
 	for _, p := range s.players {
-		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil})
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil})
 	}
 	type pj struct {
 		I int        `json:"i"`
@@ -975,7 +988,7 @@ func (s *Server) sendSnapshots(now float64) {
 			}
 		}
 		me, _ := json.Marshal(map[string]any{"hp": math.Ceil(p.HP), "ar": math.Ceil(p.Armor), "am": p.Ammo,
-			"has": has, "w": p.W, "alive": p.Alive})
+			"has": has, "w": p.W, "alive": p.Alive, "st": p.streak, "od": math.Ceil(math.Max(0, p.boostUntil-now))})
 		msg := make([]byte, 0, len(shared)+len(me)+16)
 		msg = append(msg, `{"t":"s","me":`...)
 		msg = append(msg, me...)
@@ -987,7 +1000,7 @@ func (s *Server) sendSnapshots(now float64) {
 
 // bestWeapon picks the strongest weapon p has ammo for.
 func bestWeapon(p *Player) int {
-	for _, w := range []int{WHavoc, WLance, WIon, WArc, WScatter, WBlaster} {
+	for _, w := range []int{WHavoc, WLance, WLongshot, WIon, WArc, WScatter, WBlaster} {
 		if p.Has[w] && p.Ammo[w] > 0 {
 			return w
 		}
@@ -1042,7 +1055,14 @@ func (s *Server) fire(p *Player, now float64) {
 			}
 			v, end := s.trace(p, eye, d, w.Range, rewind)
 			if v != nil {
-				hits[v] += w.Damage
+				dmg := w.Damage
+				if p.W == WLongshot && end.Y-v.posAt(rewind).Y > 1.4 {
+					dmg *= 1.5 // headshot
+					if p.c != nil {
+						s.sendTo(p.c, map[string]any{"t": "headshot"})
+					}
+				}
+				hits[v] += dmg
 			}
 			ends = append(ends, vecJSON(end))
 		}
@@ -1157,6 +1177,9 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	if weapon >= 0 {
 		dmg *= s.cfg.Rules.Damage
 	}
+	if attacker != nil && attacker != p && s.now() < attacker.boostUntil {
+		dmg *= 2 // Overdrive
+	}
 	if knock.Len() > 0.01 {
 		if p.bot != nil {
 			p.Vel = p.Vel.Add(knock)
@@ -1190,6 +1213,8 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	p.Fire = false
 	p.diedAt = s.now()
 	p.Deaths++
+	p.streak = 0
+	p.boostUntil = 0
 	killer := -1
 	if attacker == nil || attacker == p {
 		p.Frags--
@@ -1197,6 +1222,12 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 		attacker.Frags++
 		killer = attacker.ID
 	}
+	defer func() {
+		if attacker != nil && attacker != p && attacker.Alive {
+			attacker.streak++
+			s.streakReward(attacker)
+		}
+	}()
 	s.scoreDirty = true
 	s.broadcast(map[string]any{"t": "kill", "k": killer, "v": p.ID, "w": weapon})
 	if attacker != nil && attacker.Frags >= s.cfg.FragLimit {
@@ -1281,4 +1312,75 @@ func (s *Server) pickup(p *Player, kind string) bool {
 		return true
 	}
 	return false
+}
+
+// Kill streak rewards, in kills since the player last died.
+const (
+	streakSupply    = 3 // Supply Drop: armor and ammo
+	streakOverdrive = 5 // Overdrive: double damage for a while
+	streakStrike    = 7 // Orbital Strike: blasts land on every enemy
+	overdriveTime   = 15.0
+)
+
+func (s *Server) streakReward(p *Player) {
+	if s.cfg.Rules.StreaksOff || s.matchOver {
+		return
+	}
+	var kind, label string
+	switch p.streak {
+	case streakSupply:
+		kind, label = "supply", "Supply Drop"
+		p.Armor = math.Min(200, p.Armor+75)
+		for w := range p.Has {
+			if p.Has[w] {
+				p.Ammo[w] = Weapons[w].Max
+			}
+		}
+	case streakOverdrive:
+		kind, label = "overdrive", "Overdrive"
+		p.boostUntil = s.now() + overdriveTime
+	case streakStrike:
+		kind, label = "strike", "Orbital Strike"
+		now := s.now()
+		i := 0
+		for _, q := range s.players {
+			if q == p || !q.Alive {
+				continue
+			}
+			at := now + 2 + 0.25*float64(i)
+			s.strikes = append(s.strikes, strike{owner: p, pos: q.Pos, at: at})
+			s.broadcast(map[string]any{"t": "fx", "k": "mark", "a": vecJSON(q.Pos), "d": r2(at - now)})
+			i++
+		}
+	default:
+		return
+	}
+	s.broadcast(map[string]any{"t": "streak", "p": p.ID, "n": p.streak, "k": kind})
+	s.broadcastChat("", fmt.Sprintf("%s is on a %d kill streak: %s!", p.Name, p.streak, label))
+}
+
+// stepStrikes lands Orbital Strike blasts that are due. Each hits hard in a
+// wide circle round the spot its target stood on when it was called in.
+func (s *Server) stepStrikes(now float64) {
+	keep := s.strikes[:0]
+	for _, st := range s.strikes {
+		if now < st.at {
+			keep = append(keep, st)
+			continue
+		}
+		s.broadcast(map[string]any{"t": "fx", "k": "boom", "w": WStrike, "a": vecJSON(st.pos)})
+		const radius, dmgMax = 5.0, 150.0
+		for _, p := range s.players {
+			if !p.Alive || p == st.owner {
+				continue
+			}
+			center := p.Pos.Add(Vec{0, PlayerHeight / 2, 0})
+			d := center.FlatDist(st.pos)
+			if d > radius || math.Abs(center.Y-st.pos.Y) > 4 {
+				continue
+			}
+			s.damage(p, st.owner, dmgMax*(1-d/radius*0.6), WStrike, Vec{0, 6, 0})
+		}
+	}
+	s.strikes = keep
 }

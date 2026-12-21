@@ -81,6 +81,8 @@ func Dustworks() *Level {
 		L.Items = append(L.Items, ItemSpot{kind, Vec{x, y, z}})
 	}
 	it("lance", 0, 9, 0)
+	it("longshot", -16, 3, 0)
+	it("ammo_longshot", 0, 0, 18)
 	it("havoc", 4, 3, -4)
 	it("ammo_havoc", -3, 6, 1)
 	it("scatter", -12, 0, 6)

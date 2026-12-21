@@ -116,6 +116,21 @@ const recipes = {
     noise("bandpass", 1800, 400, 2, 0.15, 0.4, d);
     tone("sine", 500, 120, 0.12, 0.2, d);
   },
+  longshot(d) {
+    noise("lowpass", 6000, 200, 0.7, 0.5, 1.1, d);
+    tone("square", 180, 40, 0.3, 0.35, d);
+    noise("bandpass", 3000, 800, 3, 0.25, 0.3, d, 0.05);
+  },
+  streak(d) {
+    tone("square", 440, 440, 0.1, 0.2, d);
+    tone("square", 660, 660, 0.1, 0.2, d, 0.1);
+    tone("square", 880, 880, 0.25, 0.25, d, 0.2);
+  },
+  mark(d) {
+    tone("sawtooth", 900, 900, 0.15, 0.25, d);
+    tone("sawtooth", 900, 900, 0.15, 0.25, d, 0.3);
+    tone("sawtooth", 900, 900, 0.15, 0.25, d, 0.6);
+  },
   lance(d) {
     tone("sine", 2600, 120, 0.55, 0.45, d);
     noise("bandpass", 5000, 400, 3, 0.5, 0.35, d);

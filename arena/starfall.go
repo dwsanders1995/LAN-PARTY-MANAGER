@@ -123,6 +123,8 @@ func Starfall() *Level {
 	it("arc", 5, 4, 28)
 	it("ammo_arc", -5, 4, 25)
 	it("lance", -27, 8, -27)
+	it("longshot", 28, 8, -24)
+	it("ammo_longshot", -28, 8, 24)
 	it("ammo_lance", -27, 8, -23)
 	it("mega", 27, 8, 27)
 	it("armor_heavy", -27, 8, 27)

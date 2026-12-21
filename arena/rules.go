@@ -27,6 +27,8 @@ type Rules struct {
 	DoubleJump bool `json:"doubleJump"`
 	// Gravity scales the arena's gravity for everyone, bots included.
 	Gravity float64 `json:"gravity"`
+	// StreaksOff turns off the kill streak rewards.
+	StreaksOff bool `json:"streaksOff"`
 }
 
 // DefaultRules are the classic Overcharge rules.
