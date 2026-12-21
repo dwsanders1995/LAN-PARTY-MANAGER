@@ -32,6 +32,11 @@
 </main>
 
 <main id="lobby" class="lobby" hidden>
+  <div id="start-dock" class="start-dock">
+    <button id="start-btn" class="primary" hidden>Start for everyone</button>
+    <p id="start-note" class="muted small-text"></p>
+    <p id="start-error" class="error small-text" role="alert"></p>
+  </div>
   <header class="topbar">
     <div>
       <div class="title-row">
@@ -57,6 +62,7 @@
           <button id="copy-public" type="button" class="small">Copy</button>
         </div>
       </div>
+      <button id="layout-reset" type="button" class="ghost" title="Put every panel back to its normal size and place, and show them all">Default view</button>
       <button id="leave-btn" class="ghost">Leave</button>
     </div>
   </header>
@@ -133,86 +139,13 @@
       <button id="scan-btn" type="button" class="small">Scan and verify</button>
     </div>
     <div id="game-list" class="game-list"></div>
-    <div class="start-row">
-      <button id="start-btn" class="primary" hidden>Start for everyone</button>
-      <p id="start-note" class="muted"></p>
-    </div>
-    <p id="start-error" class="error" role="alert"></p>
   </section>
 
-  <section class="card music" data-panel="music">
-    <div class="chat-head">
-      <h2>Music</h2>
-      <div class="vol-row">
-        <button id="mute-btn" type="button" class="small subtle" title="Mute the music on this PC">Mute</button>
-        <input id="vol" type="range" min="0" max="100" step="5" aria-label="Spotify volume" title="Volume of the host's Spotify" hidden>
-      </div>
-    </div>
-    <div id="now" class="now" hidden>
-      <img id="now-art" alt="">
-      <div class="now-text">
-        <span class="now-label">Now playing</span>
-        <b id="now-title"></b>
-        <span id="now-artist" class="muted small-text"></span>
-        <span id="now-by" class="now-by"></span>
-      </div>
-      <div class="now-actions">
-        <button id="vote-btn" type="button" class="small" hidden>Vote to skip</button>
-      </div>
-    </div>
-    <div id="listen-row" class="listen-row" hidden>
-      <button id="listen-btn" type="button" class="small primary" hidden>Click to hear the music</button>
-      <span id="listen-note" class="muted small-text"></span>
-    </div>
-    <div id="transport" class="transport" hidden>
-      <button id="prev-btn" type="button" class="icon-btn" title="Previous song" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
-      <button id="play-btn" type="button" class="icon-btn big" title="Play" aria-label="Play"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
-      <button id="skip-btn" type="button" class="icon-btn" title="Next song" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-    </div>
-    <ol id="queue-list" class="queue-list"></ol>
-    <form id="song-search" class="song-search" hidden>
-      <input id="song-q" maxlength="100" autocomplete="off" placeholder="Search for a song to request">
-      <button type="submit" class="small">Search</button>
-    </form>
-    <ol id="song-results" class="song-results"></ol>
-    <p id="music-note" class="muted small-text"></p>
-    <div id="playlist-box" class="playlist-box" hidden>
-      <iframe id="playlist-frame" title="Spotify playlist" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
-    </div>
-    <details id="music-setup" class="music-setup" hidden>
-      <summary>Host: set up Spotify</summary>
-      <form id="playlist-form" class="setup-row">
-        <label for="playlist-link">Playlist link for everyone</label>
-        <div class="local-join-row">
-          <input id="playlist-link" autocomplete="off" placeholder="https://open.spotify.com/playlist/...">
-          <button type="submit" class="small">Share</button>
-          <button type="button" id="playlist-clear" class="small subtle">Remove</button>
-        </div>
-      </form>
-      <div class="setup-row">
-        <label for="client-id">Song requests (Spotify Premium): your Spotify app's Client ID</label>
-        <ol class="setup-steps small-text">
-          <li>Open <b>developer.spotify.com/dashboard</b>, sign in and press <b>Create app</b>.</li>
-          <li>Add this Redirect URI, tick <b>Web API</b>, and save:<span class="copy-line"><code id="redirect-uri"></code><button id="copy-redirect" type="button" class="small">Copy</button></span></li>
-          <li>Copy the app's <b>Client ID</b> here, then press <b>Link Spotify</b>.</li>
-        </ol>
-        <form id="client-form" class="local-join-row">
-          <input id="client-id" autocomplete="off" placeholder="Client ID">
-          <button type="submit" class="small">Save</button>
-        </form>
-        <div class="local-join-row">
-          <a id="link-spotify" class="btn small primary" href="/api/music/connect">Link Spotify</a>
-          <button type="button" id="unlink-spotify" class="small subtle" hidden>Unlink</button>
-        </div>
-        <p id="music-error" class="error small-text"></p>
-      </div>
-    </details>
-  </section>
 
   <div class="gutter" data-gutter="left" title="Drag to resize"></div>
   <div class="gutter" data-gutter="right" title="Drag to resize"></div>
 
-  <footer class="muted"><span id="share-line"></span><button id="layout-reset" type="button" class="small subtle layout-reset" title="Put every panel back to its normal size and show them all">Reset layout</button></footer>
+  <footer class="muted"><span id="share-line"></span></footer>
 </main>
 <div id="version-badge" class="version-badge" aria-hidden="true"></div>
 <script src="app.js"></script>

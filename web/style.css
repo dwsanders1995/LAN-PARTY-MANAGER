@@ -69,17 +69,25 @@ button.small { padding: 4px 10px; font-size: 13px; }
 
 /* Lobby */
 .lobby {
-  max-width: 1600px; margin: 0 auto; padding: 20px; min-height: 100%;
+  max-width: 1600px; margin: 0 auto; padding: 116px 20px 20px; min-height: 100%;
   display: grid; gap: 14px 3px;
   /* the gutters between the columns are drag handles; the widths are saved */
   grid-template-columns: var(--left-w, 300px) 8px minmax(260px, 1fr) 8px var(--right-w, 340px);
-  grid-template-rows: auto auto auto minmax(300px, 1fr) auto auto;
+  grid-template-rows: auto auto auto minmax(420px, 1fr) auto;
   grid-template-areas:
     "top top top top top" "download download download download download" "status status status status status"
-    "players gl chat gr music" "games games games gr music" "foot foot foot foot foot";
+    "players gl games gr chat" "foot foot foot foot foot";
 }
-.lobby:has(.chat.min) { grid-template-rows: auto auto auto auto auto auto; }
-.music { grid-area: music; align-self: start; }
+/* the host's Start button: always at the top center of the window */
+.start-dock {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 50;
+  width: min(560px, calc(100vw - 24px)); display: grid; justify-items: center; gap: 4px;
+  padding: 10px 14px; border-radius: 12px; text-align: center;
+  background: rgba(16, 22, 34, .96); border: 1px solid #24446e; box-shadow: 0 8px 28px rgba(0, 0, 0, .45);
+}
+.start-dock #start-btn { width: 100%; font-size: 17px; padding: 10px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-dock p { margin: 0; }
+.start-dock p:empty { display: none; }
 .chat[data-panel] { min-height: 170px; overflow: hidden; }
 .gutter { border-radius: 4px; cursor: col-resize; touch-action: none; }
 .gutter[data-gutter="left"] { grid-area: gl; }
@@ -100,7 +108,6 @@ body.col-resizing iframe { pointer-events: none; }
   background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; font-size: 14px;
 }
 .min-btn:hover { color: var(--text); }
-.layout-reset { margin-left: 10px; }
 .topbar { grid-area: top; display: flex; justify-content: space-between; align-items: center; }
 .lobby-download {
   grid-area: download; display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -115,7 +122,7 @@ body.col-resizing iframe { pointer-events: none; }
 .side { grid-area: players; display: grid; gap: 14px; align-content: start; min-height: 0; }
 .players { overflow: auto; }
 .chat { grid-area: chat; display: flex; flex-direction: column; min-height: 0; }
-.games { grid-area: games; }
+.games { grid-area: games; min-height: 0; }
 footer { grid-area: foot; font-size: 13px; }
 
 .pill { background: var(--panel-2); border-radius: 99px; padding: 1px 8px; color: var(--text); }
@@ -145,11 +152,13 @@ footer { grid-area: foot; font-size: 13px; }
 #chat-log li.system { color: var(--muted); font-style: italic; }
 .chat-form { display: flex; gap: 8px; }
 
-.game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.game-list { display: flex; flex-direction: column; gap: 6px; }
 .game {
-  text-align: left; padding: 14px; border-radius: 10px; border: 2px solid var(--line);
-  background: var(--panel-2); display: grid; gap: 6px; white-space: normal; cursor: pointer;
+  text-align: left; padding: 10px 14px; border-radius: 10px; border: 2px solid var(--line);
+  background: var(--panel-2); display: grid; grid-template-columns: minmax(150px, 34%) 1fr; gap: 4px 16px;
+  align-items: start; white-space: normal; cursor: pointer;
 }
+.game-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .game:hover { border-color: var(--muted); }
 .game:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .game[aria-pressed="true"] { border-color: var(--accent); background: #132238; }
@@ -175,13 +184,15 @@ footer { grid-area: foot; font-size: 13px; }
 @media (max-width: 760px) {
   .lobby {
     grid-template-columns: 1fr;
-    grid-template-areas: "top" "download" "status" "players" "chat" "music" "games" "foot";
+    grid-template-areas: "top" "download" "status" "games" "players" "chat" "foot";
     grid-template-rows: auto;
   }
   .topbar { flex-direction: column; align-items: stretch; gap: 10px; }
   .lobby-download { flex-direction: column; align-items: stretch; text-align: center; }
   .chat { min-height: 320px; }
   .gutter { display: none; }
+  .lobby { padding-top: 140px; }
+  .game { grid-template-columns: 1fr; }
 }
 button.small.subtle { background: transparent; color: var(--muted); font-size: 12px; padding: 3px 9px; }
 button.small.subtle:hover:not(:disabled) { color: var(--text); }
