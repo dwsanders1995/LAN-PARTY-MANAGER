@@ -737,7 +737,7 @@ func (s *Server) step(dt float64) {
 			}
 			continue
 		}
-		if p.Pos.Y < -20 {
+		if p.Pos.Y < -20 || s.level.OutOfBounds(p.Pos) {
 			s.damage(p, nil, 999, -1, Vec{})
 			continue
 		}

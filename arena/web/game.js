@@ -963,7 +963,7 @@ function onKill(L, m, shared) {
     const li = document.createElement("li");
     const nameSpan = (id, n) => { const s = document.createElement("span"); s.textContent = n; if (localById(id)) s.className = "me"; return s; };
     if (m.k < 0 || m.k === m.v) {
-      li.append(nameSpan(m.v, vName), document.createTextNode(m.w < 0 ? " fell out of the world" : " blew themself up"));
+      li.append(nameSpan(m.v, vName), document.createTextNode(m.w < 0 ? " left the arena" : " blew themself up"));
     } else {
       const w = document.createElement("span"); w.className = "w"; w.textContent = W[m.w] ? W[m.w].name : "";
       li.append(nameSpan(m.k, killer ? killer.n : "?"), w, nameSpan(m.v, vName));
@@ -981,7 +981,7 @@ function onKill(L, m, shared) {
     L.me.alive = false;
     sfx.play("die");
     rumble(L, 1, 400);
-    h(L, "death-title").textContent = m.k < 0 || m.k === L.id ? "You fragged yourself" : `Fragged by ${killer ? killer.n : "?"}`;
+    h(L, "death-title").textContent = m.w < 0 ? "You left the arena" : m.k < 0 || m.k === L.id ? "You fragged yourself" : `Fragged by ${killer ? killer.n : "?"}`;
     h(L, "death-hint").textContent = L.dev === "pad" ? "Press A to respawn" : L.dev === "any" ? "Click (or press A) to respawn" : "Click to respawn";
     h(L, "death").hidden = false;
     L.firing = false;

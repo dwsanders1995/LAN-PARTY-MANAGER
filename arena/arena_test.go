@@ -74,3 +74,51 @@ func TestBotsPlayAMatch(t *testing.T) {
 		t.Errorf("bots only died %d times in three minutes", total)
 	}
 }
+
+func TestOutOfBounds(t *testing.T) {
+	L := Foundry()
+	for _, sp := range L.Spawns {
+		if L.OutOfBounds(sp.Pos) {
+			t.Errorf("spawn %v counts as out of bounds", sp.Pos)
+		}
+	}
+	for _, it := range L.Items {
+		if L.OutOfBounds(it.Pos) {
+			t.Errorf("%s at %v counts as out of bounds", it.Kind, it.Pos)
+		}
+	}
+	in := []Vec{
+		{29.6, 0, 0}, {-29.6, 5, 29.6}, // hugging the walls from inside
+		{29.6, 13, 0}, // jumping high beside a wall
+		{0, 30, 0},    // flying high over the middle
+	}
+	for _, p := range in {
+		if L.OutOfBounds(p) {
+			t.Errorf("%v should be in bounds", p)
+		}
+	}
+	out := []Vec{
+		{31.5, 0, 0}, {0, 0, -40}, {-35, 20, 10}, // past a wall
+		{30.5, 14, 0}, {0, 14, -29.8}, // standing on top of a wall
+		{30.2, 16, 0}, // flying over a wall
+	}
+	for _, p := range out {
+		if !L.OutOfBounds(p) {
+			t.Errorf("%v should be out of bounds", p)
+		}
+	}
+}
+
+func TestOutOfBoundsPlayerDies(t *testing.T) {
+	s := New(DefaultConfig())
+	p := s.addPlayer("tester", nil)
+	s.respawn(p)
+	p.Pos = Vec{0, 15, 33}
+	s.step(1.0 / tickRate)
+	if p.Alive {
+		t.Fatal("player outside the walls is still alive")
+	}
+	if p.Deaths != 1 || p.Frags != -1 {
+		t.Fatalf("deaths %d frags %d, want 1 and -1", p.Deaths, p.Frags)
+	}
+}
