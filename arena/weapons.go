@@ -39,7 +39,7 @@ type WeaponDef struct {
 var Weapons = [NumWeapons]WeaponDef{
 	WBlaster:  {Name: "Pulse Blaster", Key: "blaster", Refire: 0.1, Damage: 7, Pellets: 1, Spread: 0.02, Range: 200, Start: 100, Pickup: 50, Max: 200, Color: "#ffd36b"},
 	WScatter:  {Name: "Scattergun", Key: "scatter", Refire: 1, Damage: 9, Pellets: 11, Spread: 0.07, Range: 120, Start: 10, Pickup: 10, Max: 30, Color: "#ffb347"},
-	WHavoc:    {Name: "Havoc Launcher", Key: "havoc", Refire: 0.8, Damage: 100, Pellets: 1, Range: 200, Speed: 28, Splash: 3.6, SplashD: 90, Start: 10, Pickup: 5, Max: 25, Color: "#ff5a4f"},
+	WHavoc:    {Name: "Havoc Launcher", Key: "havoc", Refire: 0.8, Damage: 100, Pellets: 1, Range: 200, Speed: 49, Splash: 3.6, SplashD: 90, Start: 10, Pickup: 5, Max: 25, Color: "#ff5a4f"},
 	WArc:      {Name: "Arc Caster", Key: "arc", Refire: 0.05, Damage: 6, Pellets: 1, Range: 22, Start: 100, Pickup: 50, Max: 200, Color: "#9fd4ff"},
 	WLance:    {Name: "Lance", Key: "lance", Refire: 1.5, Damage: 100, Pellets: 1, Range: 300, Start: 10, Pickup: 5, Max: 25, Color: "#7dff8a"},
 	WLongshot: {Name: "Longshot", Key: "longshot", Refire: 1.25, Damage: 90, Pellets: 1, Range: 400, Start: 8, Pickup: 5, Max: 20, Color: "#e8e4d8"},
