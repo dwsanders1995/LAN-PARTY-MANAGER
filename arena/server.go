@@ -64,6 +64,7 @@ type Player struct {
 	W          int
 	Alive      bool
 	diedAt     float64
+	unstickAt  float64
 	respawnAt  float64
 	Frags      int
 	Deaths     int
@@ -539,6 +540,15 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if !p.Alive && s.now() >= p.diedAt+s.cfg.Rules.RespawnDelay && !s.matchOver {
 			s.respawn(p)
 		}
+	case "unstick":
+		// Any player can respawn themselves from the Esc menu, for when
+		// they're stuck. It isn't a death, and works once every 10 seconds.
+		now := s.now()
+		if !p.Alive || s.matchOver || now < p.unstickAt {
+			return
+		}
+		p.unstickAt = now + unstickCooldown
+		s.respawn(p)
 	case "rules":
 		if p.c == nil || !p.c.host || m.Rules == nil {
 			return
@@ -723,6 +733,9 @@ func (s *Server) rebalanceBots() {
 	}
 }
 
+// unstickCooldown is how often a player can respawn from the Esc menu.
+const unstickCooldown = 10
+
 func (s *Server) resetMatch() {
 	now := s.now()
 	s.matchStart = now
@@ -873,7 +886,9 @@ func (s *Server) step(dt float64) {
 			continue
 		}
 		if p.Pos.Y < -20 || s.level.OutOfBounds(p.Pos) {
-			s.damage(p, nil, 999, -1, Vec{})
+			// Leaving the arena (past the walls or falling off) just puts
+			// the player back at a spawn point: no death, no frag lost.
+			s.respawn(p)
 			continue
 		}
 		if p.Fire && now >= p.nextFire && !s.matchOver {

@@ -265,3 +265,21 @@ func TestAimAssistNeedsHost(t *testing.T) {
 		t.Fatalf("strength %v", r.AssistStrength)
 	}
 }
+
+func TestRespawnFromMenu(t *testing.T) {
+	s := New(DefaultConfig())
+	s.resetMatch()
+	p := s.addPlayer("Stuck", nil)
+	p.c = &client{send: make(chan []byte, 256)}
+	s.respawn(p)
+	p.Frags = 4
+	seq := p.spawnSeq
+	s.handleMsg(p, &inMsg{T: "unstick"})
+	if p.spawnSeq != seq+1 || p.Deaths != 0 || p.Frags != 4 {
+		t.Fatalf("respawn: seq %d deaths %d frags %d", p.spawnSeq-seq, p.Deaths, p.Frags)
+	}
+	s.handleMsg(p, &inMsg{T: "unstick"})
+	if p.spawnSeq != seq+1 {
+		t.Fatal("respawned again inside the cooldown")
+	}
+}

@@ -1428,8 +1428,12 @@ document.addEventListener("pointerlockerror", () => {
   if (!split) setMenuMsg("Click the button again to capture the mouse.");
 });
 
+// menuBy is the player who opened the menu: the keyboard player, or the
+// controller player who pressed Start.
+let menuBy = null;
 function openMenu(on) {
   menuOpen = on && !ended;
+  if (menuOpen) menuBy = kbmLocal || primary();
   $("menu").hidden = !menuOpen;
   if (menuOpen) {
     $("play").textContent = anyConnected() ? "Resume" : $("play").textContent;
@@ -1597,7 +1601,7 @@ function readPad(L, pads, dt) {
   L.padPrev = down;
   if (pressed(9)) {
     if (startCancelledBind) { startCancelledBind = false; return out; } // that Start only cancelled a button change
-    openMenu(!menuOpen); if (menuOpen) menuPadOwner = p.index; return out;
+    openMenu(!menuOpen); if (menuOpen) { menuPadOwner = p.index; menuBy = L; } return out;
   }
   if (menuOpen || ended) return out;
   const me = L.me;
@@ -2012,6 +2016,17 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
 $("r-default").addEventListener("click", () => sendHost({
   t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5 },
 }));
+
+// Respawn: sends the player who opened the menu back to a spawn point,
+// for when they're stuck. The server allows it once every 10 seconds; it
+// isn't a death.
+$("respawn-btn").addEventListener("click", () => {
+  const L = menuBy && menuBy.connected ? menuBy : locals.find((x) => x.connected);
+  if (!L) return;
+  send(L, { t: "unstick" });
+  openMenu(false);
+  if (L === kbmLocal) requestLock();
+});
 
 // End game: host only, and a second press confirms
 let endArmedUntil = 0;

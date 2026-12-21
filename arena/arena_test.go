@@ -144,18 +144,24 @@ func TestOutOfBounds(t *testing.T) {
 	}
 }
 
-func TestOutOfBoundsPlayerDies(t *testing.T) {
+func TestOutOfBoundsPlayerRespawns(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Rules.Map = "foundry"
 	s := New(cfg)
 	p := s.addPlayer("tester", nil)
 	s.respawn(p)
-	p.Pos = Vec{0, 15, 33}
-	s.step(1.0 / tickRate)
-	if p.Alive {
-		t.Fatal("player outside the walls is still alive")
+	seq := p.spawnSeq
+	for _, pos := range []Vec{{0, 15, 33}, {0, -25, 0}} {
+		p.Pos = pos
+		s.step(1.0 / tickRate)
+		if !p.Alive || s.level.OutOfBounds(p.Pos) || p.Pos.Y < -20 {
+			t.Fatalf("player at %v wasn't put back in the arena", pos)
+		}
 	}
-	if p.Deaths != 1 || p.Frags != -1 {
-		t.Fatalf("deaths %d frags %d, want 1 and -1", p.Deaths, p.Frags)
+	if p.spawnSeq != seq+2 {
+		t.Fatalf("respawned %d times, want 2", p.spawnSeq-seq)
+	}
+	if p.Deaths != 0 || p.Frags != 0 {
+		t.Fatalf("deaths %d frags %d, want 0 and 0", p.Deaths, p.Frags)
 	}
 }
