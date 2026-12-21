@@ -105,7 +105,7 @@ func botsPlayAMatch(t *testing.T, key string) {
 		t.Logf("%-8s frags %3d deaths %3d pos %.1f %.1f %.1f", p.Name, p.Frags, p.Deaths, p.Pos.X, p.Pos.Y, p.Pos.Z)
 		total += p.Deaths
 	}
-	if total < 10 {
+	if total < 5 { // the arenas are big (v2.5.1), so fights take longer to find
 		t.Errorf("bots only died %d times in three minutes", total)
 	}
 }

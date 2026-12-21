@@ -203,16 +203,12 @@ func TestKillStreaks(t *testing.T) {
 	}
 	kill(victims[3])
 	kill(victims[4])
-	if s.now() >= a.boostUntil {
-		t.Fatal("no Overdrive after 5 kills")
+	if a.nukes != 1 {
+		t.Fatal("no Drone Nuke after 5 kills")
 	}
 	b := s.addPlayer("B", nil)
 	s.respawn(b)
 	b.Armor, b.shieldUntil = 0, 0
-	s.damage(b, a, 10, WBlaster, Vec{})
-	if b.HP != 80 {
-		t.Fatalf("Overdrive hit for %v, want 20", 100-b.HP)
-	}
 	for _, v := range victims[:2] { // two more to reach 7
 		s.respawn(v)
 		kill(v)
