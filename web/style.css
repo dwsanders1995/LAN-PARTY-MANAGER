@@ -312,3 +312,9 @@ select {
 #play-btn .i-pause, #play-btn.playing .i-play { display: none; }
 #play-btn.playing .i-pause { display: block; }
 .song-results li.results-head { background: none; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding-top: 8px; }
+
+/* Overcharge game modes under its row (host only) */
+.game .modes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.game .modes-label { font-size: 12px; opacity: 0.7; margin-right: 2px; }
+.game .mode { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
+.game .mode.on { background: var(--accent, #2fb6ff); color: #04121c; font-weight: 700; }

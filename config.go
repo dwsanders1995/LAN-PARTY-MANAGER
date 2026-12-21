@@ -264,6 +264,9 @@ func mergeGames(loaded []Game) []Game {
 		}
 		g.Kind = def.Kind
 		g.SetupHelp = def.SetupHelp
+		if def.Browser() {
+			g.Name = def.Name // built-in games keep their current name
+		}
 		if def.Steam != nil {
 			if g.Steam == nil {
 				g.Steam = def.Steam
@@ -294,7 +297,7 @@ func mergeGames(loaded []Game) []Game {
 // overchargeGame is Overcharge, the arena shooter built into the launcher
 // (see arena/).
 func overchargeGame() Game {
-	return Game{ID: "overcharge", Name: "Overcharge: Arena Free-for-all", Kind: "browser", JoinDelay: 2,
+	return Game{ID: "overcharge", Name: "Overcharge: Arena Shooter", Kind: "browser", JoinDelay: 2,
 		SetupHelp: "Built into the launcher. It runs in a browser window, so there is nothing to install."}
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -191,6 +192,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
+	mux.HandleFunc("POST /api/overchargemode", a.handleOverchargeMode)
 	mux.HandleFunc("POST /api/clearchat", a.handleClearChat)
 	mux.HandleFunc("POST /api/locate", a.handleLocate)
 	mux.HandleFunc("POST /api/gamefolder", a.handleGameFolder)
@@ -497,6 +499,39 @@ func (a *App) clearChat(by string) {
 		by = "The host"
 	}
 	a.addChat("* " + by + " cleared the chat")
+}
+
+// handleOverchargeMode lets the host pick Overcharge's game mode from the
+// lobby's game list. It's saved with the other Overcharge rules.
+func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
+	if a.nativeSession(w, r) == nil {
+		return
+	}
+	var req struct{ Mode string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if !a.isHost() {
+		apiError(w, "Only the host can change the game mode.")
+		return
+	}
+	if !slices.Contains(arena.Modes, req.Mode) {
+		apiError(w, "Unknown game mode.")
+		return
+	}
+	rules := a.arena.Rules()
+	rules.Mode = req.Mode
+	a.arena.SetRules(rules)
+	rules = a.arena.Rules()
+	a.mu.Lock()
+	a.cfg.OverchargeRules = &rules
+	cfg := a.cfg
+	a.mu.Unlock()
+	if a.saveCfg != nil {
+		a.saveCfg(cfg)
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // handleKick lets the host (the player at a launcher PC that did not join
@@ -815,6 +850,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"lastScan":    scan,
 	}
 	a.mu.Unlock()
+	if canHost {
+		state["overchargeMode"] = a.arena.Rules().Mode
+	}
 	state["board"] = a.boardRows(peers)
 	state["music"] = a.hostMusic(peers)
 	if canHost {

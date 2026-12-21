@@ -224,7 +224,7 @@ function render() {
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role)) {
+  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
     renderGames(s.games, native, s.inGame);
   }
 
@@ -315,7 +315,7 @@ function selectGame(id) {
   if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
     renderBoard(state);
   }
-  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role)) {
+  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
     renderGames(state.games, native, state.inGame);
   }
 }
@@ -452,7 +452,8 @@ function renderGames(games, native, inGame) {
     },
   },
     el("b", {}, g.name),
-    el("div", { class: "game-info" }, ...renderGameStatus(g, native))));
+    el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
+    g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
@@ -467,6 +468,20 @@ function renderGames(games, native, inGame) {
     : inGame ? "A game is running on this PC."
     : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";
+}
+
+// Overcharge's game modes: the host picks one before (or during) a match.
+const OVERCHARGE_MODES = [["ffa", "Free-for-all"], ["gungame", "Gun Game"], ["tdm", "Team Deathmatch"], ["ctf", "Capture the Flag"], ["zombies", "Zombies (co-op)"]];
+function renderModes(current) {
+  return el("div", { class: "modes", role: "radiogroup", "aria-label": "Overcharge game mode" },
+    el("span", { class: "modes-label" }, "Mode"),
+    ...OVERCHARGE_MODES.map(([key, name]) => el("button", {
+      type: "button",
+      class: "mode" + (key === current ? " on" : ""),
+      role: "radio",
+      "aria-checked": String(key === current),
+      onclick: (e) => { e.stopPropagation(); if (key !== current) act("/api/overchargemode", { mode: key }); },
+    }, name)));
 }
 
 async function act(path, body) {
