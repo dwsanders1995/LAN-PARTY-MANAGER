@@ -43,17 +43,18 @@ SCOREBOARD
 Overcharge winners are added automatically. For other games, the host picks
 the winner under Scoreboard and presses "Record win".
 
-MUSIC
------
-The host can share a Spotify playlist from the Music card, and everyone gets
-a player. For song requests (Spotify Premium), the host opens
-"Host: set up Spotify" and follows the three steps there. Players request
-songs, vote to skip, and see who requested what is playing.
+LOBBY LAYOUT
+------------
+The games are a list in the middle. The host's Start button stays at the
+top center of the window. Panels can be resized and minimized; press
+"Default view" at the top to put them all back.
 
-Players on other PCs hear whatever the host's Spotify app plays: the host's
-launcher streams Spotify's sound to them (Windows 10 version 2004 or later
-on the host PC; only Spotify's sound, not games or Discord). Each player
-has their own volume slider and Mute button. No Spotify login needed.
+OVERCHARGE
+----------
+Pick the arena in the Esc menu (host only): Starfall, platforms floating in
+space (falling off is death), or Foundry, a walled yard. Weapons: 1 Pulse
+Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster, 5 Lance,
+6 Ion Repeater.
 
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.
