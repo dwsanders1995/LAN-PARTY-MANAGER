@@ -156,16 +156,19 @@
       <label class="check"><input id="padinvert" type="checkbox"> Invert controller look</label>
       <button id="fullscreen" type="button">Toggle fullscreen</button>
     </details>
+    <details id="binds-box">
+      <summary>Controller buttons</summary>
+      <p class="hint">Pick Change, then press the controller button you want for it. Start (Menu / Options) always opens this menu.</p>
+      <div id="pad-binds" class="binds"></div>
+      <p id="pad-bind-msg" class="hint" role="status"></p>
+      <button id="pad-binds-reset" type="button">Reset controller buttons</button>
+    </details>
     <div class="keys">
       <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span><span><kbd>Shift</kbd> run</span>
       <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>6</kbd> / wheel weapons</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
     </div>
-    <div class="keys">
-      <span><kbd>Left stick</kbd> move (click to run)</span><span><kbd>Right stick</kbd> aim</span><span><kbd>RT</kbd>/<kbd>R2</kbd> fire</span>
-      <span><kbd>A</kbd>/<kbd>&#x2715;</kbd> jump</span><span><kbd>LB</kbd> <kbd>RB</kbd> / <kbd>Y</kbd> weapons</span>
-      <span><kbd>View</kbd> scores</span><span><kbd>Menu</kbd>/<kbd>Options</kbd> menu</span>
-    </div>
+    <div class="keys" id="pad-keys"></div>
     <p class="hint">Strafe-jump: hold a strafe key and turn the mouse the same way while hopping to build speed.</p>
   </div>
 </div>

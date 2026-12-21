@@ -122,3 +122,9 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .players-box ol { margin: 4px 0 8px; padding-left: 0; list-style: none; display: grid; gap: 3px; font-size: 14px; }
 .players-box li.waiting { color: #ffb36b; }
 .pad-focus { outline: 3px solid #4fd8ff !important; outline-offset: 2px; }
+
+.binds { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; align-items: center; margin: 8px 0; }
+.binds .bind-name { font-size: 14px; }
+.binds kbd { white-space: nowrap; }
+.binds button { padding: 4px 12px; }
+.binds button.listening { border-color: #ffb347; color: #ffb347; }

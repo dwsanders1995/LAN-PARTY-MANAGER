@@ -1394,6 +1394,29 @@ $("chatform").addEventListener("submit", (e) => {
 // Standard mapping: 0 A/Cross, 1 B/Circle, 2 X/Square, 3 Y/Triangle,
 // 4 LB/L1, 5 RB/R1, 6 LT/L2, 7 RT/R2, 8 View/Share, 9 Menu/Options,
 // 12-15 d-pad; axes 0,1 left stick, 2,3 right stick.
+// Controller buttons each action uses. Players can change them in the Esc
+// menu; Start (9) always opens the menu, so it can't be taken.
+const PAD_ACTIONS = [
+  { key: "jump", name: "Jump", def: [0] },
+  { key: "fire", name: "Fire", def: [7] },
+  { key: "run", name: "Run (stays on until you stop)", def: [10] },
+  { key: "next", name: "Next weapon", def: [5, 3, 15] },
+  { key: "prev", name: "Previous weapon", def: [4, 2, 14] },
+  { key: "lance", name: "Lance", def: [12] },
+  { key: "launcher", name: "Havoc Launcher", def: [13] },
+  { key: "scores", name: "Scores (hold)", def: [8] },
+];
+const PAD_BUTTONS = ["A / \u2715", "B / \u25cb", "X / \u25a1", "Y / \u25b3", "LB / L1", "RB / R1", "LT / L2", "RT / R2",
+  "View / Share", "Menu / Options", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Guide / PS"];
+const padButtonName = (i) => PAD_BUTTONS[i] || `Button ${i + 1}`;
+function padBinds() {
+  const saved = settings.padBinds || {};
+  const out = {};
+  for (const a of PAD_ACTIONS) out[a.key] = Array.isArray(saved[a.key]) ? saved[a.key].filter((b) => Number.isInteger(b) && b !== 9) : a.def.slice();
+  return out;
+}
+let binds = padBinds();
+
 function allPads() {
   return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((p) => p && p.connected);
 }
@@ -1435,7 +1458,10 @@ function readPad(L, pads, dt) {
   const prev = L.padPrev;
   const pressed = (i) => down[i] && !prev[i];
   L.padPrev = down;
-  if (pressed(9)) { openMenu(!menuOpen); if (menuOpen) menuPadOwner = p.index; return out; }
+  if (pressed(9)) {
+    if (startCancelledBind) { startCancelledBind = false; return out; } // that Start only cancelled a button change
+    openMenu(!menuOpen); if (menuOpen) menuPadOwner = p.index; return out;
+  }
   if (menuOpen || ended) return out;
   const me = L.me;
   const lx = deadzone(p.axes[0] || 0), ly = deadzone(p.axes[1] || 0);
@@ -1446,20 +1472,22 @@ function readPad(L, pads, dt) {
   me.pitch -= Math.sign(ry) * ry * ry * rate * 0.7 * dt * (settings.padInvert ? -1 : 1);
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
   out.mx = lx; out.mz = ly;
-  out.jump = down[0];
-  // click in the left stick to run; it stays on until you stop moving
-  if (pressed(10)) L.padRun = true;
+  const held = (k) => binds[k].some((i) => down[i]);
+  const hit = (k) => binds[k].some((i) => pressed(i));
+  out.jump = held("jump");
+  // the run button turns running on; it stays on until you stop moving
+  if (hit("run")) L.padRun = true;
   if (!lx && !ly) L.padRun = false;
   out.run = !!L.padRun;
   out.active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || down.some(Boolean);
-  L.padFire = down[7] || (p.buttons[7] && p.buttons[7].value > 0.3);
-  if (!me.alive && (pressed(0) || pressed(7))) send(L, { t: "respawn" });
-  if (pressed(5) || pressed(3) || pressed(15)) cycleWeapon(L, 1);
-  if (pressed(4) || pressed(2) || pressed(14)) cycleWeapon(L, -1);
-  if (pressed(12)) selectWeapon(L, 4);
-  if (pressed(13)) selectWeapon(L, 2);
-  const scores8 = down[8];
-  if (scores8 !== L.scoresHeld) { L.scoresHeld = scores8; showScores = locals.some((x) => x.scoresHeld); renderScoreboard(); }
+  L.padFire = binds.fire.some((i) => down[i] || (p.buttons[i] && p.buttons[i].value > 0.3));
+  if (!me.alive && (hit("jump") || hit("fire"))) send(L, { t: "respawn" });
+  if (hit("next")) cycleWeapon(L, 1);
+  if (hit("prev")) cycleWeapon(L, -1);
+  if (hit("lance")) selectWeapon(L, 4);
+  if (hit("launcher")) selectWeapon(L, 2);
+  const scoresHeld = held("scores");
+  if (scoresHeld !== L.scoresHeld) { L.scoresHeld = scoresHeld; showScores = locals.some((x) => x.scoresHeld); renderScoreboard(); }
   return out;
 }
 
@@ -1476,6 +1504,13 @@ function menuPads(pads) {
     const prev = menuPrev.get(p.index) || [];
     menuPrev.set(p.index, down);
     const pressed = (i) => down[i] && !prev[i];
+    if (bindWait) {
+      // waiting for the button to give an action: Start cancels
+      if (pressed(9)) { startCancelledBind = true; endBindWait("Not changed."); continue; }
+      const b = down.findIndex((d, i) => d && !prev[i] && i !== 9);
+      if (b >= 0) setBind(bindWait.key, b);
+      continue;
+    }
     if (pressed(0)) pressFocused();
     if (pressed(1) && anyConnected()) { openMenu(false); continue; }
     let dx = (down[15] ? 1 : 0) - (down[14] ? 1 : 0);
@@ -1556,6 +1591,75 @@ function renderPadStatus() {
   });
   $("players-list").replaceChildren(...rows);
 }
+
+// ---------- controller button settings ----------
+let bindWait = null; // { key, until } while waiting for a button
+let startCancelledBind = false;
+function renderBinds() {
+  const box = $("pad-binds");
+  box.replaceChildren();
+  for (const a of PAD_ACTIONS) {
+    const name = document.createElement("span");
+    name.className = "bind-name";
+    name.textContent = a.name;
+    const cur = document.createElement("span");
+    for (const b of binds[a.key]) { const k = document.createElement("kbd"); k.textContent = padButtonName(b); cur.append(k, " "); }
+    if (!binds[a.key].length) cur.textContent = "none";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const waiting = bindWait && bindWait.key === a.key;
+    btn.textContent = waiting ? "Press a button..." : "Change";
+    btn.classList.toggle("listening", !!waiting);
+    btn.addEventListener("click", () => {
+      if (bindWait && bindWait.key === a.key) { endBindWait("Not changed."); return; }
+      bindWait = { key: a.key, until: performance.now() + 8000 };
+      $("pad-bind-msg").textContent = `Press the controller button for ${a.name}. Start cancels.`;
+      renderBinds();
+    });
+    box.append(name, cur, btn);
+  }
+  renderPadKeys();
+}
+function endBindWait(msg) {
+  bindWait = null;
+  $("pad-bind-msg").textContent = msg || "";
+  renderBinds();
+}
+// setBind gives action key button b alone. Any other action that used b
+// takes this action's old buttons, so no action is left without one.
+function setBind(key, b) {
+  const old = binds[key];
+  for (const a of PAD_ACTIONS) {
+    if (a.key === key || !binds[a.key].includes(b)) continue;
+    binds[a.key] = binds[a.key].filter((x) => x !== b);
+    if (!binds[a.key].length) binds[a.key] = old.filter((x) => x !== b);
+  }
+  binds[key] = [b];
+  settings.padBinds = binds;
+  saveSettings();
+  const a = PAD_ACTIONS.find((x) => x.key === key);
+  endBindWait(`${a.name} is now ${padButtonName(b)}.`);
+}
+function renderPadKeys() {
+  const names = (k) => binds[k].map(padButtonName).join(" or ") || "none";
+  const line = [["Left stick", "move"], ["Right stick", "aim"], [names("fire"), "fire"], [names("jump"), "jump"],
+    [names("run"), "run"], [names("next"), "next weapon"], [names("prev"), "previous weapon"], [names("scores"), "scores"], ["Menu / Options", "menu"]];
+  $("pad-keys").replaceChildren(...line.map(([k, what]) => {
+    const s = document.createElement("span");
+    const kb = document.createElement("kbd");
+    kb.textContent = k;
+    s.append(kb, " " + what);
+    return s;
+  }));
+}
+$("pad-binds-reset").addEventListener("click", () => {
+  binds = Object.fromEntries(PAD_ACTIONS.map((a) => [a.key, a.def.slice()]));
+  delete settings.padBinds;
+  saveSettings();
+  endBindWait("Controller buttons are back to normal.");
+});
+setInterval(() => { if (bindWait && performance.now() > bindWait.until) endBindWait("Not changed: no button was pressed."); }, 500);
+renderBinds();
 
 // ---------- menu ----------
 function bindRange(id, key, fmt, apply) {
