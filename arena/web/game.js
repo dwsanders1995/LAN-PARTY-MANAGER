@@ -704,7 +704,23 @@ function avatar(id) {
   aura.scale.y = 1.25;
   aura.visible = false;
   g.add(aura);
-  a = { group: g, arm, gun: null, gunIdx: -1, legs, label, crown, aura, walk: 0, last: new THREE.Vector3(), alive: true, info, firing: false, beam: null };
+  // health bar over the head: green up to 100, blue for Overcharge Health
+  const barY = hatTop + 0.5;
+  const barBg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x000000, transparent: true, opacity: 0.75, depthWrite: false }));
+  barBg.scale.set(1.04, 0.13, 1);
+  barBg.position.y = barY;
+  const barFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x4cff7a, depthWrite: false }));
+  barFill.center.set(0, 0.5);
+  barFill.scale.set(1, 0.09, 1);
+  barFill.position.set(0, barY, 0);
+  const barOver = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x5ab8ff, depthWrite: false }));
+  barOver.center.set(0, 0.5);
+  barOver.scale.set(0.001, 0.09, 1);
+  barOver.position.set(0, barY, 0);
+  barBg.renderOrder = 1; barFill.renderOrder = 2; barOver.renderOrder = 3;
+  g.add(barBg, barFill, barOver);
+  label.position.y = Math.max(label.position.y, barY + 0.25);
+  a = { group: g, arm, gun: null, gunIdx: -1, legs, label, crown, aura, bar: [barBg, barFill, barOver], hp: -1, walk: 0, last: new THREE.Vector3(), alive: true, info, firing: false, beam: null };
   avatars.set(id, a);
   return a;
 }
@@ -1940,6 +1956,26 @@ function assistTarget(L) {
   return best;
 }
 
+// setHealthBar shows hp over a player's head (hidden when hp < 0).
+function setHealthBar(av, hp) {
+  if (hp === av.hp) return;
+  av.hp = hp;
+  const [bg, fill, over] = av.bar;
+  const show = hp >= 0 && hp !== undefined;
+  bg.visible = fill.visible = over.visible = show;
+  if (!show) return;
+  const base = Math.max(0, Math.min(100, hp)) / 100;
+  // sprites face the camera, so the bar is left-aligned by moving each
+  // sprite's anchor: its left edge stays half a unit left of the middle
+  fill.scale.x = Math.max(0.001, base);
+  fill.center.x = 0.5 / fill.scale.x;
+  fill.material.color.setHex(base > 0.6 ? 0x4cff7a : base > 0.3 ? 0xffd34c : 0xff4c3a);
+  const extra = Math.max(0, Math.min(100, hp - 100)) / 100;
+  over.visible = extra > 0;
+  over.scale.x = Math.max(0.001, extra);
+  over.center.x = 0.5 / over.scale.x;
+}
+
 // isFoe says whether player id is an enemy of local player L (teammates and,
 // in zombies, other survivors aren't).
 function isFoe(L, id) {
@@ -2334,6 +2370,7 @@ function interpPlayers(rt) {
     av.group.visible = alive;
     av.crown.visible = alive && pb.i === leaderId;
     av.aura.visible = alive && (!!pb.o || !!pb.s);
+    setHealthBar(av, alive && !L ? pb.h : -1);
     if (av.aura.visible) av.aura.material.color.setHex(pb.o ? 0xff3a2a : 0x5fd8ff); // red Overdrive, blue spawn protection
     if (!alive) { if (av.beam) av.beam.visible = false; continue; }
     if (L) {

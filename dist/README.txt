@@ -62,6 +62,7 @@ Game modes (host, Esc menu): Free-for-all, Gun Game, Team Deathmatch,
 Capture the Flag and Zombies (co-op waves). Everyone has a knife (8) and
 grenades (9); the host sets grenade damage. 5 kills in a row gives a Drone
 Nuke: aim at a player and press N (D-pad up on a controller).
+Health bars over every player's head.
 Spawn protection: 2 seconds by default, the host can change it.
 Character (Esc menu): pick a color, one of six bodies and one of five hats.
 Respawn in the Esc menu if you're stuck; leaving the arena respawns you

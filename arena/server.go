@@ -1118,10 +1118,11 @@ func (s *Server) sendSnapshots(now float64) {
 		F bool       `json:"f,omitempty"`
 		O bool       `json:"o,omitempty"` // Overdrive
 		S bool       `json:"s,omitempty"` // spawn protection
+		H int        `json:"h"`           // health, for the bar over their head
 	}
 	players := make([]ps, 0, len(s.players))
 	for _, p := range s.players {
-		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil})
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil, int(math.Ceil(math.Max(0, p.HP)))})
 	}
 	type pj struct {
 		I int        `json:"i"`
