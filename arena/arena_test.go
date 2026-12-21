@@ -91,6 +91,7 @@ func botsPlayAMatch(t *testing.T, key string) {
 		for _, p := range s.players {
 			if p.Alive && p.Pos.Y < -3 && !falling[p] {
 				falls++
+				t.Logf("fall: %s at %.1f %.1f %.1f vel %.1f %.1f %.1f hp %.0f", p.Name, p.Pos.X, p.Pos.Y, p.Pos.Z, p.Vel.X, p.Vel.Y, p.Vel.Z, p.HP)
 			}
 			falling[p] = p.Alive && p.Pos.Y < -3
 		}

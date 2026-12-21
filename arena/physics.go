@@ -254,9 +254,9 @@ func (L *Level) safeAhead(pos, dir Vec, jump bool, maxDrop float64) bool {
 	if dir.X == 0 && dir.Z == 0 {
 		return true
 	}
-	dists := []float64{0.8, 1.6}
+	dists := []float64{0.8, 1.6, 2.4}
 	if jump {
-		dists = append(dists, 3, 4.5)
+		dists = append(dists, 3.2, 4.5, 6, 7.5)
 	}
 	for _, d := range dists {
 		x, z := pos.X+dir.X*d, pos.Z+dir.Z*d

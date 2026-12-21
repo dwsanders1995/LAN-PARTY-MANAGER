@@ -286,6 +286,13 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			wish = Vec{}
 		}
 	}
+	// and brake when already sliding toward open space
+	if flat := (Vec{p.Vel.X, 0, p.Vel.Z}); p.OnGround && flat.Len() > 1 {
+		if v := flat.Norm(); !s.level.safeAhead(p.Pos, v, false, 1e6) && wish.Dot(v) >= 0 {
+			wish = v.Mul(-1)
+			b.jump = false
+		}
+	}
 
 	body := &p.Body
 	s.level.Walk(body, wish, b.jump, dt)
