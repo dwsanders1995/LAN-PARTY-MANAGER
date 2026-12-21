@@ -42,6 +42,10 @@ type Rules struct {
 	// Mode is the game mode: "ffa" (free-for-all), "gungame", "tdm" (team
 	// deathmatch), "ctf" (capture the flag) or "zombies" (co-op waves).
 	Mode string `json:"mode"`
+	// FallNoPenalty stops falling off the map from costing a frag. It's
+	// false by default, so falling off costs a frag unless the host turns
+	// the penalty off.
+	FallNoPenalty bool `json:"fallNoPenalty"`
 	// GrenadeDamage scales grenade damage (0 means normal).
 	GrenadeDamage float64 `json:"grenadeDamage"`
 	// AssistStrength is how strongly aim assist helps the controller players

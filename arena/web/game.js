@@ -2201,6 +2201,7 @@ function setRulesUI(r) {
   setSelectNear("r-respawn", r.respawnDelay);
   setSelectNear("r-shield", r.spawnShield || 2);
   $("r-mode").value = r.mode || "ffa";
+  $("r-fall").checked = !r.fallNoPenalty;
   setSelectNear("r-grenade", r.grenadeDamage || 1);
   setSelectNear("r-health", r.startHealth);
   setSelectNear("r-armor", r.startArmor);
@@ -2228,6 +2229,7 @@ function collectRules() {
     respawnDelay: +$("r-respawn").value,
     spawnShield: +$("r-shield").value,
     mode: $("r-mode").value,
+    fallNoPenalty: !$("r-fall").checked,
     grenadeDamage: +$("r-grenade").value,
     startHealth: +$("r-health").value,
     startArmor: +$("r-armor").value,
@@ -2245,7 +2247,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, mode: "ffa", grenadeDamage: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, mode: "ffa", fallNoPenalty: false, grenadeDamage: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
 }));
 
 // Character: color, hat and body for the player who opened the menu.

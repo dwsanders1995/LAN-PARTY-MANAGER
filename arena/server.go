@@ -1693,7 +1693,7 @@ func modeName(m string) string {
 // Gun Game, where frags are weapon levels) and respawn right away, without
 // a death or a death screen.
 func (s *Server) fellOff(p *Player) {
-	if !s.matchOver && !p.zombie && s.mode() != "gungame" {
+	if !s.matchOver && !p.zombie && s.mode() != "gungame" && !s.cfg.Rules.FallNoPenalty {
 		p.Frags--
 		s.scoreDirty = true
 		if p.c != nil {

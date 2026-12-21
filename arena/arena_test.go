@@ -164,4 +164,10 @@ func TestOutOfBoundsPlayerRespawns(t *testing.T) {
 	if p.Deaths != 0 || p.Frags != -1 {
 		t.Fatalf("deaths %d frags %d, want 0 and -1 (falling off costs a frag, the walls don't)", p.Deaths, p.Frags)
 	}
+	s.cfg.Rules.FallNoPenalty = true
+	p.Pos = Vec{0, -25, 0}
+	s.step(1.0 / tickRate)
+	if p.Frags != -1 {
+		t.Fatalf("frags %d after a fall with the penalty off, want -1", p.Frags)
+	}
 }
