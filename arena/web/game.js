@@ -971,8 +971,11 @@ function onMessage(L, m) {
       $("host-box").hidden = !isHost;
       setBotsSelect(m.bots);
       if (m.rules) setRulesUI(m.rules);
+      if (m.maps) arenas = m.maps;
+      if (m.votes) votes = m.votes;
       $("limit").textContent = fragLimit;
       if (!level || level.name !== m.level.name) { level = m.level; buildLevel(); }
+      renderVotes();
       if (shared || timeOffset === null) timeOffset = m.time - now();
       if (shared) snaps.length = 0;
       buildWeaponBar(L);
@@ -1025,9 +1028,10 @@ function onMessage(L, m) {
     case "score": if (shared) onScores(m); break;
     case "chat": if (shared) addChat(m.n, m.text); break;
     case "bots": if (shared) setBotsSelect(m.n); break;
-    case "rules": if (shared) setRulesUI(m.rules); break;
+    case "rules": if (shared) { setRulesUI(m.rules); renderVotes(); } break;
+    case "votes": if (shared) { votes = m.v; renderVotes(); } break;
     case "level":
-      if (shared) { level = m.level; buildLevel(); snaps.length = 0; itemState = ""; }
+      if (shared) { level = m.level; buildLevel(); snaps.length = 0; itemState = ""; myVote = ""; renderVotes(); }
       break;
     case "match":
       if (!shared) break;
@@ -1590,6 +1594,31 @@ function renderPadStatus() {
     return li;
   });
   $("players-list").replaceChildren(...rows);
+}
+
+// ---------- arena vote ----------
+let arenas = [];   // [{key, name}] from the server
+let votes = {};    // arena key -> votes for the next match
+let myVote = "";   // this PC's vote ("" for none)
+function renderVotes() {
+  $("vote-box").hidden = !arenas.length;
+  $("vote-row").replaceChildren(...arenas.map((a) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.classList.toggle("mine", myVote === a.key);
+    const n = votes[a.key] || 0;
+    const title = document.createElement("b");
+    title.textContent = a.name;
+    const sub = document.createElement("small");
+    sub.textContent = `${n} vote${n === 1 ? "" : "s"}${level && level.key === a.key ? " · playing now" : ""}${myVote === a.key ? " · your vote" : ""}`;
+    b.append(title, sub);
+    b.addEventListener("click", () => {
+      myVote = myVote === a.key ? "" : a.key; // pick again to take the vote back
+      for (const L of locals) if (L.connected) send(L, { t: "vote", map: myVote });
+      renderVotes();
+    });
+    return b;
+  }));
 }
 
 // ---------- controller button settings ----------

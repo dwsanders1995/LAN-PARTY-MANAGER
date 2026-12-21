@@ -123,3 +123,52 @@ func TestIonRepeaterHits(t *testing.T) {
 		t.Fatalf("B has %v HP after an ion bolt", b.HP)
 	}
 }
+
+func TestArenaVote(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MinPlayers = 0
+	s := New(cfg)
+	s.running = true
+	s.resetMatch()
+	mk := func(name string) *Player {
+		p := s.addPlayer(name, nil)
+		p.c = &client{send: make(chan []byte, 256)}
+		s.respawn(p)
+		return p
+	}
+	a, b, c := mk("A"), mk("B"), mk("C")
+	s.handleMsg(a, &inMsg{T: "vote", Map: "foundry"})
+	s.handleMsg(b, &inMsg{T: "vote", Map: "foundry"})
+	s.handleMsg(c, &inMsg{T: "vote", Map: "bogus"})
+	if v := s.votes(); v["foundry"] != 2 || v["starfall"] != 0 {
+		t.Fatalf("votes %v", v)
+	}
+	if s.level.Key != "starfall" {
+		t.Fatal("a vote changed the arena mid-match")
+	}
+	s.endMatch()
+	s.restartAt = s.now()
+	s.step(1.0 / tickRate)
+	if s.level.Key != "foundry" || s.cfg.Rules.Map != "foundry" || s.matchOver {
+		t.Fatalf("after the match the arena is %s (rules %s, over %v)", s.level.Key, s.cfg.Rules.Map, s.matchOver)
+	}
+	if v := s.votes(); v["foundry"] != 0 {
+		t.Fatalf("votes weren't used up: %v", v)
+	}
+	// the host overrides: votes are cleared and the pick stays next match
+	s.handleMsg(c, &inMsg{T: "vote", Map: "starfall"})
+	r := s.cfg.Rules
+	r.Map = "foundry"
+	s.setRules(r)
+	r.Map = "starfall"
+	s.setRules(r)
+	if v := s.votes(); v["starfall"] != 0 {
+		t.Fatalf("host's pick didn't clear votes: %v", v)
+	}
+	s.endMatch()
+	s.restartAt = s.now()
+	s.step(1.0 / tickRate)
+	if s.level.Key != "starfall" {
+		t.Fatalf("host's pick was undone: %s", s.level.Key)
+	}
+}

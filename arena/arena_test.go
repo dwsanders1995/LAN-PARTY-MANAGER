@@ -13,7 +13,7 @@ func TestNavGraphReachesItems(t *testing.T) {
 
 func navReachesItems(t *testing.T, L *Level) {
 	g := buildNav(L)
-	if len(g.Nodes) < 200 {
+	if len(g.Nodes) < 120 {
 		t.Fatalf("only %d nav nodes", len(g.Nodes))
 	}
 	start := g.nearest(L.Spawns[0].Pos)

@@ -3,12 +3,28 @@ package arena
 import "math"
 
 // LevelKeys lists the arenas the host can pick, default first.
-var LevelKeys = []string{"starfall", "foundry"}
+var LevelKeys = []string{"starfall", "foundry", "dustworks", "topside", "concourse"}
+
+// arenaList names the arenas for the client's vote buttons.
+func arenaList() []map[string]string {
+	var out []map[string]string
+	for _, k := range LevelKeys {
+		out = append(out, map[string]string{"key": k, "name": NewLevel(k).Name})
+	}
+	return out
+}
 
 // NewLevel builds the arena with the given key, or the default one.
 func NewLevel(key string) *Level {
-	if key == "foundry" {
+	switch key {
+	case "foundry":
 		return Foundry()
+	case "dustworks":
+		return Dustworks()
+	case "topside":
+		return Topside()
+	case "concourse":
+		return Concourse()
 	}
 	return Starfall()
 }

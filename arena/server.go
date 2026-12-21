@@ -72,6 +72,7 @@ type Player struct {
 	arcUntil  float64
 	viewTime  float64
 	spawnSeq  int
+	vote      string // arena this player wants next, "" for none
 	hist      [histLen]histEntry
 	histN     int
 }
@@ -185,6 +186,7 @@ func (s *Server) SetRules(r Rules) {
 func (s *Server) setRules(r Rules) {
 	s.cfg.Rules = r.clean()
 	if s.level.Key != s.cfg.Rules.Map {
+		s.clearVotes()
 		s.loadLevel()
 		s.broadcast(map[string]any{"t": "level", "level": s.level})
 		if s.running {
@@ -367,6 +369,7 @@ type inMsg struct {
 	SN    int        `json:"sn"`
 	N     int        `json:"n"`
 	Rules *Rules     `json:"rules"`
+	Map   string     `json:"map"`
 }
 
 func cleanName(n string) string {
@@ -449,6 +452,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if s.clients[c] {
 		delete(s.clients, c)
 		delete(s.players, p.ID)
+		if p.vote != "" {
+			s.broadcastVotes()
+		}
 		if len(s.clients) == 0 {
 			s.lastHuman = time.Now()
 		}
@@ -549,6 +555,15 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			n := s.cfg.MinPlayers
 			go fn(n)
 		}
+	case "vote":
+		if p.c == nil || (m.Map != "" && !contains(LevelKeys, m.Map)) || p.vote == m.Map {
+			return
+		}
+		p.vote = m.Map
+		s.broadcastVotes()
+		if m.Map != "" {
+			s.broadcastChat("", p.Name+" voted for "+NewLevel(m.Map).Name+" next")
+		}
 	case "chat":
 		t := strings.TrimSpace(m.Text)
 		if r := []rune(t); len(r) > 120 {
@@ -560,8 +575,58 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 	}
 }
 
+// votes counts the players' votes for the next arena.
+func (s *Server) votes() map[string]int {
+	v := map[string]int{}
+	for _, k := range LevelKeys {
+		v[k] = 0
+	}
+	for _, p := range s.players {
+		if p.vote != "" {
+			v[p.vote]++
+		}
+	}
+	return v
+}
+
+func (s *Server) broadcastVotes() {
+	s.broadcast(map[string]any{"t": "votes", "v": s.votes()})
+}
+
+func (s *Server) clearVotes() {
+	for _, p := range s.players {
+		p.vote = ""
+	}
+	s.broadcastVotes()
+}
+
+// applyVote switches to the arena with the most votes when a new match
+// starts. A tie keeps the current arena. The votes are then used up, so a
+// host who picks an arena keeps it until players vote again.
+func (s *Server) applyVote() bool {
+	v := s.votes()
+	best, n := s.level.Key, v[s.level.Key]
+	for _, k := range LevelKeys {
+		if v[k] > n {
+			best, n = k, v[k]
+		}
+	}
+	if best == s.level.Key {
+		return false
+	}
+	r := s.cfg.Rules
+	r.Map = best
+	s.setRules(r)
+	s.broadcastChat("", "The vote picked "+s.level.Name)
+	if fn := s.OnRulesChange; fn != nil {
+		go fn(s.cfg.Rules)
+	}
+	return true
+}
+
 func (s *Server) welcome(p *Player) map[string]any {
 	return map[string]any{
+		"votes": s.votes(), "maps": arenaList(),
 		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
 		"phys": Physics(), "time": s.now(), "fragLimit": s.cfg.FragLimit,
 		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers, "rules": s.cfg.Rules,
@@ -735,8 +800,10 @@ func (s *Server) step(dt float64) {
 	now := s.now()
 
 	if s.matchOver && now >= s.restartAt {
-		s.resetMatch()
-		s.broadcast(map[string]any{"t": "match", "k": "start"})
+		if !s.applyVote() { // switching arenas restarts the match itself
+			s.resetMatch()
+			s.broadcast(map[string]any{"t": "match", "k": "start"})
+		}
 	}
 
 	for _, p := range s.players {

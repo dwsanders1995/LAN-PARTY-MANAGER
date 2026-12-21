@@ -128,3 +128,11 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .binds kbd { white-space: nowrap; }
 .binds button { padding: 4px 12px; }
 .binds button.listening { border-color: #ffb347; color: #ffb347; }
+
+.vote-box { margin: 12px 0 0; display: grid; gap: 6px; }
+.vote-box > span { font-size: 14px; color: #9fb4cc; }
+.vote-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.vote-row button { flex: 1 1 120px; display: grid; gap: 2px; text-align: center; }
+.vote-row button small { color: #789; font-size: 11px; }
+.vote-row button.mine { border-color: #4fd8ff; background: #123a52; }
+.vote-box .hint { margin: 0; }

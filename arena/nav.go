@@ -92,7 +92,9 @@ func walkable(L *Level, a, b Vec) bool {
 		if h < -1e8 {
 			return false
 		}
-		if L.blocked(Vec{x, h + 0.01, z}) {
+		// test the room a step higher, as a player's front edge is
+		// already over the next stair here and steps up onto it
+		if L.blocked(Vec{x, h + StepHeight + 0.01, z}) {
 			return false
 		}
 		y = h
