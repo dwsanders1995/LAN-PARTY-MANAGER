@@ -145,35 +145,6 @@ function resize() {
 window.addEventListener("resize", resize);
 resize();
 
-scene.add(new THREE.HemisphereLight(0xa8c8ff, 0x302820, 1.6));
-scene.add(new THREE.AmbientLight(0x404858, 1.0));
-const sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
-sun.position.set(18, 40, 12);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 1, far: 100 });
-sun.shadow.bias = -0.0005;
-scene.add(sun);
-
-// night sky: a gradient dome with stars, drawn once
-{
-  const c = document.createElement("canvas");
-  c.width = 1024; c.height = 512;
-  const g = c.getContext("2d");
-  const grad = g.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, "#020309"); grad.addColorStop(0.35, "#0a1030"); grad.addColorStop(0.5, "#2a1440"); grad.addColorStop(0.52, "#120a1c"); grad.addColorStop(1, "#05060a");
-  g.fillStyle = grad; g.fillRect(0, 0, 1024, 512);
-  for (let i = 0; i < 900; i++) {
-    const y = Math.random() * 250;
-    g.fillStyle = `rgba(255,255,255,${Math.random() * 0.8 * (1 - y / 260)})`;
-    g.fillRect(Math.random() * 1024, y, Math.random() < 0.1 ? 2 : 1, 1);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false }));
-  scene.add(dome);
-}
-
 // a few pooled flash lights, so the light count (and the shaders) never change
 const flashes = [];
 for (let i = 0; i < 4; i++) {
@@ -198,57 +169,209 @@ function canvasTex(size, draw) {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.magFilter = THREE.NearestFilter; // chunky texels up close
+  t.anisotropy = 4;
   return t;
 }
-function speckle(g, s, base, amount) {
+// grime splotches, scratches and per-pixel noise: the gritty part
+function grime(g, s, base, seed, amount = 1) {
+  const rnd = seeded(seed);
   g.fillStyle = base; g.fillRect(0, 0, s, s);
-  for (let i = 0; i < s * s / 30; i++) {
-    const v = Math.random() * amount;
-    g.fillStyle = `rgba(255,255,255,${v})`;
-    g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+  for (let i = 0; i < s * s / 4; i++) {
+    const v = rnd();
+    g.fillStyle = v < 0.5 ? `rgba(0,0,0,${(0.5 - v) * 0.35 * amount})` : `rgba(255,255,255,${(v - 0.5) * 0.12 * amount})`;
+    g.fillRect(Math.floor(rnd() * s), Math.floor(rnd() * s), 1, 1);
+  }
+  for (let i = 0; i < 10; i++) {
+    const x = rnd() * s, y = rnd() * s, r = 4 + rnd() * s / 5;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(30,18,8,${0.35 * amount})`); gr.addColorStop(1, "rgba(30,18,8,0)");
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 6; i++) {
+    g.strokeStyle = `rgba(255,255,255,${0.07 * amount})`; g.lineWidth = 1;
+    g.beginPath(); const x = rnd() * s, y = rnd() * s; g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * s / 3, y + (rnd() - 0.5) * s / 3); g.stroke();
   }
 }
+function rivets(g, pts, col) { g.fillStyle = col; for (const [x, y] of pts) g.fillRect(x - 1, y - 1, 3, 3); }
+function panel(g, x, y, w, h, light, dark) {
+  g.fillStyle = dark; g.fillRect(x, y + h - 2, w, 2); g.fillRect(x + w - 2, y, 2, h);
+  g.fillStyle = light; g.fillRect(x, y, w, 1); g.fillRect(x, y, 1, h);
+}
+function texSet(p, seed) {
+  return {
+    floor: canvasTex(128, (g, s) => {
+      grime(g, s, p.floor, seed + 1);
+      for (let y = 0; y < s; y += 32) for (let x = 0; x < s; x += 32) panel(g, x, y, 32, 32, p.light, p.dark);
+      g.fillStyle = p.dark; g.fillRect(s / 2 - 10, s / 2 - 10, 20, 20);
+      for (let i = 0; i < 4; i++) { g.fillStyle = p.light; g.fillRect(s / 2 - 8, s / 2 - 7 + i * 4, 16, 1); }
+    }),
+    wall: canvasTex(128, (g, s) => {
+      grime(g, s, p.wall, seed + 2, 1.3);
+      for (let y = 0; y < s; y += 16) { const off = (y / 16) % 2 ? 16 : 0; for (let x = -off; x < s; x += 32) panel(g, x, y, 32, 16, p.light, p.dark); }
+      g.fillStyle = p.accent; g.fillRect(0, s - 10, s, 3);
+    }),
+    metal: canvasTex(128, (g, s) => {
+      grime(g, s, p.metal, seed + 3);
+      panel(g, 2, 2, s / 2 - 4, s / 2 - 4, p.light, p.dark); panel(g, s / 2 + 2, s / 2 + 2, s / 2 - 4, s / 2 - 4, p.light, p.dark);
+      panel(g, s / 2 + 2, 2, s / 2 - 4, s / 2 - 4, p.light, p.dark); panel(g, 2, s / 2 + 2, s / 2 - 4, s / 2 - 4, p.light, p.dark);
+      rivets(g, [[8, 8], [s - 8, 8], [8, s - 8], [s - 8, s - 8], [s / 2, 8], [s / 2, s - 8], [8, s / 2], [s - 8, s / 2]], p.light);
+    }),
+    step: canvasTex(64, (g, s) => {
+      grime(g, s, p.metal, seed + 4);
+      for (let x = -s; x < s * 2; x += 16) {
+        g.fillStyle = p.hazard; g.beginPath();
+        g.moveTo(x, 0); g.lineTo(x + 8, 0); g.lineTo(x + 18, 10); g.lineTo(x + 10, 10); g.fill();
+      }
+      g.fillStyle = p.dark; g.fillRect(0, 10, s, 2);
+    }),
+    hull: canvasTex(128, (g, s) => {
+      grime(g, s, p.hull, seed + 5, 1.5);
+      for (let y = 0; y < s; y += 64) for (let x = 0; x < s; x += 64) panel(g, x, y, 64, 64, p.light, p.dark);
+      rivets(g, [[16, 32], [48, 32], [80, 32], [112, 32], [16, 96], [48, 96], [80, 96], [112, 96]], p.dark);
+    }),
+  };
+}
 const tex = {
-  floor: canvasTex(256, (g, s) => {
-    speckle(g, s, "#2c3444", 0.05);
-    g.strokeStyle = "#0c0f16"; g.lineWidth = 4; g.strokeRect(0, 0, s, s);
-    g.strokeStyle = "rgba(79,216,255,.18)"; g.lineWidth = 2; g.strokeRect(6, 6, s - 12, s - 12);
-    g.fillStyle = "#151a24"; g.fillRect(s / 2 - 20, s / 2 - 20, 40, 40);
-  }),
-  wall: canvasTex(256, (g, s) => {
-    speckle(g, s, "#343e54", 0.04);
-    g.fillStyle = "#1a2030";
-    for (let y = 0; y < s; y += 64) g.fillRect(0, y, s, 6);
-    g.fillStyle = "rgba(255,170,70,.25)"; g.fillRect(0, s - 12, s, 3);
-    g.fillStyle = "#2c3548"; g.fillRect(s / 2 - 3, 0, 6, s);
-  }),
-  metal: canvasTex(256, (g, s) => {
-    speckle(g, s, "#4c5568", 0.06);
-    g.strokeStyle = "#252b37"; g.lineWidth = 3;
-    g.strokeRect(2, 2, s / 2 - 4, s / 2 - 4); g.strokeRect(s / 2 + 2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
-    g.strokeRect(s / 2 + 2, 2, s / 2 - 4, s / 2 - 4); g.strokeRect(2, s / 2 + 2, s / 2 - 4, s / 2 - 4);
-    g.fillStyle = "#59627a";
-    for (const [x, y] of [[12, 12], [s - 12, 12], [12, s - 12], [s - 12, s - 12]]) { g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); }
-  }),
-  step: canvasTex(128, (g, s) => {
-    speckle(g, s, "#555e72", 0.06);
-    for (let x = -s; x < s * 2; x += 32) {
-      g.fillStyle = "#e0a530"; g.beginPath();
-      g.moveTo(x, 0); g.lineTo(x + 16, 0); g.lineTo(x + 16 + 20, 20); g.lineTo(x + 20, 20); g.fill();
-    }
-    g.fillStyle = "#1b1f28"; g.fillRect(0, 20, s, 4);
-  }),
+  foundry: texSet({ floor: "#4a3a2c", wall: "#5a4232", metal: "#5c5450", hull: "#3a302a", light: "rgba(255,220,180,.18)", dark: "rgba(0,0,0,.55)", accent: "rgba(255,120,40,.5)", hazard: "#c08a20" }, 100),
+  space: texSet({ floor: "#3a3e46", wall: "#40444e", metal: "#50545c", hull: "#2c2e34", light: "rgba(200,220,255,.16)", dark: "rgba(0,0,0,.6)", accent: "rgba(80,180,255,.45)", hazard: "#c8a028" }, 200),
 };
 const mats = {
-  floor: new THREE.MeshStandardMaterial({ map: tex.floor, roughness: 0.85, metalness: 0.2 }),
-  wall: new THREE.MeshStandardMaterial({ map: tex.wall, roughness: 0.9, metalness: 0.1 }),
-  metal: new THREE.MeshStandardMaterial({ map: tex.metal, roughness: 0.6, metalness: 0.5 }),
-  step: new THREE.MeshStandardMaterial({ map: tex.step, roughness: 0.6, metalness: 0.4 }),
+  floor: new THREE.MeshStandardMaterial({ map: tex.foundry.floor, roughness: 0.9, metalness: 0.15 }),
+  wall: new THREE.MeshStandardMaterial({ map: tex.foundry.wall, roughness: 0.95, metalness: 0.1 }),
+  metal: new THREE.MeshStandardMaterial({ map: tex.foundry.metal, roughness: 0.7, metalness: 0.4 }),
+  step: new THREE.MeshStandardMaterial({ map: tex.foundry.step, roughness: 0.7, metalness: 0.3 }),
+  hull: new THREE.MeshStandardMaterial({ map: tex.foundry.hull, roughness: 0.9, metalness: 0.3 }),
   trim: new THREE.MeshStandardMaterial({ color: 0x331a05, emissive: 0xff8a2a, emissiveIntensity: 1.4 }),
   glow: new THREE.MeshStandardMaterial({ color: 0x062430, emissive: 0x4fd8ff, emissiveIntensity: 1.6 }),
 };
-const texScale = { floor: 4, wall: 4, metal: 3, step: 1 };
+const texScale = { floor: 4, wall: 4, metal: 3, step: 1, hull: 5 };
+
+// ---------- look ----------
+// Each arena has a theme: lights, sky and wall textures. Textures are small
+// and drawn with nearest-pixel filtering, for a chunky 90s arena look.
+const hemi = new THREE.HemisphereLight(0xa8c8ff, 0x302820, 1.6);
+const ambient = new THREE.AmbientLight(0x404858, 1.0);
+scene.add(hemi, ambient);
+const sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
+sun.position.set(18, 40, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 110 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+const skyGroup = new THREE.Group();
+scene.add(skyGroup);
+const spinners = []; // drifting rocks around the space arena
+
+// a seeded random, so every PC draws the same sky and rocks
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+function skyTexture(theme) {
+  const c = document.createElement("canvas");
+  c.width = 2048; c.height = 1024;
+  const g = c.getContext("2d");
+  const rnd = seeded(theme === "space" ? 7 : 3);
+  if (theme === "space") {
+    g.fillStyle = "#010106"; g.fillRect(0, 0, 2048, 1024);
+    // nebula clouds
+    const blobs = [["#5a1a6e", 0.5], ["#1a3a8a", 0.45], ["#8a2a3a", 0.35], ["#1a6a7a", 0.3]];
+    for (let i = 0; i < 26; i++) {
+      const [col, a] = blobs[i % blobs.length];
+      const x = 300 + rnd() * 1100 + (i % 2) * 300, y = 250 + rnd() * 450, r = 90 + rnd() * 260;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, col); gr.addColorStop(1, "rgba(0,0,0,0)");
+      g.globalAlpha = a * (0.4 + rnd() * 0.6);
+      g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    g.globalAlpha = 1;
+    for (let i = 0; i < 5000; i++) {
+      const b = rnd();
+      g.fillStyle = `rgba(${200 + rnd() * 55},${200 + rnd() * 55},255,${b * b})`;
+      g.fillRect(rnd() * 2048, rnd() * 1024, b > 0.97 ? 2 : 1, b > 0.97 ? 2 : 1);
+    }
+  } else {
+    const grad = g.createLinearGradient(0, 0, 0, 1024);
+    grad.addColorStop(0, "#07040a"); grad.addColorStop(0.35, "#2a0e0a"); grad.addColorStop(0.5, "#6a2a12"); grad.addColorStop(0.53, "#1a0c08"); grad.addColorStop(1, "#050304");
+    g.fillStyle = grad; g.fillRect(0, 0, 2048, 1024);
+    for (let i = 0; i < 1200; i++) {
+      const y = rnd() * 480;
+      g.fillStyle = `rgba(255,220,200,${rnd() * 0.6 * (1 - y / 500)})`;
+      g.fillRect(rnd() * 2048, y, 1, 1);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function buildSky(theme) {
+  skyGroup.clear();
+  spinners.length = 0;
+  skyGroup.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24),
+    new THREE.MeshBasicMaterial({ map: skyTexture(theme), side: THREE.BackSide, fog: false, depthWrite: false })));
+  if (theme !== "space") return;
+  // a ringed planet and a hot star far away
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 32),
+    new THREE.MeshStandardMaterial({ map: canvasTex(128, (g, s) => {
+      const rnd = seeded(11);
+      for (let y = 0; y < s; y++) { const v = 0.5 + 0.5 * Math.sin(y * 0.31 + Math.sin(y * 0.07) * 3); g.fillStyle = `rgb(${120 + v * 80},${70 + v * 50},${50 + v * 30})`; g.fillRect(0, y, s, 1); }
+      for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(40,20,10,${rnd() * 0.3})`; g.fillRect(rnd() * s, rnd() * s, 6, 2); }
+    }), roughness: 1, fog: false }));
+  planet.position.set(-150, -40, -210);
+  skyGroup.add(planet);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(75, 110, 64),
+    new THREE.MeshBasicMaterial({ color: 0xd8b088, transparent: true, opacity: 0.35, side: THREE.DoubleSide, fog: false, depthWrite: false }));
+  ring.position.copy(planet.position);
+  ring.rotation.set(1.2, 0.3, 0.2);
+  skyGroup.add(ring);
+  const star = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff3d8, fog: false }));
+  star.position.set(160, 120, 150);
+  skyGroup.add(star);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(128, (g, s) => {
+    const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    gr.addColorStop(0, "rgba(255,240,210,1)"); gr.addColorStop(0.2, "rgba(255,200,140,.5)"); gr.addColorStop(1, "rgba(255,160,80,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  }), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  halo.scale.setScalar(90);
+  halo.position.copy(star.position);
+  skyGroup.add(halo);
+  // drifting rocks below and around the platforms
+  const rnd = seeded(5);
+  const rockMat = new THREE.MeshStandardMaterial({ map: tex.space.hull, color: 0x8a7a6a, roughness: 1, flatShading: true });
+  for (let i = 0; i < 40; i++) {
+    const r = 0.8 + rnd() * 3.5;
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
+    const a = rnd() * Math.PI * 2, d = 45 + rnd() * 70;
+    m.position.set(Math.cos(a) * d, -30 + rnd() * 50, Math.sin(a) * d);
+    m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+    skyGroup.add(m);
+    spinners.push({ m, rx: (rnd() - 0.5) * 0.3, ry: (rnd() - 0.5) * 0.3 });
+  }
+}
+
+const themes = {
+  foundry: { bg: 0x0a0605, fog: [0x0a0605, 45, 120], hemi: [0xffc8a0, 0x302018, 1.3], amb: [0x504038, 0.9], sun: [0xffd8b0, 2.4, [18, 40, 12]], lamp: 0xffb070, edge: 0xff8a2a },
+  space: { bg: 0x010106, fog: [0x020210, 70, 240], hemi: [0x9ab0ff, 0x1a1020, 1.1], amb: [0x30304a, 0.9], sun: [0xfff0d8, 3.0, [40, 50, 35]], lamp: 0x9fc0ff, edge: 0x4fd8ff },
+};
+let theme = themes.foundry;
+
+function applyTheme(name) {
+  theme = themes[name] || themes.foundry;
+  scene.background = new THREE.Color(theme.bg);
+  scene.fog = new THREE.Fog(...theme.fog);
+  hemi.color.set(theme.hemi[0]); hemi.groundColor.set(theme.hemi[1]); hemi.intensity = theme.hemi[2];
+  ambient.color.set(theme.amb[0]); ambient.intensity = theme.amb[1];
+  sun.color.set(theme.sun[0]); sun.intensity = theme.sun[1]; sun.position.set(...theme.sun[2]);
+  const set = tex[name] || tex.foundry;
+  for (const k of ["floor", "wall", "metal", "step", "hull"]) { mats[k].map = set[k]; mats[k].needsUpdate = true; }
+  mats.trim.emissive.set(name === "space" ? 0x3fa8ff : 0xff6a1a);
+  buildSky(name);
+}
 
 // boxGeometry builds a box whose UVs come from world coordinates, so the
 // textures tile at the same size on every block.
@@ -274,10 +397,11 @@ const padFx = [];
 const itemMeshes = [];
 
 function buildLevel() {
+  applyTheme(level.theme);
   levelGroup.clear();
   padFx.length = 0;
   itemMeshes.length = 0;
-  const edgeMat = new THREE.LineBasicMaterial({ color: 0x4fd8ff, transparent: true, opacity: 0.35 });
+  const edgeMat = new THREE.LineBasicMaterial({ color: theme.edge, transparent: true, opacity: 0.3 });
   for (const b of level.boxes) {
     const m = new THREE.Mesh(boxGeometry(b, texScale[b.mat] || 4), mats[b.mat] || mats.metal);
     m.castShadow = b.mat !== "floor";
@@ -289,10 +413,10 @@ function buildLevel() {
     }
   }
   for (const l of level.lights) {
-    const pl = new THREE.PointLight(0x9fd8ff, 45, 40, 1.6);
+    const pl = new THREE.PointLight(theme.lamp, 45, 40, 1.6);
     pl.position.set(l.X, l.Y, l.Z);
     levelGroup.add(pl);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0xcff4ff }));
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: theme.lamp }));
     bulb.position.copy(pl.position);
     levelGroup.add(bulb);
   }
@@ -381,6 +505,12 @@ function makeGun(idx) {
       add(new THREE.BoxGeometry(0.1, 0.12, 0.95), body, 0, 0, -0.15);
       add(new THREE.BoxGeometry(0.02, 0.2, 0.8), glow, 0, 0.06, -0.18);
       add(new THREE.BoxGeometry(0.14, 0.03, 0.6), glow, 0, -0.02, -0.25);
+      break;
+    case 5: // ion repeater: squat body with glowing rings round the barrel
+      add(new THREE.BoxGeometry(0.18, 0.16, 0.5), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.05, 0.06, 0.4, 10), body, 0, 0.02, -0.38, Math.PI / 2);
+      for (let i = 0; i < 3; i++) add(new THREE.TorusGeometry(0.075, 0.018, 6, 14), glow, 0, 0.02, -0.25 - i * 0.1);
+      add(new THREE.BoxGeometry(0.06, 0.06, 0.2), glow, 0, 0.11, 0.05);
       break;
   }
   return g;
@@ -620,13 +750,15 @@ function spawnFx(pos) {
 
 // ---------- projectiles ----------
 const projMeshes = new Map();
-function projMesh(id) {
+function projMesh(id, w) {
   let m = projMeshes.get(id);
   if (m) return m;
   m = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe0a0 }));
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff5a2f, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const ion = w === 5;
+  const core = new THREE.Mesh(new THREE.SphereGeometry(ion ? 0.1 : 0.14, 10, 8), new THREE.MeshBasicMaterial({ color: ion ? 0xd8e4ff : 0xffe0a0 }));
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(ion ? 0.28 : 0.35, 12, 8),
+    new THREE.MeshBasicMaterial({ color: ion ? 0x4f6bff : 0xff5a2f, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+  m.userData.ion = ion;
   m.add(core, glow);
   m.userData.lastTrail = 0;
   scene.add(m);
@@ -894,6 +1026,9 @@ function onMessage(L, m) {
     case "chat": if (shared) addChat(m.n, m.text); break;
     case "bots": if (shared) setBotsSelect(m.n); break;
     case "rules": if (shared) setRulesUI(m.rules); break;
+    case "level":
+      if (shared) { level = m.level; buildLevel(); snaps.length = 0; itemState = ""; }
+      break;
     case "match":
       if (!shared) break;
       if (m.k === "over") sfx.play("over");
@@ -927,7 +1062,10 @@ function onSnapshot(L, m, shared) {
 }
 
 function onFx(m) {
-  if (m.k === "boom") { explosion(m.a); sfx.play("boom", m.a, 1.2); return; }
+  if (m.k === "boom") {
+    if (m.w === 5) { sparks(m.a, "#8fa8ff", 8, 4, 0.3); flash(m.a, "#6b8cff", 8, 0.12, 5); sfx.play("pop", m.a, 0.8); return; }
+    explosion(m.a); sfx.play("boom", m.a, 1.2); return;
+  }
   if (m.k === "item") { sfx.play("respawnItem", m.a, 0.7); return; }
   if (m.k === "spawn") { spawnFx(m.a); const p = primary().me.pos; if (Math.hypot(m.a[0] - p.x, m.a[2] - p.z) > 1) sfx.play("spawn", m.a, 0.5); return; }
   if (m.k !== "shot") return;
@@ -1221,7 +1359,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (!locked || !kbmLocal) return;
   if (e.code === "KeyT" || e.code === "Enter") { e.preventDefault(); openChat(); return; }
-  if (/^Digit[1-5]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
+  if (/^Digit[1-6]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
   if (e.code === "Space") e.preventDefault();
   keys.add(e.code);
 });
@@ -1447,9 +1585,10 @@ function setBotsSelect(n) {
 $("bots").addEventListener("change", () => sendHost({ t: "bots", n: +$("bots").value }));
 
 // host match settings: weapons, respawn and health for everyone
-const weaponKeys = ["scatter", "havoc", "arc", "lance"];
+const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion"];
 function setRulesUI(r) {
   rules = r;
+  $("r-map").value = r.map || "starfall";
   $("r-start").value = r.startWeapons;
   for (const k of weaponKeys) $("r-w-" + k).checked = !(r.off || []).includes(k);
   setSelectNear("r-damage", r.damage);
@@ -1470,6 +1609,7 @@ function setSelectNear(id, v) {
 }
 function collectRules() {
   return {
+    map: $("r-map").value,
     startWeapons: $("r-start").value,
     off: weaponKeys.filter((k) => !$("r-w-" + k).checked),
     damage: +$("r-damage").value,
@@ -1488,7 +1628,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1 },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1 },
 }));
 
 // End game: host only, and a second press confirms
@@ -1711,9 +1851,16 @@ function frame() {
       const ahead = Math.min(0.1, serverNow() - last.tm);
       for (const pr of last.pr) {
         live.add(pr.i);
-        const m = projMesh(pr.i);
+        const m = projMesh(pr.i, pr.w);
         m.position.set(pr.p[0] + pr.v[0] * ahead, pr.p[1] + pr.v[1] * ahead, pr.p[2] + pr.v[2] * ahead);
-        if (t - m.userData.lastTrail > 0.02) {
+        if (m.userData.ion) {
+          if (t - m.userData.lastTrail > 0.03) {
+            m.userData.lastTrail = t;
+            const puff = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0x6b8cff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+            puff.position.copy(m.position);
+            addEffect(puff, 0.2, (tt) => { puff.scale.setScalar(1.5 - tt); puff.material.opacity = (1 - tt) * 0.7; });
+          }
+        } else if (t - m.userData.lastTrail > 0.02) {
           m.userData.lastTrail = t;
           const puff = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0xffa060, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
           puff.position.copy(m.position);
@@ -1722,6 +1869,8 @@ function frame() {
       }
     }
     for (const [id, m] of projMeshes) if (!live.has(id)) { scene.remove(m); projMeshes.delete(id); }
+
+    for (const sp of spinners) { sp.m.rotation.x += sp.rx * dt; sp.m.rotation.y += sp.ry * dt; }
 
     // items and pads
     itemMeshes.forEach((im) => {

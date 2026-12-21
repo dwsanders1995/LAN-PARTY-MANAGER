@@ -108,6 +108,14 @@ const recipes = {
     tone("sawtooth", 110 + Math.random() * 30, 90, 0.07, 0.16, d);
     noise("highpass", 3000, 5000, 1, 0.05, 0.12, d);
   },
+  ion(d) {
+    tone("sine", 1200, 380, 0.09, 0.2, d);
+    noise("bandpass", 2500, 900, 4, 0.07, 0.15, d);
+  },
+  pop(d) {
+    noise("bandpass", 1800, 400, 2, 0.15, 0.4, d);
+    tone("sine", 500, 120, 0.12, 0.2, d);
+  },
   lance(d) {
     tone("sine", 2600, 120, 0.55, 0.45, d);
     noise("bandpass", 5000, 400, 3, 0.5, 0.35, d);
