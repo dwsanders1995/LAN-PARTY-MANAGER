@@ -293,6 +293,7 @@ select {
 .copy-line button { flex: none; }
 
 .transport { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 8px; }
+.listen-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .icon-btn { width: 38px; height: 38px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; }
 .icon-btn.big { width: 46px; height: 46px; background: var(--accent); border-color: var(--accent); color: #fff; }
 .icon-btn svg { width: 18px; height: 18px; fill: currentColor; }

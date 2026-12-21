@@ -73,7 +73,8 @@ type App struct {
 	music       *music        // Spotify playlist and song requests, kept by the host
 
 	saveCfg func(Config) error
-	onQuit  func() // called when this PC's player leaves the lobby
+	onQuit  func()   // called when this PC's player leaves the lobby
+	audio   audioHub // the host's Spotify sound, streamed to players
 }
 
 func NewApp(cfg Config, lobby *Lobby, port int) *App {
@@ -202,6 +203,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/music/search", a.handleMusicSearch)
 	mux.HandleFunc("POST /api/music/request", a.handleMusicRequest)
 	mux.HandleFunc("POST /api/music/vote", a.handleMusicVote)
+	mux.HandleFunc("GET /api/music/listen", a.handleMusicListen)
 	mux.HandleFunc("POST /api/music/skip", a.handleMusicSkip)
 	mux.HandleFunc("POST /api/music/volume", a.handleMusicVolume)
 	mux.HandleFunc("POST /api/music/control", a.handleMusicControl)

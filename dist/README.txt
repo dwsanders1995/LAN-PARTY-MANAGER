@@ -50,6 +50,11 @@ a player. For song requests (Spotify Premium), the host opens
 "Host: set up Spotify" and follows the three steps there. Players request
 songs, vote to skip, and see who requested what is playing.
 
+Players on other PCs hear whatever the host's Spotify app plays: the host's
+launcher streams Spotify's sound to them (Windows 10 version 2004 or later
+on the host PC; only Spotify's sound, not games or Discord). Each player
+has their own volume slider and Mute button. No Spotify login needed.
+
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.
 

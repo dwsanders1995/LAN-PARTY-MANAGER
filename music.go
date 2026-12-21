@@ -54,9 +54,10 @@ type MusicInfo struct {
 	Now      *Track        `json:"now,omitempty"` // playing on the host's Spotify
 	NowBy    string        `json:"by,omitempty"`  // who requested the song playing now
 	Playing  bool          `json:"on,omitempty"`
-	Queue    []SongRequest `json:"q,omitempty"` // requested songs still to play
-	Votes    int           `json:"v,omitempty"` // votes to skip the song playing now
-	Need     int           `json:"n,omitempty"` // votes it takes to skip
+	Queue    []SongRequest `json:"q,omitempty"`  // requested songs still to play
+	Votes    int           `json:"v,omitempty"`  // votes to skip the song playing now
+	Need     int           `json:"n,omitempty"`  // votes it takes to skip
+	Stream   bool          `json:"st,omitempty"` // players can hear the host's Spotify streamed from the host's PC
 }
 
 type music struct {
@@ -124,6 +125,7 @@ func (a *App) musicInfo(players int) *MusicInfo {
 		info.Queue = info.Queue[:12]
 	}
 	info.Need = players/2 + 1
+	info.Stream = streamSupported()
 	return info
 }
 
@@ -537,8 +539,31 @@ func (a *App) musicCaller(r *http.Request, claimed string) (name, voter string, 
 			return name, "peer/" + p.ID + "/" + name, true
 		}
 	}
+	// The address can differ from the lobby's (a router that rewrites
+	// forwarded connections, a VPN, two network cards), so a client
+	// launcher also says which lobby member it is.
+	if id := r.Header.Get(peerHeader); id != "" {
+		for _, p := range a.lobby.Peers() {
+			if p.ID != id || len(p.Players) == 0 {
+				continue
+			}
+			name = cleanName(claimed)
+			found := false
+			for _, pl := range p.Players {
+				found = found || pl.Name == name
+			}
+			if !found {
+				name = p.Players[0].Name
+			}
+			return name, "peer/" + p.ID + "/" + name, true
+		}
+	}
 	return "", "", false
 }
+
+// peerHeader carries a client launcher's lobby id when it passes a
+// player's music request to the host.
+const peerHeader = "X-Lobby-Peer"
 
 // forwardToHost passes a client's music request to the host's launcher.
 func (a *App) forwardToHost(w http.ResponseWriter, r *http.Request, method, path string, body any) {
@@ -547,25 +572,54 @@ func (a *App) forwardToHost(w http.ResponseWriter, r *http.Request, method, path
 		apiError(w, "Not connected to the host.")
 		return
 	}
-	target := fmt.Sprintf("http://%s%s", net.JoinHostPort(hp.IP, fmt.Sprint(hp.WebPort)), path)
-	var rd io.Reader
+	var data []byte
 	if body != nil {
-		data, _ := json.Marshal(body)
-		rd = bytes.NewReader(data)
+		data, _ = json.Marshal(body)
 	}
-	req, _ := http.NewRequest(method, target, rd)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	var resp *http.Response
+	var tried []string
+	for _, ip := range a.hostAddrs(hp) {
+		addr := net.JoinHostPort(ip, fmt.Sprint(hp.WebPort))
+		req, _ := http.NewRequest(method, "http://"+addr+path, bytes.NewReader(data))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set(peerHeader, a.lobby.ID)
+		var err error
+		if resp, err = (&http.Client{Timeout: 15 * time.Second}).Do(req); err == nil {
+			break
+		}
+		tried = append(tried, addr)
 	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		apiError(w, "Couldn't reach the host's launcher.")
+	if resp == nil {
+		apiError(w, fmt.Sprintf("Couldn't reach the host's launcher at %s. The host needs TCP %d open (forwarded on their router for players outside their network, and allowed in Windows Firewall).",
+			strings.Join(tried, " or "), hp.WebPort))
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		apiError(w, "The host's launcher didn't recognise this PC. Make sure you and the host run the same launcher version.")
+		return
+	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, io.LimitReader(resp.Body, 1<<20))
+}
+
+// hostAddrs lists the addresses to try for the host's launcher: where its
+// lobby packets come from, then the address this player typed to link up.
+func (a *App) hostAddrs(hp *Peer) []string {
+	out := []string{hp.IP}
+	a.mu.Lock()
+	typed := strings.TrimSpace(a.cfg.LobbyAddress)
+	a.mu.Unlock()
+	if h, _, err := net.SplitHostPort(typed); err == nil {
+		typed = h
+	}
+	if typed != "" && typed != hp.IP {
+		out = append(out, typed)
+	}
+	return out
 }
 
 func (a *App) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
@@ -920,7 +974,7 @@ func sanitizeMusic(mi *MusicInfo) *MusicInfo {
 		return t
 	}
 	out := &MusicInfo{Linked: mi.Linked, Playing: mi.Playing, NowBy: cleanName(mi.NowBy),
-		Votes: max(0, min(mi.Votes, 999)), Need: max(0, min(mi.Need, 999))}
+		Votes: max(0, min(mi.Votes, 999)), Need: max(0, min(mi.Need, 999)), Stream: mi.Stream}
 	if strings.HasPrefix(mi.Playlist, "https://open.spotify.com/embed/") {
 		out.Playlist = truncateRunes(mi.Playlist, 120)
 	}
