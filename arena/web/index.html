@@ -152,6 +152,11 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="r-double"> Double jump</label>
+        <label>Aim assist strength (controller players you approve)
+          <select id="r-assist">
+            <option value="0.25">Light</option><option value="0.5">Medium (normal)</option><option value="0.75">Strong</option><option value="1">Very strong</option>
+          </select>
+        </label>
         <label class="check" title="3 kills: Supply Drop (armor and ammo) · 5: Overdrive (double damage for 15 s) · 7: Orbital Strike (blasts on every enemy)"><input type="checkbox" id="r-streaks"> Kill streak rewards</label>
         <label>Gravity
           <select id="r-gravity">
@@ -161,6 +166,10 @@
         </label>
         <button id="r-default" type="button">Back to normal rules</button>
       </details>
+      <div id="assist-host" class="assist-host" hidden>
+        <span>Aim assist requests</span>
+        <div id="assist-list" class="binds"></div>
+      </div>
       <button id="end-game" type="button" class="danger">End game</button>
       <p class="hint">Only the host sees this. End game sends every player out of the match and back to the lobby.</p>
     </div>
@@ -174,6 +183,10 @@
       <label class="check"><input id="padinvert" type="checkbox"> Invert controller look</label>
       <button id="fullscreen" type="button">Toggle fullscreen</button>
     </details>
+    <div id="assist-box" class="assist-box" hidden>
+      <button id="assist-btn" type="button">Ask the host for aim assist</button>
+      <p id="assist-state" class="hint"></p>
+    </div>
     <details id="binds-box">
       <summary>Controller buttons</summary>
       <p class="hint">Pick Change, then press the controller button you want for it. Start (Menu / Options) always opens this menu.</p>

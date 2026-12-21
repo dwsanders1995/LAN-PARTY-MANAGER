@@ -58,6 +58,9 @@ Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
 5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
 Kill streaks (host can turn off): 3 Supply Drop, 5 Overdrive,
 7 Orbital Strike. Controller buttons can be changed in the Esc menu.
+Aim assist: controller players ask for it in the Esc menu and the host
+approves it there; the host sets its strength in Host settings.
+Joining over the internet: the launcher remembers the last host address.
 
 FIRST RUN: Windows will ask about the firewall. Tick "Private networks" and
 press Allow, for the launcher and for each game.

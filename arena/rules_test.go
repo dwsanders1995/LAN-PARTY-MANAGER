@@ -238,3 +238,30 @@ func TestKillStreaks(t *testing.T) {
 		t.Fatalf("Supply Drop with streaks off: armor %v", a.Armor)
 	}
 }
+
+func TestAimAssistNeedsHost(t *testing.T) {
+	s := New(DefaultConfig())
+	host := s.addPlayer("Host", nil)
+	host.c = &client{send: make(chan []byte, 256), host: true}
+	guest := s.addPlayer("Guest", nil)
+	guest.c = &client{send: make(chan []byte, 256)}
+	s.handleMsg(guest, &inMsg{T: "assist", F: true})
+	if guest.assist || !guest.assistReq {
+		t.Fatal("a guest got aim assist without the host")
+	}
+	s.handleMsg(guest, &inMsg{T: "assistok", N: guest.ID, F: true})
+	if guest.assist {
+		t.Fatal("a guest approved their own aim assist")
+	}
+	s.handleMsg(host, &inMsg{T: "assistok", N: guest.ID, F: true})
+	if !guest.assist || guest.assistReq {
+		t.Fatal("the host's approval didn't stick")
+	}
+	s.handleMsg(host, &inMsg{T: "assist", F: true})
+	if !host.assist {
+		t.Fatal("the host has to approve their own aim assist")
+	}
+	if r := (Rules{AssistStrength: 7}).clean(); r.AssistStrength != 1 {
+		t.Fatalf("strength %v", r.AssistStrength)
+	}
+}

@@ -90,6 +90,7 @@ Overcharge is an open-source free-for-all arena shooter made for this launcher, 
 - **Arena vote:** every match opens with a 20-second vote screen, and the 12-second break after a match is a vote too. Click an arena, press its number, or use LB / RB on a controller; most votes wins and a tie keeps the current arena. The host can press **Host: start now**, or pick an arena in the Esc menu to switch right away.
 - **Kill streaks** (the host can turn them off): 3 kills in a row without dying gives a **Supply Drop** (+75 armor, full ammo), 5 gives **Overdrive** (double damage for 15 seconds, with a red glow), 7 calls an **Orbital Strike** (marked blasts land on every enemy two seconds later).
 - **Controller buttons:** change them in the Esc menu under **Controller buttons** (Start always opens the menu).
+- **Aim assist (controllers):** a controller player presses **Ask the host for aim assist** in the Esc menu, and the host approves it (or turns it off) in their Esc menu. The host's **Aim assist strength** setting (25% to 100%) controls how much it slows the aim over an enemy and pulls toward one near the crosshair. The host's own controller is approved right away.
 
 - **Starting a match:** On the Host, pick **Overcharge** and press **Start for everyone**. The Host's launcher runs the match server, and every launcher PC opens the game in its own fullscreen browser window. Anyone in the lobby from a browser (Mac, Linux, another Windows PC) gets a **Play in browser** button instead. The match ends when the Host closes their game window or picks **End game** in the Esc menu. If a launcher can't reach the Host's game port, it shows a page explaining how to fix it instead of a blank window.
 - **Rules:** First to 20 frags or 10 minutes, then a new match starts after 12 seconds. Bots fill the match up to 4 players and leave as people join. The host (the player on the Host PC) can change that or remove the bots from the game's Esc menu; the choice is saved as `overchargeBots` in `launcher.json`.
@@ -102,7 +103,7 @@ Overcharge is an open-source free-for-all arena shooter made for this launcher, 
 
 ## Players outside your network (over the internet)
 
-Remote players run the launcher and pick **Join a party**. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too. A linked remote Client syncs game files from the Host over TCP 28080, just like a Client on the LAN.
+Remote players run the launcher and pick **Join a party**. On the name screen they open **Not on the same network as the host?** and type the Host's public IP address. The launcher remembers the last address you joined and fills it in next time. They share the lobby and chat with everyone, and **Start for everyone** brings them into the game too. A linked remote Client syncs game files from the Host over TCP 28080, just like a Client on the LAN.
 
 The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)

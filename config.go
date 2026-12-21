@@ -60,8 +60,8 @@ type Config struct {
 	// LastAddress is the last host address this PC joined by, kept when a
 	// later join leaves the address empty, so the join screen offers it again.
 	LastAddress string `json:"lastAddress,omitempty"`
-	LobbyPort    int    `json:"lobbyPort"`    // UDP port launchers use to find each other
-	WebPort      int    `json:"webPort"`      // TCP port of the lobby page
+	LobbyPort   int    `json:"lobbyPort"` // UDP port launchers use to find each other
+	WebPort     int    `json:"webPort"`   // TCP port of the lobby page
 	// ArenaPort is the TCP port the host serves Overcharge on. It is separate
 	// from WebPort so it can be forwarded for internet players without also
 	// exposing the LAN game-file sync.

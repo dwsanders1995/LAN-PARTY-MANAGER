@@ -29,6 +29,9 @@ type Rules struct {
 	Gravity float64 `json:"gravity"`
 	// StreaksOff turns off the kill streak rewards.
 	StreaksOff bool `json:"streaksOff"`
+	// AssistStrength is how strongly aim assist helps the controller players
+	// the host approved it for, from 0.1 (a nudge) to 1 (strong).
+	AssistStrength float64 `json:"assistStrength"`
 }
 
 // DefaultRules are the classic Overcharge rules.
@@ -73,6 +76,10 @@ func (r Rules) clean() Rules {
 		r.Gravity = 1
 	}
 	r.Gravity = clamp(r.Gravity, 0.25, 2)
+	if r.AssistStrength <= 0 || r.AssistStrength != r.AssistStrength {
+		r.AssistStrength = 0.5
+	}
+	r.AssistStrength = clamp(r.AssistStrength, 0.1, 1)
 	return r
 }
 

@@ -149,3 +149,8 @@ button.danger.armed { background: #8a1a22; color: #fff; }
   letter-spacing: .12em; color: #ffd36b; text-shadow: 0 0 8px rgba(0,0,0,.8); pointer-events: none; }
 .phud .streak.od { color: #ff5a4f; font-size: 18px; animation: odpulse .6s ease-in-out infinite alternate; }
 @keyframes odpulse { from { opacity: .7; } to { opacity: 1; } }
+
+.assist-box { margin: 10px 0 0; }
+.assist-box .hint { margin: 4px 0 0; }
+.assist-host { margin: 10px 0 0; display: grid; gap: 4px; }
+.assist-host > span { font-size: 14px; color: #9fb4cc; }

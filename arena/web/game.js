@@ -1048,6 +1048,7 @@ function onMessage(L, m) {
       if (m.rules) setRulesUI(m.rules);
       if (m.maps) arenas = m.maps;
       if (m.votes) votes = m.votes;
+      renderAssist();
       $("limit").textContent = fragLimit;
       if (!level || level.name !== m.level.name) { level = m.level; buildLevel(); }
       renderVotes();
@@ -1092,6 +1093,8 @@ function onMessage(L, m) {
       break;
     case "headshot": centerMsg(L, "Headshot!", 1); sfx.play("hit"); break;
     case "streak": if (shared) onStreak(m); break;
+    case "assist": L.assist = !!m.on; L.assistReq = !!m.req; renderAssist(); break;
+    case "assists": if (shared) renderAssistList(m.ps); break;
     case "hit":
       sfx.play("hit");
       h(L, "hitmarker").classList.add("on");
@@ -1601,7 +1604,7 @@ function readPad(L, pads, dt) {
   const lx = deadzone(p.axes[0] || 0), ly = deadzone(p.axes[1] || 0);
   const rx = deadzone(p.axes[2] || 0, 0.12), ry = deadzone(p.axes[3] || 0, 0.12);
   // look: a curve gives fine aim near the center and fast turns at the edge
-  const rate = 3.4 * settings.padSens * zoomScale(L);
+  const rate = 3.4 * settings.padSens * zoomScale(L) * applyAssist(L, lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0, dt);
   me.yaw -= Math.sign(rx) * rx * rx * rate * dt;
   me.pitch -= Math.sign(ry) * ry * ry * rate * 0.7 * dt * (settings.padInvert ? -1 : 1);
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
@@ -1730,6 +1733,83 @@ function renderPadStatus() {
     return li;
   });
   $("players-list").replaceChildren(...rows);
+}
+
+// ---------- aim assist ----------
+// Controller players can ask for aim assist; the host approves it. It slows
+// the look a little over an enemy and gently pulls the aim toward the
+// nearest visible enemy near the crosshair while the player is moving or
+// aiming. The host's strength setting scales both.
+const padLocals = () => locals.filter((L) => L.dev !== "kbm" && L.connected);
+function renderAssist() {
+  const pl = padLocals();
+  $("assist-box").hidden = !pl.length;
+  if (!pl.length) return;
+  const on = pl.every((L) => L.assist), req = pl.some((L) => L.assistReq);
+  $("assist-btn").textContent = on ? "Turn off aim assist" : req ? "Waiting for the host..." : "Ask the host for aim assist";
+  $("assist-btn").disabled = req && !on;
+  $("assist-state").textContent = on ? "Aim assist is on for your controller." : req ? "The host can approve it in their Esc menu." : "Aim assist helps controller players aim. The host has to approve it.";
+}
+$("assist-btn").addEventListener("click", () => {
+  const pl = padLocals();
+  const on = pl.every((L) => L.assist);
+  for (const L of pl) send(L, { t: "assist", f: !on });
+});
+function renderAssistList(rows) {
+  $("assist-host").hidden = !rows.length;
+  $("assist-list").replaceChildren(...rows.flatMap((r) => {
+    const name = document.createElement("span");
+    name.className = "bind-name";
+    name.textContent = r.n;
+    const st = document.createElement("span");
+    st.textContent = r.on ? "on" : "asking";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = r.on ? "Turn off" : "Approve";
+    btn.addEventListener("click", () => sendHost({ t: "assistok", n: r.i, f: !r.on }));
+    return [name, st, btn];
+  }));
+}
+
+// assistTarget finds the enemy nearest the crosshair, within a small cone,
+// that L can see: its angle off the crosshair and the yaw and pitch to it.
+const ASSIST_CONE = 0.16; // radians, about 9 degrees
+function assistTarget(L) {
+  const me = L.me;
+  const eye = new THREE.Vector3(me.pos.x, me.pos.y + P.eye, me.pos.z);
+  const aim = aimDir(me.yaw, me.pitch);
+  let best = null;
+  for (const [id, av] of avatars) {
+    if (id === L.id || !av.alive) continue;
+    const p = av.group.position;
+    const d = new THREE.Vector3(p.x - eye.x, p.y + 1.1 - eye.y, p.z - eye.z);
+    const dist = d.length();
+    if (dist < 1 || dist > 70) continue;
+    d.multiplyScalar(1 / dist);
+    const ang = Math.acos(Math.max(-1, Math.min(1, d.x * aim.x + d.y * aim.y + d.z * aim.z)));
+    if (ang > ASSIST_CONE || (best && ang > best.ang)) continue;
+    if (rayLevel(eye, d, dist) < dist - 0.6) continue;
+    best = { ang, yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(d.y) };
+  }
+  return best;
+}
+
+// applyAssist returns how much to scale the look speed, and turns the aim
+// toward the target when the player is moving or aiming.
+function applyAssist(L, moving, dt) {
+  if (!L.assist || !L.me.alive) return 1;
+  const k = (rules && rules.assistStrength) || 0.5;
+  const t = assistTarget(L);
+  if (!t) return 1;
+  if (moving) {
+    const pull = k * 2.2 * dt * (1 - t.ang / ASSIST_CONE * 0.5);
+    let dy = t.yaw - L.me.yaw;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    L.me.yaw += Math.sign(dy) * Math.min(Math.abs(dy), pull);
+    const dp = t.pitch - L.me.pitch;
+    L.me.pitch += Math.sign(dp) * Math.min(Math.abs(dp), pull * 0.7);
+  }
+  return 1 - 0.45 * k; // stickier aim over a target
 }
 
 // ---------- Longshot scope ----------
@@ -1899,6 +1979,7 @@ function setRulesUI(r) {
   setSelectNear("r-run", r.runSpeed || 1.4);
   $("r-double").checked = !!r.doubleJump;
   $("r-streaks").checked = !r.streaksOff;
+  setSelectNear("r-assist", r.assistStrength || 0.5);
   setSelectNear("r-gravity", r.gravity || 1);
 }
 function setSelectNear(id, v) {
@@ -1921,6 +2002,7 @@ function collectRules() {
     runSpeed: +$("r-run").value,
     doubleJump: $("r-double").checked,
     streaksOff: !$("r-streaks").checked,
+    assistStrength: +$("r-assist").value,
     gravity: +$("r-gravity").value,
   };
 }
@@ -1928,7 +2010,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5 },
 }));
 
 // End game: host only, and a second press confirms

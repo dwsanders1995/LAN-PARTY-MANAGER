@@ -73,6 +73,8 @@ type Player struct {
 	viewTime   float64
 	spawnSeq   int
 	vote       string  // arena this player wants next, "" for none
+	assistReq  bool    // asked the host for aim assist
+	assist     bool    // the host approved aim assist
 	streak     int     // kills since this player last died
 	boostUntil float64 // Overdrive: double damage until then
 	hist       [histLen]histEntry
@@ -467,6 +469,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if p.vote != "" {
 			s.broadcastVotes()
 		}
+		if p.assist || p.assistReq {
+			s.sendAssistList()
+		}
 		if len(s.clients) == 0 {
 			s.lastHuman = time.Now()
 		}
@@ -576,6 +581,32 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if m.Map != "" {
 			s.broadcastChat("", p.Name+" voted for "+NewLevel(m.Map).Name+" next")
 		}
+	case "assist": // a controller player asks for aim assist (F) or turns it off
+		if p.c == nil {
+			return
+		}
+		switch {
+		case !m.F:
+			p.assist, p.assistReq = false, false
+		case p.c.host:
+			p.assist, p.assistReq = true, false // the host needs no one's approval
+		case !p.assist && !p.assistReq:
+			p.assistReq = true
+			s.broadcastChat("", p.Name+" asked for aim assist. The host can approve it in the Esc menu.")
+		}
+		s.sendAssist(p)
+	case "assistok": // the host approves (F) or refuses aim assist for player N
+		q := s.players[m.N]
+		if p.c == nil || !p.c.host || q == nil || q.c == nil {
+			return
+		}
+		q.assist, q.assistReq = m.F, false
+		if m.F {
+			s.broadcastChat("", "The host turned on aim assist for "+q.Name)
+		} else {
+			s.broadcastChat("", "The host turned off aim assist for "+q.Name)
+		}
+		s.sendAssist(q)
 	case "startnow":
 		if p.c != nil && p.c.host && s.voting {
 			s.restartAt = s.now()
@@ -1383,4 +1414,34 @@ func (s *Server) stepStrikes(now float64) {
 		}
 	}
 	s.strikes = keep
+}
+
+// sendAssist tells p whether it has aim assist, and tells every host who
+// has asked for it and who has it.
+func (s *Server) sendAssist(p *Player) {
+	if p.c != nil {
+		s.sendTo(p.c, map[string]any{"t": "assist", "on": p.assist, "req": p.assistReq})
+	}
+	s.sendAssistList()
+}
+
+func (s *Server) sendAssistList() {
+	type row struct {
+		I   int    `json:"i"`
+		N   string `json:"n"`
+		On  bool   `json:"on"`
+		Req bool   `json:"req"`
+	}
+	rows := []row{}
+	for _, q := range s.players {
+		if q.c != nil && (q.assist || q.assistReq) {
+			rows = append(rows, row{q.ID, q.Name, q.assist, q.assistReq})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].I < rows[j].I })
+	for c := range s.clients {
+		if c.host {
+			s.sendTo(c, map[string]any{"t": "assists", "ps": rows})
+		}
+	}
 }
