@@ -313,8 +313,15 @@ func (g *Game) expandFor(args []string, name, host string) []string {
 // Host starts the game as host (and its dedicated server, if it has one),
 // and calls done when the player quits the game.
 func (g *Game) Host(name string, done func(error)) error {
+	return g.HostMap(name, "", done)
+}
+
+// HostMap starts the game as host on map m ("" for the game's default map)
+// and calls done when the player quits the game. The game's saved HostArgs
+// are not changed.
+func (g *Game) HostMap(name, m string, done func(error)) error {
 	if g.isTFC() {
-		client, err := tfcHostCommand(g, name)
+		client, err := tfcHostCommand(g, name, m)
 		if err != nil {
 			return err
 		}
@@ -333,7 +340,11 @@ func (g *Game) Host(name string, done func(error)) error {
 		time.Sleep(1500 * time.Millisecond) // let the server open its port
 	}
 	exe := g.clientExe()
-	client := g.command(exe, g.expandFor(g.HostArgs, name, "127.0.0.1"))
+	hostArgs := g.HostArgs
+	if m != "" && g.SupportsMaps() {
+		hostArgs = hostArgsForMap(g.HostArgs, m)
+	}
+	client := g.command(exe, g.expandFor(hostArgs, name, "127.0.0.1"))
 	if err := client.Start(); err != nil {
 		if server != nil {
 			server.Process.Kill()

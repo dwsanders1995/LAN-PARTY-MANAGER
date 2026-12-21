@@ -5,6 +5,47 @@ let token = sessionStorage.getItem("lobbyToken") || "";
 let lastChat = 0;
 let chatCleared = -1; // -1: take the server's value without wiping
 let selectedGame = localStorage.getItem("lobbyGame") || "";
+
+/* Host map picker (TFC, Quake III, CoD 2, CoD 4) */
+const MAP_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const CUSTOM_MAP = "\u0000custom";
+const mapChoice = {};  // game id -> chosen map (or CUSTOM_MAP while typing a custom one)
+const mapCustom = {};  // game id -> text typed in the custom map box
+function loadMapChoice(g) {
+  if (mapChoice[g.id] !== undefined) return;
+  let saved = "";
+  try { saved = localStorage.getItem("lobbyMap:" + g.id) || ""; } catch (_) { /* no storage */ }
+  const listedAs = (g.maps || []).find((m) => m.toLowerCase() === saved.toLowerCase());
+  if (saved && MAP_RE.test(saved) && !saved.includes("..")) {
+    if (listedAs) mapChoice[g.id] = listedAs;
+    else { mapChoice[g.id] = CUSTOM_MAP; mapCustom[g.id] = saved; }
+  } else {
+    mapChoice[g.id] = g.defaultMap || (g.maps && g.maps[0]) || "";
+  }
+}
+function customMapText(g) {
+  return (mapCustom[g.id] || "").trim().replace(/\.bsp$/i, "");
+}
+function validMapText(t) {
+  return MAP_RE.test(t) && !t.includes("..");
+}
+// chosenMap is the map to start g on, "" for the game's default, or null when
+// the custom map name typed isn't valid.
+function chosenMap(g) {
+  if (!g || !Array.isArray(g.maps) || !g.maps.length) return "";
+  loadMapChoice(g);
+  const c = mapChoice[g.id];
+  if (c === CUSTOM_MAP) {
+    const t = customMapText(g);
+    if (!t) return g.defaultMap || "";
+    return validMapText(t) ? t : null;
+  }
+  return c || "";
+}
+function rememberMap(g) {
+  const m = chosenMap(g);
+  try { if (m) localStorage.setItem("lobbyMap:" + g.id, m); } catch (_) { /* no storage */ }
+}
 let state = null;
 let pollTimer = null;
 const rendered = {}; // last data drawn per section, so clicks aren't lost to redraws
@@ -224,7 +265,7 @@ function render() {
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
+  if (!mapTyping() && changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
     renderGames(s.games, native, s.inGame);
   }
 
@@ -315,7 +356,7 @@ function selectGame(id) {
   if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
     renderBoard(state);
   }
-  if (changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
+  if (!mapTyping() && changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
     renderGames(state.games, native, state.inGame);
   }
 }
@@ -436,6 +477,11 @@ function renderClientSyncStatus(g, sync) {
   return [...foundLine(g), el("span", { class: "setup-hint" }, "Waiting for the host to share " + g.name)];
 }
 
+function mapTyping() {
+  const a = document.activeElement;
+  return !!(a && a.classList && a.classList.contains("map-custom"));
+}
+
 function renderGames(games, native, inGame) {
   if (!games.some((g) => g.id === selectedGame)) selectedGame = games.length ? games[0].id : "";
   const cards = games.map((g) => el("div", {
@@ -453,7 +499,8 @@ function renderGames(games, native, inGame) {
   },
     el("b", {}, g.name),
     el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
-    g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null));
+    g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null,
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, inGame) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
@@ -468,6 +515,42 @@ function renderGames(games, native, inGame) {
     : inGame ? "A game is running on this PC."
     : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";
+}
+
+// The host's map picker, shown under the selected game when it starts with +map.
+function renderMapPicker(g, inGame) {
+  loadMapChoice(g);
+  const current = mapChoice[g.id];
+  const listed = g.maps.some((m) => m === current);
+  const custom = current === CUSTOM_MAP || !listed;
+  const stop = (e) => e.stopPropagation();
+  const input = el("input", {
+    type: "text", class: "map-custom", maxlength: 68, autocomplete: "off", spellcheck: false,
+    placeholder: "Custom map name", value: mapCustom[g.id] || "", "aria-label": "Custom map name",
+    disabled: inGame, hidden: !custom,
+    oninput: (e) => {
+      mapCustom[g.id] = e.target.value;
+      const t = customMapText(g);
+      e.target.classList.toggle("bad", t !== "" && !validMapText(t));
+      rememberMap(g);
+    },
+  });
+  const t0 = customMapText(g);
+  if (t0 !== "" && !validMapText(t0)) input.classList.add("bad");
+  const select = el("select", {
+    class: "map-select", "aria-label": g.name + " map", disabled: inGame,
+    onchange: (e) => {
+      mapChoice[g.id] = e.target.value;
+      rememberMap(g);
+      input.hidden = e.target.value !== CUSTOM_MAP;
+      if (!input.hidden) input.focus();
+    },
+  },
+    ...g.maps.map((m) => el("option", { value: m, selected: !custom && m === current }, m === g.defaultMap ? m + " (default)" : m)),
+    el("option", { value: CUSTOM_MAP, selected: custom }, "Custom..."));
+  return el("div", { class: "modes map-picker", onclick: stop, onkeydown: stop },
+    el("span", { class: "modes-label" }, "Map"), select, input,
+    custom ? el("span", { class: "map-hint" }, "Letters, numbers, _ and - only") : null);
 }
 
 // Overcharge's game modes: the host picks one before (or during) a match.
@@ -495,7 +578,17 @@ async function act(path, body) {
   }
 }
 
-$("start-btn").addEventListener("click", () => act("/api/start", { game: selectedGame }));
+$("start-btn").addEventListener("click", () => {
+  const body = { game: selectedGame };
+  const g = state && state.games.find((x) => x.id === selectedGame);
+  const m = chosenMap(g);
+  if (m === null) {
+    $("start-error").textContent = "Custom map names can only use letters, numbers, _ and -.";
+    return;
+  }
+  if (m) body.map = m;
+  act("/api/start", body);
+});
 $("scan-btn").addEventListener("click", async () => {
   const btn = $("scan-btn");
   btn.disabled = true;

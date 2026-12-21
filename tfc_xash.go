@@ -552,7 +552,7 @@ func PrepareTFC(dir string) (root string, xashExe string, err error) {
 	return root, xashExe, nil
 }
 
-func tfcHostCommand(g *Game, name string) (*exec.Cmd, error) {
+func tfcHostCommand(g *Game, name, m string) (*exec.Cmd, error) {
 	root, xashExe, err := PrepareTFC(g.dir())
 	if err != nil {
 		return nil, err
@@ -560,6 +560,9 @@ func tfcHostCommand(g *Game, name string) (*exec.Cmd, error) {
 	rawArgs := g.HostArgs
 	if len(rawArgs) == 0 {
 		rawArgs = defaultTFCHostArgs
+	}
+	if m != "" {
+		rawArgs = hostArgsForMap(rawArgs, m)
 	}
 	args := g.expandFor(rawArgs, sanitizeTFCName(name), "127.0.0.1")
 	cmd := exec.Command(xashExe, args...)

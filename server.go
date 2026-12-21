@@ -660,8 +660,10 @@ type gameView struct {
 	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
 	CustomFolder  bool           `json:"customFolder,omitempty"`
 	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
-	Found         bool           `json:"found"`             // the game's program is in its folder on this PC
-	Exe           string         `json:"exe,omitempty"`     // the program found, relative to its folder
+	Maps          []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
+	DefaultMap    string         `json:"defaultMap,omitempty"`
+	Found         bool           `json:"found"`         // the game's program is in its folder on this PC
+	Exe           string         `json:"exe,omitempty"` // the program found, relative to its folder
 	FolderName    string         `json:"folderName,omitempty"`
 }
 
@@ -748,6 +750,10 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 			gv.Found = len(g.MissingFiles(false)) == 0
 			gv.Exe = detectGame(g).exe
 			gv.FolderName = filepath.Base(g.dir())
+		}
+		if isHost && s.native && g.SupportsMaps() {
+			gv.Maps = g.Maps()
+			gv.DefaultMap = g.defaultMap()
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
@@ -929,7 +935,10 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 			"Wait for the host to press Start for everyone and your game will join theirs.")
 		return
 	}
-	var req struct{ Game string }
+	var req struct {
+		Game string
+		Map  string
+	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSONReadError(w, err)
 		return
@@ -938,6 +947,14 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	if g == nil {
 		apiError(w, "Unknown game.")
 		return
+	}
+	gameMap := ""
+	if g.SupportsMaps() {
+		var err error
+		if gameMap, err = g.resolveMap(req.Map); err != nil {
+			apiError(w, err.Error())
+			return
+		}
 	}
 	if msg := a.missingMessage(g, true); msg != "" {
 		apiError(w, msg)
@@ -952,14 +969,21 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
-	} else if err := g.Host(s.name, a.gameEnded); err != nil {
+	} else if err := g.HostMap(s.name, gameMap, a.gameEnded); err != nil {
 		apiError(w, err.Error())
 		return
 	}
 	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
+	if gameMap != "" && !g.isTFC() {
+		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, gameMap)
+	}
 	if g.isTFC() {
 		a.sync.InvalidateGameHashes(g)
-		status = fmt.Sprintf("Hosting %s (2fort CTF on port %d). Everyone in the lobby is joining you.", g.Name, tfcDefaultPort)
+		label := gameMap
+		if strings.EqualFold(gameMap, "2fort") {
+			label = "2fort CTF"
+		}
+		status = fmt.Sprintf("Hosting %s (%s on port %d). Everyone in the lobby is joining you.", g.Name, label, tfcDefaultPort)
 	}
 	a.setInGame(g.Name, status)
 	a.lobby.SetHosting(g.ID)

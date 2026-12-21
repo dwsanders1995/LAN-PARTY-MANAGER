@@ -318,3 +318,9 @@ select {
 .game .modes-label { font-size: 12px; opacity: 0.7; margin-right: 2px; }
 .game .mode { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
 .game .mode.on { background: var(--accent, #2fb6ff); color: #04121c; font-weight: 700; }
+
+/* Host map picker under the selected map-based game (host only) */
+.game .map-picker select { font-size: 12px; padding: 3px 8px; max-width: 100%; }
+.game .map-picker input.map-custom { width: 150px; font-size: 12px; padding: 3px 8px; border-radius: 8px; }
+.game .map-picker input.map-custom.bad { border-color: var(--err); }
+.game .map-picker .map-hint { font-size: 11px; opacity: 0.55; }
