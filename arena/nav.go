@@ -22,8 +22,11 @@ type navGraph struct {
 func buildNav(L *Level) *navGraph {
 	g := &navGraph{}
 	const step = 2.0
-	for x := -59.0; x <= 59.0; x += step {
-		for z := -59.0; z <= 59.0; z += step {
+	// The grid sits half a meter off whole numbers so its lines never fall
+	// on a box edge or a stair step.
+	const reach = 60.0 * MapScale
+	for x := -reach + 1.5; x <= reach; x += step {
+		for z := -reach + 1.5; z <= reach; z += step {
 			var tops []float64
 			for i := range L.Boxes {
 				b := &L.Boxes[i]

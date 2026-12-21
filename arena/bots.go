@@ -111,6 +111,21 @@ func (s *Server) pickGoal(p *Player) int {
 	if bestNode >= 0 && bestScore > 0.15 {
 		return bestNode
 	}
+	// The arenas are big, so most of the time go looking for the nearest
+	// enemy instead of wandering.
+	if b.rng.Float64() < 0.7 {
+		var near *Player
+		for _, q := range s.players {
+			if q != p && q.Alive && (near == nil || p.Pos.Dist(q.Pos) < p.Pos.Dist(near.Pos)) {
+				near = q
+			}
+		}
+		if near != nil {
+			if n := s.nav.nearest(near.Pos); n >= 0 && len(s.nav.Nodes[n].Links) > 0 {
+				return n
+			}
+		}
+	}
 	for i := 0; i < 10; i++ {
 		n := b.rng.Intn(len(s.nav.Nodes))
 		if !s.nav.Nodes[n].Pad && len(s.nav.Nodes[n].Links) > 0 {
@@ -142,7 +157,7 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 				continue
 			}
 			d := q.Pos.Dist(p.Pos)
-			if d > 60 || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
+			if d > 90 || !s.level.Visible(eye, q.Pos.Add(Vec{0, 1.2, 0})) {
 				continue
 			}
 			// bots see in front of them much better than behind

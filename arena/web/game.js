@@ -54,7 +54,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070b14);
-scene.fog = new THREE.Fog(0x070b14, 40, 110);
+scene.fog = new THREE.Fog(0x070b14, 60, 190);
 
 // ---------- local players ----------
 // Each player on this PC has a camera, a weapon view, a HUD and a socket.
@@ -292,7 +292,7 @@ const sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
 sun.position.set(18, 40, 12);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 110 });
+Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 200 });
 sun.shadow.bias = -0.0005;
 scene.add(sun);
 
@@ -364,7 +364,7 @@ function buildSky(theme) {
     const rnd = seeded(theme === "rooftop" ? 21 : 22);
     const mat = theme === "rooftop" ? mats.facade : new THREE.MeshStandardMaterial({ color: 0xa06a44, roughness: 1, flatShading: true });
     for (let i = 0; i < (theme === "rooftop" ? 60 : 24); i++) {
-      const a = rnd() * Math.PI * 2, d = 50 + rnd() * 90;
+      const a = rnd() * Math.PI * 2, d = 130 + rnd() * 110;
       const w = 6 + rnd() * 14, h = theme === "rooftop" ? 20 + rnd() * 80 : 6 + rnd() * 18;
       const geo = theme === "rooftop" ? boxGeometry({ min: { X: -w / 2, Y: -60, Z: -w / 2 }, max: { X: w / 2, Y: h - 40, Z: w / 2 } }, 8) : new THREE.CylinderGeometry(w * 0.6, w, h, 6);
       const m = new THREE.Mesh(geo, mat);
@@ -425,7 +425,7 @@ let theme = themes.foundry;
 function applyTheme(name) {
   theme = themes[name] || themes.foundry;
   scene.background = new THREE.Color(theme.bg);
-  scene.fog = new THREE.Fog(...theme.fog);
+  scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1] * 1.7, theme.fog[2] * 1.7); // the arenas are twice as big since v2.5.1
   hemi.color.set(theme.hemi[0]); hemi.groundColor.set(theme.hemi[1]); hemi.intensity = theme.hemi[2];
   ambient.color.set(theme.amb[0]); ambient.intensity = theme.amb[1];
   sun.color.set(theme.sun[0]); sun.intensity = theme.sun[1]; sun.position.set(...theme.sun[2]);
@@ -675,7 +675,7 @@ function avatar(id) {
   g.add(arm);
   const hatTop = addHat(g, info.ht || 0, body.top, color);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  const label = makeLabel(info.n, "#" + color.getHexString());
+  const label = makeLabel(info.as ? info.n + " \u25CE" : info.n, "#" + color.getHexString()); // ◎ marks aim assist
   label.position.y = 2.4;
   g.add(label);
   const crown = makeCrown();
@@ -1290,8 +1290,8 @@ function onScores(m) {
   for (const r of m.ps) {
     seen.add(r.i);
     const old = names.get(r.i);
-    if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0)) {
-      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0 });
+    if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0) || old.as !== !!r.as) {
+      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0, as: !!r.as });
       if (old) removeAvatar(r.i);
     }
   }
@@ -1314,6 +1314,7 @@ function renderScoreboard() {
     name.append(sw, document.createTextNode(" " + r.n));
     if (r.i === leaderId) { const c = document.createElement("span"); c.className = "crown-icon"; c.textContent = " \u265B"; c.title = "Leading the match"; name.append(c); }
     if (r.b) { const b = document.createElement("span"); b.className = "bot"; b.textContent = "BOT"; name.append(b); }
+    if (r.as) { const b = document.createElement("span"); b.className = "bot assist-tag"; b.textContent = "AIM ASSIST"; b.title = "Using controller aim assist"; name.append(b); }
     const td = (t) => { const c = document.createElement("td"); c.textContent = t; return c; };
     tr.append(td(i + 1), name, td(r.f), td(r.d));
     return tr;

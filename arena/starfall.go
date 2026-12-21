@@ -16,17 +16,49 @@ func arenaList() []map[string]string {
 
 // NewLevel builds the arena with the given key, or the default one.
 func NewLevel(key string) *Level {
+	var L *Level
 	switch key {
 	case "foundry":
-		return Foundry()
+		L = Foundry()
 	case "dustworks":
-		return Dustworks()
+		L = Dustworks()
 	case "topside":
-		return Topside()
+		L = Topside()
 	case "concourse":
-		return Concourse()
+		L = Concourse()
+	default:
+		L = Starfall()
 	}
-	return Starfall()
+	L.scale(MapScale)
+	return L
+}
+
+// MapScale is how much bigger the arenas are across than they were drawn
+// (v2.5.1 doubled them). Heights stay the same, so every jump, step and pad
+// still works.
+const MapScale = 2
+
+// scale stretches the level across (x and z) by k. Pads throw players k
+// times as far sideways in the same time, so they still land on target.
+func (L *Level) scale(k float64) {
+	sx := func(v Vec) Vec { return Vec{v.X * k, v.Y, v.Z * k} }
+	for i := range L.Boxes {
+		L.Boxes[i].Min, L.Boxes[i].Max = sx(L.Boxes[i].Min), sx(L.Boxes[i].Max)
+	}
+	for i := range L.Pads {
+		p := &L.Pads[i]
+		p.Pos, p.Vel, p.Target = sx(p.Pos), sx(p.Vel), sx(p.Target)
+	}
+	for i := range L.Spawns {
+		L.Spawns[i].Pos = sx(L.Spawns[i].Pos)
+	}
+	for i := range L.Items {
+		L.Items[i].Pos = sx(L.Items[i].Pos)
+	}
+	for i := range L.Lights {
+		L.Lights[i] = sx(L.Lights[i])
+	}
+	L.Bounds *= k
 }
 
 // faceCenter is the yaw that looks from (x, z) toward the middle.

@@ -151,7 +151,7 @@ func TestOutOfBoundsPlayerRespawns(t *testing.T) {
 	p := s.addPlayer("tester", nil)
 	s.respawn(p)
 	seq := p.spawnSeq
-	for _, pos := range []Vec{{0, 15, 33}, {0, -25, 0}} {
+	for _, pos := range []Vec{{0, 15, 33 * MapScale}, {0, -25, 0}} {
 		p.Pos = pos
 		s.step(1.0 / tickRate)
 		if !p.Alive || s.level.OutOfBounds(p.Pos) || p.Pos.Y < -20 {

@@ -159,3 +159,4 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .look-colors .swatch { width: 30px; padding: 0; border: 2px solid transparent; }
 .look-colors button.on { outline: 2px solid #fff; outline-offset: 1px; }
 #look-who { color: #9fb4cc; font-size: 13px; }
+#scoreboard .assist-tag { color: #ffd36b; border-color: #ffd36b; }

@@ -576,7 +576,7 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if math.IsNaN(np.X+np.Y+np.Z) || np.Y > 60 {
 			return
 		}
-		if math.Abs(np.X) > 60 || math.Abs(np.Z) > 60 || np.Y < -30 {
+		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 {
 			s.respawn(p) // flew or fell far out of the arena: back to a spawn, no death
 			return
 		}
@@ -647,8 +647,10 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		switch {
 		case !m.F:
 			p.assist, p.assistReq = false, false
+			s.scoreDirty = true
 		case p.c.host:
 			p.assist, p.assistReq = true, false // the host needs no one's approval
+			s.scoreDirty = true
 		case !p.assist && !p.assistReq:
 			p.assistReq = true
 			s.broadcastChat("", p.Name+" asked for aim assist. The host can approve it in the Esc menu.")
@@ -660,6 +662,7 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			return
 		}
 		q.assist, q.assistReq = m.F, false
+		s.scoreDirty = true // everyone sees who uses aim assist
 		if m.F {
 			s.broadcastChat("", "The host turned on aim assist for "+q.Name)
 		} else {
@@ -993,10 +996,11 @@ func (s *Server) scores(now float64) map[string]any {
 		Ht int     `json:"ht"`
 		Bd int     `json:"bd"`
 		Cs float64 `json:"cs"`
+		As bool    `json:"as,omitempty"` // using aim assist
 	}
 	rows := []row{}
 	for _, p := range s.players {
-		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue), p.Hat, p.Model, p.Chest})
+		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue), p.Hat, p.Model, p.Chest, p.assist})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].F != rows[j].F {
