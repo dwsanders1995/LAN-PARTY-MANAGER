@@ -154,3 +154,8 @@ button.danger.armed { background: #8a1a22; color: #fff; }
 .assist-box .hint { margin: 4px 0 0; }
 .assist-host { margin: 10px 0 0; display: grid; gap: 4px; }
 .assist-host > span { font-size: 14px; color: #9fb4cc; }
+.look-colors { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.look-colors button { min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; }
+.look-colors .swatch { width: 30px; padding: 0; border: 2px solid transparent; }
+.look-colors button.on { outline: 2px solid #fff; outline-offset: 1px; }
+#look-who { color: #9fb4cc; font-size: 13px; }

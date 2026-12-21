@@ -1,5 +1,7 @@
 package arena
 
+import "math"
+
 // Rules are the host's match settings, changed from the game's Esc menu and
 // applied to every player.
 type Rules struct {
@@ -15,7 +17,11 @@ type Rules struct {
 	InfiniteAmmo bool     `json:"infiniteAmmo"`
 	// RespawnDelay is how long the dead wait before they can respawn;
 	// they come back on their own two seconds later.
-	RespawnDelay  float64 `json:"respawnDelay"`
+	RespawnDelay float64 `json:"respawnDelay"`
+	// SpawnShield is how many seconds a player who just spawned can't be
+	// hurt by others (it ends early when they fire). 0 means the normal
+	// 2 seconds, so older saved settings get it too; -1 turns it off.
+	SpawnShield   float64 `json:"spawnShield"`
 	StartHealth   int     `json:"startHealth"`
 	StartArmor    int     `json:"startArmor"`
 	HealthPickups bool    `json:"healthPickups"` // health and Overcharge Health in the arena
@@ -38,9 +44,12 @@ type Rules struct {
 	AssistStrength float64 `json:"assistStrength"`
 }
 
+// DefaultSpawnShield is the normal spawn protection, in seconds.
+const DefaultSpawnShield = 2
+
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
-	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1,
+	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1, SpawnShield: DefaultSpawnShield,
 		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1}
 }
 
@@ -67,6 +76,14 @@ func (r Rules) clean() Rules {
 	}
 	r.Damage = clamp(r.Damage, 0.25, 4)
 	r.RespawnDelay = clamp(r.RespawnDelay, 0, 30)
+	switch {
+	case r.SpawnShield < 0:
+		r.SpawnShield = -1
+	case r.SpawnShield == 0 || math.IsNaN(r.SpawnShield):
+		r.SpawnShield = DefaultSpawnShield
+	default:
+		r.SpawnShield = clamp(r.SpawnShield, 0.5, 10)
+	}
 	if r.StartHealth <= 0 {
 		r.StartHealth = 100
 	}

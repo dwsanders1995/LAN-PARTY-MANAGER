@@ -58,6 +58,7 @@ Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
 5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
 Kill streaks (host can turn off): 3 Supply Drop, 5 Overdrive,
 7 Orbital Strike. Controller buttons can be changed in the Esc menu.
+Character (Esc menu): pick a color, one of six bodies and one of five hats.
 Respawn in the Esc menu if you're stuck; leaving the arena respawns you
 without counting a death.
 Host lock-on (off by default, Host settings in the Esc menu): the host

@@ -5,6 +5,7 @@
 // each tied to their own device: keyboard and mouse, or a controller.
 import * as THREE from "./lib/three.module.js";
 import * as sfx from "./audio.js";
+import { BODY_NAMES, HAT_NAMES, LOOK_HUES, buildBody, addHat } from "./looks.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -658,12 +659,7 @@ function avatar(id) {
   const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.6, metalness: 0.5 });
   const visor = glowMat(color.clone().offsetHSL(0, 0, 0.2), 2);
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.5, 6, 12), suit);
-  torso.position.y = 1.12;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), dark);
-  head.position.y = 1.62;
-  const eye = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.1), visor);
-  eye.position.set(0, 1.64, -0.17);
+  const body = buildBody(g, info.bd || 0, color, suit, dark, visor, info.cs || 0);
   const legs = [];
   for (const x of [-0.14, 0.14]) {
     const pivot = new THREE.Group();
@@ -676,13 +672,14 @@ function avatar(id) {
   }
   const arm = new THREE.Group();
   arm.position.set(0.25, 1.3, -0.1);
-  g.add(torso, head, eye, arm);
+  g.add(arm);
+  const hatTop = addHat(g, info.ht || 0, body.top, color);
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   const label = makeLabel(info.n, "#" + color.getHexString());
   label.position.y = 2.4;
   g.add(label);
   const crown = makeCrown();
-  crown.position.y = 2.0;
+  crown.position.y = hatTop + 0.12;
   crown.visible = false;
   g.add(crown);
   scene.add(g);
@@ -1002,7 +999,7 @@ function connect(L) {
   L.ws = ws;
   setMenuMsg("Connecting...");
   $("play").disabled = true;
-  ws.onopen = () => ws.send(JSON.stringify({ t: "join", name: L.name }));
+  ws.onopen = () => ws.send(JSON.stringify({ t: "join", name: L.name, look: lookFor(L) }));
   ws.onmessage = (e) => onMessage(L, JSON.parse(e.data));
   ws.onclose = () => {
     if (L.ws !== ws) return;
@@ -1293,8 +1290,8 @@ function onScores(m) {
   for (const r of m.ps) {
     seen.add(r.i);
     const old = names.get(r.i);
-    if (!old || old.n !== r.n) {
-      names.set(r.i, { n: r.n, h: r.h, b: r.b });
+    if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0)) {
+      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0 });
       if (old) removeAvatar(r.i);
     }
   }
@@ -2012,6 +2009,7 @@ function setRulesUI(r) {
   setSelectNear("r-damage", r.damage);
   $("r-ammo").checked = !!r.infiniteAmmo;
   setSelectNear("r-respawn", r.respawnDelay);
+  setSelectNear("r-shield", r.spawnShield || 2);
   setSelectNear("r-health", r.startHealth);
   setSelectNear("r-armor", r.startArmor);
   $("r-hp-pickups").checked = !!r.healthPickups;
@@ -2036,6 +2034,7 @@ function collectRules() {
     damage: +$("r-damage").value,
     infiniteAmmo: $("r-ammo").checked,
     respawnDelay: +$("r-respawn").value,
+    spawnShield: +$("r-shield").value,
     startHealth: +$("r-health").value,
     startArmor: +$("r-armor").value,
     healthPickups: $("r-hp-pickups").checked,
@@ -2052,8 +2051,54 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
 }));
+
+// Character: color, hat and body for the player who opened the menu.
+// Saved per player slot on this PC.
+function lookFor(L) {
+  const lk = (settings.looks || [])[L.idx] || {};
+  return { h: typeof lk.h === "number" ? lk.h : -1, hat: lk.hat | 0, body: lk.body | 0, chest: typeof lk.chest === "number" ? lk.chest : 0.3 };
+}
+function lookLocal() { return menuBy && locals.includes(menuBy) ? menuBy : primary(); }
+function setLook(change) {
+  const L = lookLocal();
+  const looks = settings.looks || (settings.looks = []);
+  looks[L.idx] = Object.assign(lookFor(L), change);
+  saveSettings();
+  renderLook();
+  if (L.connected) send(L, { t: "look", look: looks[L.idx] });
+}
+function renderLook() {
+  const L = lookLocal(), lk = lookFor(L);
+  $("look-who").textContent = split ? "for " + L.name : "";
+  for (const b of $("look-colors").children) b.classList.toggle("on", +b.dataset.h === lk.h);
+  $("look-hat").value = String(lk.hat);
+  $("look-body").value = String(lk.body);
+  $("look-chest").value = String(lk.chest);
+  $("look-chest-row").hidden = lk.body !== 1;
+}
+{
+  const auto = document.createElement("button");
+  auto.type = "button"; auto.dataset.h = "-1"; auto.textContent = "Auto"; auto.title = "Let the game pick";
+  $("look-colors").append(auto, ...LOOK_HUES.map((h) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.dataset.h = String(h); b.className = "swatch";
+    b.style.background = "#" + hueColor(h).getHexString();
+    b.setAttribute("aria-label", "Color " + Math.round(h * 360));
+    return b;
+  }));
+  $("look-colors").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) setLook({ h: +b.dataset.h });
+  });
+  $("look-hat").append(...HAT_NAMES.map((n, i) => new Option(n, String(i))));
+  $("look-body").append(...BODY_NAMES.map((n, i) => new Option(n, String(i))));
+  $("look-hat").addEventListener("change", () => setLook({ hat: +$("look-hat").value }));
+  $("look-body").addEventListener("change", () => setLook({ body: +$("look-body").value }));
+  $("look-chest").addEventListener("change", () => setLook({ chest: +$("look-chest").value }));
+  $("look-box").addEventListener("toggle", renderLook);
+}
 
 // Respawn: sends the player who opened the menu back to a spawn point,
 // for when they're stuck. The server allows it once every 10 seconds; it
@@ -2130,7 +2175,8 @@ function interpPlayers(rt) {
     av.alive = alive;
     av.group.visible = alive;
     av.crown.visible = alive && pb.i === leaderId;
-    av.aura.visible = alive && !!pb.o;
+    av.aura.visible = alive && (!!pb.o || !!pb.s);
+    if (av.aura.visible) av.aura.material.color.setHex(pb.o ? 0xff3a2a : 0x5fd8ff); // red Overdrive, blue spawn protection
     if (!alive) { if (av.beam) av.beam.visible = false; continue; }
     if (L) {
       // players on this PC are drawn where they really are, without delay

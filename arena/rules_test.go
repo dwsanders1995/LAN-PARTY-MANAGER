@@ -42,6 +42,7 @@ func TestRulesApplyToEveryone(t *testing.T) {
 	q := s.addPlayer("Brody", nil)
 	s.respawn(q)
 	q.Armor = 0
+	q.shieldUntil = 0 // past spawn protection
 	s.damage(q, p, 10, WBlaster, Vec{})
 	if q.HP != 130 {
 		t.Fatalf("double damage: hp = %v, want 130", q.HP)
@@ -65,6 +66,7 @@ func TestMatchWinReported(t *testing.T) {
 	a, b := s.addPlayer("Dalton", nil), s.addPlayer("Brody", nil)
 	s.respawn(a)
 	s.respawn(b)
+	b.shieldUntil = 0
 	s.damage(b, a, 999, WLance, Vec{})
 	s.mu.Unlock()
 	if w := <-got; w != "Dalton" {
@@ -111,6 +113,7 @@ func TestIonRepeaterHits(t *testing.T) {
 	b := s.addPlayer("B", nil)
 	s.respawn(a)
 	s.respawn(b)
+	b.shieldUntil = 0
 	a.Pos, a.Yaw, a.Pitch = Vec{0, 0, -14}, 0, 0 // facing -Z
 	b.Pos = Vec{0, 0, -20}
 	a.Has[WIon], a.Ammo[WIon], a.W = true, 10, WIon
@@ -190,7 +193,7 @@ func TestKillStreaks(t *testing.T) {
 		s.respawn(v)
 		victims = append(victims, v)
 	}
-	kill := func(v *Player) { s.damage(v, a, 999, WLance, Vec{}) }
+	kill := func(v *Player) { v.shieldUntil = 0; s.damage(v, a, 999, WLance, Vec{}) }
 	a.Armor = 0
 	for _, v := range victims[:3] {
 		kill(v)
@@ -205,7 +208,7 @@ func TestKillStreaks(t *testing.T) {
 	}
 	b := s.addPlayer("B", nil)
 	s.respawn(b)
-	b.Armor = 0
+	b.Armor, b.shieldUntil = 0, 0
 	s.damage(b, a, 10, WBlaster, Vec{})
 	if b.HP != 80 {
 		t.Fatalf("Overdrive hit for %v, want 20", 100-b.HP)
@@ -329,5 +332,43 @@ func TestHostLockOnShootsThroughWalls(t *testing.T) {
 	s.handleMsg(host, &inMsg{T: "in", L: true, SN: -1})
 	if v, _ := s.trace(host, o, d, 100, s.now()); v != guest {
 		t.Fatal("lock-on didn't shoot through the wall")
+	}
+}
+
+func TestPlayerLook(t *testing.T) {
+	s := New(DefaultConfig())
+	p := s.addPlayer("Looker", nil)
+	auto := p.Hue
+	s.handleMsg(p, &inMsg{T: "look", Look: &Look{H: 0.3, Hat: 9, Model: -2}})
+	if p.Hue != 0.3 || p.Hat != NumHats || p.Model != 0 {
+		t.Fatalf("look %v %d %d", p.Hue, p.Hat, p.Model)
+	}
+	s.handleMsg(p, &inMsg{T: "look", Look: &Look{H: -1, Hat: 2, Model: 4}})
+	if p.Hue != auto || p.Hat != 2 || p.Model != 4 {
+		t.Fatalf("look %v %d %d", p.Hue, p.Hat, p.Model)
+	}
+}
+
+func TestSpawnProtection(t *testing.T) {
+	s := New(DefaultConfig())
+	s.resetMatch()
+	a := s.addPlayer("A", nil)
+	b := s.addPlayer("B", nil)
+	s.respawn(a)
+	s.respawn(b)
+	s.damage(b, a, 50, WBlaster, Vec{})
+	if b.HP != 100 {
+		t.Fatalf("hurt during spawn protection: %v", b.HP)
+	}
+	b.shieldUntil = 0
+	s.damage(b, a, 50, WBlaster, Vec{})
+	if b.HP == 100 {
+		t.Fatal("not hurt after spawn protection")
+	}
+	if r := (Rules{}).clean(); r.SpawnShield != DefaultSpawnShield {
+		t.Fatalf("old settings got %v", r.SpawnShield)
+	}
+	if r := (Rules{SpawnShield: -3}).clean(); r.SpawnShield != -1 {
+		t.Fatalf("off became %v", r.SpawnShield)
 	}
 }

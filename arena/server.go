@@ -53,34 +53,41 @@ type Player struct {
 	ID   int
 	Name string
 	Hue  float64
-	bot  *bot
-	c    *client
+	// Hat (0 none, 1-5) and Model (the character's body, 0-4) are the
+	// player's look, picked in the Esc menu.
+	Hat   int
+	Model int
+	Chest float64 // the female body's chest slider, 0-1
+	bot   *bot
+	c     *client
 	Body
 	Yaw, Pitch float64
 
-	HP, Armor  float64
-	Has        [NumWeapons]bool
-	Ammo       [NumWeapons]int
-	W          int
-	Alive      bool
-	diedAt     float64
-	unstickAt  float64
-	lock       bool // the host is holding lock-on (see Rules.HostLockOn)
-	respawnAt  float64
-	Frags      int
-	Deaths     int
-	nextFire   float64
-	Fire       bool
-	arcUntil   float64
-	viewTime   float64
-	spawnSeq   int
-	vote       string  // arena this player wants next, "" for none
-	assistReq  bool    // asked the host for aim assist
-	assist     bool    // the host approved aim assist
-	streak     int     // kills since this player last died
-	boostUntil float64 // Overdrive: double damage until then
-	hist       [histLen]histEntry
-	histN      int
+	HP, Armor   float64
+	Has         [NumWeapons]bool
+	Ammo        [NumWeapons]int
+	W           int
+	Alive       bool
+	diedAt      float64
+	unstickAt   float64
+	autoHue     float64
+	shieldUntil float64 // spawn protection: others can't hurt the player until then
+	lock        bool    // the host is holding lock-on (see Rules.HostLockOn)
+	respawnAt   float64
+	Frags       int
+	Deaths      int
+	nextFire    float64
+	Fire        bool
+	arcUntil    float64
+	viewTime    float64
+	spawnSeq    int
+	vote        string  // arena this player wants next, "" for none
+	assistReq   bool    // asked the host for aim assist
+	assist      bool    // the host approved aim assist
+	streak      int     // kills since this player last died
+	boostUntil  float64 // Overdrive: double damage until then
+	hist        [histLen]histEntry
+	histN       int
 }
 
 func (p *Player) eye() Vec { return p.Pos.Add(Vec{0, EyeHeight, 0}) }
@@ -388,6 +395,41 @@ type inMsg struct {
 	Rules *Rules     `json:"rules"`
 	Map   string     `json:"map"`
 	L     bool       `json:"l"`
+	Look  *Look      `json:"look"`
+}
+
+// Look is a player's character color, hat and body, from the Esc menu.
+// A hue below 0 keeps the color the server picked.
+type Look struct {
+	H     float64 `json:"h"`
+	Hat   int     `json:"hat"`
+	Model int     `json:"body"`
+	Chest float64 `json:"chest"`
+}
+
+// NumHats and NumModels are how many hats (besides none) and bodies
+// players can pick from.
+const (
+	NumHats   = 5
+	NumModels = 6
+)
+
+func (s *Server) setLook(p *Player, lk *Look) {
+	if lk == nil {
+		return
+	}
+	if lk.H >= 0 && lk.H <= 1 {
+		p.Hue = lk.H
+	} else {
+		p.Hue = p.autoHue
+	}
+	p.Hat = max(0, min(NumHats, lk.Hat))
+	p.Model = max(0, min(NumModels-1, lk.Model))
+	if math.IsNaN(lk.Chest) {
+		lk.Chest = 0
+	}
+	p.Chest = math.Round(max(0, min(1, lk.Chest))*20) / 20
+	s.scoreDirty = true
 }
 
 func cleanName(n string) string {
@@ -448,6 +490,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	p := s.addPlayer(s.uniqueName(cleanName(hello.Name)), nil)
 	p.c = c
 	c.p = p
+	s.setLook(p, hello.Look)
 	s.clients[c] = true
 	s.lastHuman = time.Time{}
 	s.sendTo(c, s.welcome(p))
@@ -544,6 +587,8 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if !p.Alive && s.now() >= p.diedAt+s.cfg.Rules.RespawnDelay && !s.matchOver {
 			s.respawn(p)
 		}
+	case "look":
+		s.setLook(p, m.Look)
 	case "unstick":
 		// Any player can respawn themselves from the Esc menu, for when
 		// they're stuck. It isn't a death, and works once every 10 seconds.
@@ -698,6 +743,10 @@ func (s *Server) welcome(p *Player) map[string]any {
 func (s *Server) addPlayer(name string, b *bot) *Player {
 	s.nextID++
 	p := &Player{ID: s.nextID, Name: name, bot: b, Hue: math.Mod(float64(s.nextID)*0.618034, 1)}
+	p.autoHue = p.Hue
+	if b != nil {
+		p.Hat, p.Model = s.rng.Intn(NumHats+1), s.rng.Intn(NumModels)
+	}
 	s.players[p.ID] = p
 	s.scoreDirty = true
 	return p
@@ -800,6 +849,10 @@ func (s *Server) respawn(p *Player) {
 	p.Alive = true
 	p.Fire = false
 	p.nextFire = s.now() + 0.3
+	p.shieldUntil = 0
+	if r.SpawnShield > 0 {
+		p.shieldUntil = s.now() + r.SpawnShield
+	}
 	p.spawnSeq++
 	p.histN = 0
 	if p.bot != nil {
@@ -931,16 +984,19 @@ func (s *Server) step(dt float64) {
 
 func (s *Server) scores(now float64) map[string]any {
 	type row struct {
-		I int     `json:"i"`
-		N string  `json:"n"`
-		F int     `json:"f"`
-		D int     `json:"d"`
-		B bool    `json:"b"`
-		H float64 `json:"h"`
+		I  int     `json:"i"`
+		N  string  `json:"n"`
+		F  int     `json:"f"`
+		D  int     `json:"d"`
+		B  bool    `json:"b"`
+		H  float64 `json:"h"`
+		Ht int     `json:"ht"`
+		Bd int     `json:"bd"`
+		Cs float64 `json:"cs"`
 	}
 	rows := []row{}
 	for _, p := range s.players {
-		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue)})
+		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(p.Hue), p.Hat, p.Model, p.Chest})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].F != rows[j].F {
@@ -1005,10 +1061,11 @@ func (s *Server) sendSnapshots(now float64) {
 		A bool       `json:"a"`
 		F bool       `json:"f,omitempty"`
 		O bool       `json:"o,omitempty"` // Overdrive
+		S bool       `json:"s,omitempty"` // spawn protection
 	}
 	players := make([]ps, 0, len(s.players))
 	for _, p := range s.players {
-		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil})
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil})
 	}
 	type pj struct {
 		I int        `json:"i"`
@@ -1071,6 +1128,7 @@ func (s *Server) fire(p *Player, now float64) {
 	}
 	w := &Weapons[p.W]
 	p.nextFire = now + w.Refire
+	p.shieldUntil = 0 // firing ends spawn protection
 	if !s.cfg.Rules.InfiniteAmmo {
 		p.Ammo[p.W]--
 	}
@@ -1229,6 +1287,9 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec) {
 	if !p.Alive || s.matchOver {
 		return
+	}
+	if attacker != nil && attacker != p && s.now() < p.shieldUntil {
+		return // spawn protection
 	}
 	if weapon >= 0 {
 		dmg *= s.cfg.Rules.Damage
