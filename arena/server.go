@@ -435,8 +435,8 @@ const (
 	NumModels = 6
 	// MaxChest is the top of the female body's chest slider. 0-1 is the
 	// original range; above 1 the chest is scaled by the slider value, so
-	// 50 makes it 50x the size it is at 1.
-	MaxChest = 50
+	// 10 makes it 10x the size it is at 1.
+	MaxChest = 10
 )
 
 func (s *Server) setLook(p *Player, lk *Look) {

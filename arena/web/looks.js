@@ -7,7 +7,7 @@ export const HAT_NAMES = ["No hat", "Cap", "Top hat", "Beanie", "Cowboy hat", "H
 export const LOOK_HUES = [0, 0.08, 0.15, 0.3, 0.45, 0.55, 0.66, 0.75, 0.85, 0.93];
 
 // buildBody adds the torso and head for body type kind to group g and
-// returns the height of the top of the head. chest (0-50) is the female
+// returns the height of the top of the head. chest (0-10) is the female
 // body's chest slider: it shapes the armored chest plate.
 export function buildBody(g, kind, color, suit, dark, visor, chest = 0) {
   const add = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) => {
@@ -21,8 +21,8 @@ export function buildBody(g, kind, color, suit, dark, visor, chest = 0) {
     case 1: { // female: slimmer torso, ponytail
       add(new THREE.CapsuleGeometry(0.27, 0.5, 6, 12), suit, 0, 1.12, 0, 1, 1, 0.9);
       // 0-1 keeps the original shape; above 1 the chest at slider 1 is scaled
-      // up by the slider value, so 50 makes it 50x the size it is at 1.
-      const c = Math.max(0, Math.min(50, Number.isFinite(chest) ? chest : 0));
+      // up by the slider value, so 10 makes it 10x the size it is at 1.
+      const c = Math.max(0, Math.min(10, Number.isFinite(chest) ? chest : 0));
       const base = Math.min(c, 1), grow = Math.max(c, 1);
       for (const x of [-0.11, 0.11]) {
         // a wider but still realistic range, so it reads on these chunky models
