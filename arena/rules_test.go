@@ -99,3 +99,27 @@ func TestMovementRules(t *testing.T) {
 		t.Fatalf("low gravity fell %.2f, normal %.2f", low, normal)
 	}
 }
+
+func TestIonRepeaterHits(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MinPlayers = 0
+	cfg.Rules.Map = "foundry"
+	s := New(cfg)
+	a := s.addPlayer("A", nil)
+	b := s.addPlayer("B", nil)
+	s.respawn(a)
+	s.respawn(b)
+	a.Pos, a.Yaw, a.Pitch = Vec{0, 0, -14}, 0, 0 // facing -Z
+	b.Pos = Vec{0, 0, -20}
+	a.Has[WIon], a.Ammo[WIon], a.W = true, 10, WIon
+	s.fire(a, s.now())
+	if len(s.projs) != 1 || s.projs[0].w != WIon {
+		t.Fatalf("projectiles %v", s.projs)
+	}
+	for i := 0; i < 60 && len(s.projs) > 0; i++ {
+		s.stepProjectiles(1.0/60, s.now())
+	}
+	if b.HP != 100-Weapons[WIon].Damage {
+		t.Fatalf("B has %v HP after an ion bolt", b.HP)
+	}
+}
