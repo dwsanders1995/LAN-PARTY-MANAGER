@@ -345,6 +345,19 @@ func TestPlayerLook(t *testing.T) {
 	}
 }
 
+func TestChestSliderRange(t *testing.T) {
+	s := New(DefaultConfig())
+	p := s.addPlayer("Chest", nil)
+	for _, tc := range []struct{ in, want float64 }{
+		{0.3, 0.3}, {1, 1}, {2.5, 2.5}, {50, 50}, {75, 50}, {-3, 0}, {math.NaN(), 0}, {math.Inf(1), 50},
+	} {
+		s.handleMsg(p, &inMsg{T: "look", Look: &Look{H: -1, Model: 1, Chest: tc.in}})
+		if p.Chest != tc.want {
+			t.Errorf("chest %v: got %v, want %v", tc.in, p.Chest, tc.want)
+		}
+	}
+}
+
 func TestSpawnProtection(t *testing.T) {
 	s := New(DefaultConfig())
 	s.resetMatch()
