@@ -161,7 +161,7 @@ func TestOutOfBoundsPlayerRespawns(t *testing.T) {
 	if p.spawnSeq != seq+2 {
 		t.Fatalf("respawned %d times, want 2", p.spawnSeq-seq)
 	}
-	if p.Deaths != 0 || p.Frags != 0 {
-		t.Fatalf("deaths %d frags %d, want 0 and 0", p.Deaths, p.Frags)
+	if p.Deaths != 0 || p.Frags != -1 {
+		t.Fatalf("deaths %d frags %d, want 0 and -1 (falling off costs a frag, the walls don't)", p.Deaths, p.Frags)
 	}
 }

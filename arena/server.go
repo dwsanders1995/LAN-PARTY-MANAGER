@@ -598,7 +598,11 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 			return
 		}
 		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 {
-			s.respawn(p) // flew or fell far out of the arena: back to a spawn, no death
+			if np.Y < -30 {
+				s.fellOff(p)
+			} else {
+				s.respawn(p) // flew far out past the walls: back to a spawn, no death
+			}
 			return
 		}
 		p.Pos = np
@@ -990,9 +994,13 @@ func (s *Server) step(dt float64) {
 			}
 			continue
 		}
-		if p.Pos.Y < -20 || s.level.OutOfBounds(p.Pos) {
-			// Leaving the arena (past the walls or falling off) just puts
-			// the player back at a spawn point: no death, no frag lost.
+		if p.Pos.Y < -20 {
+			s.fellOff(p)
+			continue
+		}
+		if s.level.OutOfBounds(p.Pos) {
+			// Leaving past the walls just puts the player back at a spawn
+			// point: no death, no frag lost.
 			s.respawn(p)
 			continue
 		}
@@ -1679,4 +1687,19 @@ func modeName(m string) string {
 		return "Zombies (co-op)"
 	}
 	return "Free-for-all"
+}
+
+// fellOff handles a player who fell off the map: they lose a frag (not in
+// Gun Game, where frags are weapon levels) and respawn right away, without
+// a death or a death screen.
+func (s *Server) fellOff(p *Player) {
+	if !s.matchOver && !p.zombie && s.mode() != "gungame" {
+		p.Frags--
+		s.scoreDirty = true
+		if p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "note", "text": "You fell off the map: -1 frag"})
+		}
+		s.broadcastChat("", p.Name+" fell off the map (-1 frag)")
+	}
+	s.respawn(p)
 }

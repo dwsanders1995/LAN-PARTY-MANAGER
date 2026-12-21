@@ -65,8 +65,8 @@ Nuke: aim at a player and press N (D-pad up on a controller).
 Health bars over every player's head.
 Spawn protection: 2 seconds by default, the host can change it.
 Character (Esc menu): pick a color, one of six bodies and one of five hats.
-Respawn in the Esc menu if you're stuck; leaving the arena respawns you
-without counting a death.
+Respawn in the Esc menu if you're stuck. Going past the walls respawns you
+for free; falling off the map costs a frag and respawns you right away.
 Host lock-on (off by default, Host settings in the Esc menu): the host
 holds right-click to lock on, see and shoot through walls.
 Aim assist: controller players ask for it in the Esc menu and the host
