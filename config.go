@@ -139,14 +139,14 @@ func defaultConfig() Config {
 				SetupHelp: "Put your Golf With Your Friends install (with Golf With Your Friends.exe) in the GAMES\\GOLF_WITH_FRIENDS folder. Everyone's game opens; the host makes a lobby in the game and the others join it.",
 			},
 			{
-				ID: "tfc", Name: "Team Fortress Classic", Dir: gameDir("TEAM_FORTRESS_CLASSIC"), FindAnyExe: true,
-				ClientExe: "hl.exe", AltClientExes: []string{"xash3d.exe", "tfc.exe"},
-				// the host's game runs a listen server on 2fort and everyone connects to it
-				HostArgs: []string{"-game", "tfc", "+name", "{name}", "+hostname", "{name}", "+maxplayers", "16",
-					"+sv_lan", "1", "+map", "2fort"},
-				JoinArgs:  []string{"-game", "tfc", "+name", "{name}", "+connect", "{host}:27015"},
+				ID: "tfc", Name: "Team Fortress Classic", Dir: gameDir("TEAM_FORTRESS_CLASSIC"),
+				ClientExe: xashExeName, AltClientExes: []string{"hl.exe", "tfc.exe"},
+				// Xash3D FWGS is bundled in the launcher and deployed automatically on launch.
+				// The host starts a LAN listen server straight into 2fort Capture the Flag.
+				HostArgs:  append([]string(nil), defaultTFCHostArgs...),
+				JoinArgs:  append([]string(nil), defaultTFCJoinArgs...),
 				JoinDelay: 12,
-				SetupHelp: "Put a Half-Life install with Team Fortress Classic (hl.exe and the tfc folder) in the GAMES\\TEAM_FORTRESS_CLASSIC folder.",
+				SetupHelp: "Put Half-Life.zip or a Half-Life install with Team Fortress Classic (hl.exe and the tfc folder) in the GAMES\\TEAM_FORTRESS_CLASSIC folder. Steam-free Xash3D is bundled and prepared automatically when launching.",
 			},
 			ps2Game("burnout3", "Burnout 3: Takedown", "BURNOUT_3", "xemu.exe"),
 			ps2Game("twistedmetal", "Twisted Metal: Black", "TWISTED_METAL_BLACK"),
@@ -252,6 +252,13 @@ func mergeGames(loaded []Game) []Game {
 		}
 		if g.Name == "" {
 			g.Name = def.Name
+		}
+		if def.isTFC() && (g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe")) {
+			g.ClientExe = def.ClientExe
+			g.AltClientExes = def.AltClientExes
+			g.FindAnyExe = def.FindAnyExe
+			g.HostArgs = append([]string(nil), def.HostArgs...)
+			g.JoinArgs = append([]string(nil), def.JoinArgs...)
 		}
 		if len(g.AltClientExes) == 0 || strings.EqualFold(g.ClientExe, def.ClientExe) {
 			g.AltClientExes = def.AltClientExes
