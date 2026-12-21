@@ -104,6 +104,7 @@ function showLanding(message = "") {
     if (info.name && !input.value) input.value = info.name;
     if (allowRemote && info.address) {
       $("address-input").value = info.address;
+      $("address-remembered").hidden = false;
       $("remote-box").open = true;
     }
   }).catch(() => {});

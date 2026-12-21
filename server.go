@@ -397,7 +397,7 @@ func (a *App) handleInfo(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		info["name"] = a.cfg.PlayerName
 		if !isHostRole(a.role) {
-			info["address"] = a.cfg.LobbyAddress
+			info["address"] = previousAddress(a.cfg)
 		}
 		a.mu.Unlock()
 	}
@@ -438,6 +438,7 @@ func (a *App) handleJoin(w http.ResponseWriter, r *http.Request) {
 		a.lobby.SetName(name)
 		a.setFirstLocal(name)
 		a.cfg.PlayerName, a.cfg.LobbyAddress = name, address
+		rememberAddress(&a.cfg, address)
 		if a.saveCfg != nil {
 			a.saveCfg(a.cfg)
 		}
