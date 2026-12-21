@@ -2277,7 +2277,7 @@ $("r-default").addEventListener("click", () => sendHost({
 // Saved per player slot on this PC.
 function lookFor(L) {
   const lk = (settings.looks || [])[L.idx] || {};
-  return { h: typeof lk.h === "number" ? lk.h : -1, hat: lk.hat | 0, body: lk.body | 0, chest: typeof lk.chest === "number" ? lk.chest : 0.3 };
+  return { h: typeof lk.h === "number" ? lk.h : -1, hat: lk.hat | 0, body: lk.body | 0, chest: typeof lk.chest === "number" && Number.isFinite(lk.chest) ? Math.max(0, Math.min(10, lk.chest)) : 0.3 };
 }
 function lookLocal() { return menuBy && locals.includes(menuBy) ? menuBy : primary(); }
 function setLook(change) {

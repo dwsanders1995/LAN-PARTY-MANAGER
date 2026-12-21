@@ -349,7 +349,7 @@ func TestChestSliderRange(t *testing.T) {
 	s := New(DefaultConfig())
 	p := s.addPlayer("Chest", nil)
 	for _, tc := range []struct{ in, want float64 }{
-		{0.3, 0.3}, {1, 1}, {2.5, 2.5}, {50, 50}, {75, 50}, {-3, 0}, {math.NaN(), 0}, {math.Inf(1), 50},
+		{0.3, 0.3}, {1, 1}, {2.5, 2.5}, {10, 10}, {10.5, 10}, {50, 10}, {75, 10}, {-3, 0}, {math.NaN(), 0}, {math.Inf(1), 10},
 	} {
 		s.handleMsg(p, &inMsg{T: "look", Look: &Look{H: -1, Model: 1, Chest: tc.in}})
 		if p.Chest != tc.want {
