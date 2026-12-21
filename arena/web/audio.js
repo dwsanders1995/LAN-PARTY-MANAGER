@@ -136,6 +136,8 @@ const recipes = {
     noise("bandpass", 5000, 400, 3, 0.5, 0.35, d);
     tone("square", 300, 60, 0.3, 0.12, d);
   },
+  knife(d) { noise("highpass", 3000, 6000, 1, 0.1, 0.25, d); },
+  grenade(d) { tone("sine", 600, 300, 0.12, 0.15, d); noise("lowpass", 800, 300, 1, 0.08, 0.1, d); },
   jump(d) { tone("sine", 220, 420, 0.1, 0.12, d); },
   land(d) { noise("lowpass", 500, 100, 1, 0.08, 0.15, d); },
   pad(d) {

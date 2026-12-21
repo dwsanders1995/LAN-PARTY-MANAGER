@@ -582,6 +582,21 @@ function makeGun(idx) {
       for (let i = 0; i < 3; i++) add(new THREE.TorusGeometry(0.075, 0.018, 6, 14), glow, 0, 0.02, -0.25 - i * 0.1);
       add(new THREE.BoxGeometry(0.06, 0.06, 0.2), glow, 0, 0.11, 0.05);
       break;
+    case 7: { // knife: a blade and a grip
+      const steel = new THREE.MeshStandardMaterial({ color: 0xd8dee8, roughness: 0.25, metalness: 0.9 });
+      add(new THREE.BoxGeometry(0.035, 0.07, 0.34), steel, 0, 0.02, -0.25);
+      add(new THREE.BoxGeometry(0.06, 0.05, 0.035), body, 0, 0.0, -0.06);
+      add(new THREE.BoxGeometry(0.045, 0.06, 0.18), new THREE.MeshStandardMaterial({ color: 0x2a1f18, roughness: 0.8 }), 0, 0, 0.06);
+      break;
+    }
+    case 8: { // grenade: a ribbed ball with a pin
+      const shell = new THREE.MeshStandardMaterial({ color: 0x4f6a3a, roughness: 0.7, metalness: 0.2 });
+      add(new THREE.SphereGeometry(0.09, 12, 10), shell, 0, 0, -0.15);
+      add(new THREE.TorusGeometry(0.09, 0.012, 6, 14), glow, 0, 0, -0.15, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8), body, 0, 0.1, -0.15);
+      add(new THREE.TorusGeometry(0.025, 0.006, 6, 10), body, 0.03, 0.13, -0.15);
+      break;
+    }
   }
   return g;
 }
@@ -826,6 +841,15 @@ function projMesh(id, w) {
   let m = projMeshes.get(id);
   if (m) return m;
   m = new THREE.Group();
+  if (w === 8) { // grenade
+    m.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ color: 0x4f6a3a, roughness: 0.7 })));
+    m.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: 0xff4020 })));
+    m.userData.grenade = true;
+    m.userData.lastTrail = 0;
+    scene.add(m);
+    projMeshes.set(id, m);
+    return m;
+  }
   const ion = w === 5;
   const core = new THREE.Mesh(new THREE.SphereGeometry(ion ? 0.1 : 0.14, 10, 8), new THREE.MeshBasicMaterial({ color: ion ? 0xd8e4ff : 0xffe0a0 }));
   const glow = new THREE.Mesh(new THREE.SphereGeometry(ion ? 0.28 : 0.35, 12, 8),
@@ -1104,6 +1128,9 @@ function onMessage(L, m) {
     case "fx": if (shared) onFx(m); break;
     case "score": if (shared) onScores(m); break;
     case "chat": if (shared) addChat(m.n, m.text); break;
+    case "note": centerMsg(L, m.text, 3); break;
+    case "wave": if (L.connected) centerMsg(L, `Wave ${m.n}`, 2.5); if (shared) sfx.play("streak"); break;
+    case "flag": if (shared) sfx.play(m.k === "cap" ? "frag" : "pad"); break;
     case "bots": if (shared) setBotsSelect(m.n); break;
     case "rules": if (shared) { setRulesUI(m.rules); renderVotes(); } break;
     case "votes": if (shared) { votes = m.v; renderVotes(); } break;
@@ -1139,8 +1166,11 @@ function onSnapshot(L, m, shared) {
   const s = m.me, me = L.me;
   me.hp = s.hp; me.ar = s.ar; me.am = s.am; me.has = s.has;
   const od = s.od || 0, st = s.st || 0;
-  h(L, "streak").textContent = od > 0 ? `OVERDRIVE ${od}s` : st >= 2 && !(rules && rules.streaksOff) ? `Streak ${st}` : "";
-  h(L, "streak").classList.toggle("od", od > 0);
+  L.nukes = s.nk || 0;
+  L.team = s.tm || 0;
+  h(L, "streak").textContent = L.nukes > 0 ? `DRONE NUKE READY: press ${L.dev === "pad" ? "D-pad up" : "N"}` : od > 0 ? `OVERDRIVE ${od}s` : st >= 2 && !(rules && rules.streaksOff) ? `Streak ${st}` : "";
+  h(L, "streak").classList.toggle("od", od > 0 || L.nukes > 0);
+  if (shared) updateModeObjects(m);
   if (!(me.has & (1 << me.w))) me.w = s.w;
   if (me.alive && !s.alive) me.alive = false;
 }
@@ -1156,9 +1186,20 @@ function onFx(m) {
       for (const L of locals) if (L.connected) L.shake = Math.max(L.shake, 0.3);
       return;
     }
+    if (m.w === 101) { // drone nuke: a huge fireball
+      for (let i = 0; i < 7; i++) explosion([m.a[0] + Math.cos(i) * 4 * (i > 0), m.a[1] + 0.5 + (i % 3), m.a[2] + Math.sin(i) * 4 * (i > 0)]);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0xffd080, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      ball.position.set(...m.a);
+      addEffect(ball, 1.2, (t) => { ball.scale.setScalar(2 + t * 14); ball.material.opacity = 1 - t; });
+      flash(m.a, "#ffc070", 120, 0.8, 30);
+      sfx.play("boom", m.a, 3);
+      for (const L of locals) if (L.connected) L.shake = Math.max(L.shake, 0.6);
+      return;
+    }
     explosion(m.a); sfx.play("boom", m.a, 1.2); return;
   }
-  if (m.k === "mark") { strikeMark(m.a, m.d); sfx.play("mark", m.a, 1); return; }
+  if (m.k === "mark") { strikeMark(m.a, m.d, m.big); sfx.play("mark", m.a, 1); return; }
   if (m.k === "item") { sfx.play("respawnItem", m.a, 0.7); return; }
   if (m.k === "spawn") { spawnFx(m.a); const p = primary().me.pos; if (Math.hypot(m.a[0] - p.x, m.a[2] - p.z) > 1) sfx.play("spawn", m.a, 0.5); return; }
   if (m.k !== "shot") return;
@@ -1192,8 +1233,9 @@ function onFx(m) {
   if (!L) flash(from, color, 12, 0.08, 6);
 }
 
-const streakNames = { supply: "Supply Drop", overdrive: "Overdrive", strike: "Orbital Strike" };
-const streakHelp = { supply: "+75 armor, full ammo", overdrive: "double damage for 15 s", strike: "blasts are landing on every enemy" };
+const streakNames = { supply: "Supply Drop", overdrive: "Overdrive", strike: "Orbital Strike", nuke: "Drone Nuke" };
+const streakHelp = { supply: "+75 armor, full ammo", overdrive: "double damage for 15 s", strike: "blasts are landing on every enemy",
+  nuke: "aim at a player and press N or D-pad up" };
 function onStreak(m) {
   const who = names.get(m.p);
   for (const L of locals) {
@@ -1205,8 +1247,9 @@ function onStreak(m) {
 }
 
 // strikeMark shows where an Orbital Strike blast is about to land.
-function strikeMark(a, secs) {
-  const ring = new THREE.Mesh(new THREE.RingGeometry(4.6, 5, 40),
+function strikeMark(a, secs, big = false) {
+  const r = big ? 14 : 5;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.5, r, 48),
     new THREE.MeshBasicMaterial({ color: 0xff4020, transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(a[0], a[1] + 0.08, a[2]);
@@ -1223,7 +1266,7 @@ function onKill(L, m, shared) {
     if (m.k < 0 || m.k === m.v) {
       li.append(nameSpan(m.v, vName), document.createTextNode(m.w < 0 ? " left the arena" : " blew themself up"));
     } else {
-      const w = document.createElement("span"); w.className = "w"; w.textContent = m.w === 100 ? "Orbital Strike" : W[m.w] ? W[m.w].name : "";
+      const w = document.createElement("span"); w.className = "w"; w.textContent = m.w === 100 ? "Orbital Strike" : m.w === 101 ? "Drone Nuke" : m.w === -2 ? "Zombie" : W[m.w] ? W[m.w].name : "";
       li.append(nameSpan(m.k, killer ? killer.n : "?"), w, nameSpan(m.v, vName));
     }
     $("feed").append(li);
@@ -1291,7 +1334,7 @@ function onScores(m) {
     seen.add(r.i);
     const old = names.get(r.i);
     if (!old || old.n !== r.n || old.h !== r.h || old.ht !== r.ht || old.bd !== r.bd || old.cs !== (r.cs || 0) || old.as !== !!r.as) {
-      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0, as: !!r.as });
+      names.set(r.i, { n: r.n, h: r.h, b: r.b, ht: r.ht || 0, bd: r.bd || 0, cs: r.cs || 0, as: !!r.as, tm: r.tm || 0, z: !!r.z });
       if (old) removeAvatar(r.i);
     }
   }
@@ -1304,7 +1347,8 @@ function onScores(m) {
 
 function renderScoreboard() {
   const m = scores;
-  const rows = m.ps.map((r, i) => {
+  const list = m.ps.filter((r) => !r.z); // zombies aren't on the scoreboard
+  const rows = list.map((r, i) => {
     const tr = document.createElement("tr");
     if (localById(r.i)) tr.className = "me";
     const sw = document.createElement("span");
@@ -1314,6 +1358,7 @@ function renderScoreboard() {
     name.append(sw, document.createTextNode(" " + r.n));
     if (r.i === leaderId) { const c = document.createElement("span"); c.className = "crown-icon"; c.textContent = " \u265B"; c.title = "Leading the match"; name.append(c); }
     if (r.b) { const b = document.createElement("span"); b.className = "bot"; b.textContent = "BOT"; name.append(b); }
+    if (r.tm) { const b = document.createElement("span"); b.className = "bot team-tag t" + r.tm; b.textContent = r.tm === 1 ? "RED" : "BLUE"; name.append(b); }
     if (r.as) { const b = document.createElement("span"); b.className = "bot assist-tag"; b.textContent = "AIM ASSIST"; b.title = "Using controller aim assist"; name.append(b); }
     const td = (t) => { const c = document.createElement("td"); c.textContent = t; return c; };
     tr.append(td(i + 1), name, td(r.f), td(r.d));
@@ -1325,14 +1370,16 @@ function renderScoreboard() {
     $("sb-sub").textContent = `${m.win ? "Next match" : "Match starts"} in ${m.left} s`;
   } else {
     $("sb-title").textContent = "Scores";
-    $("sb-sub").textContent = `First to ${m.limit} frags · ${fmtTime(m.left)} left`;
+    $("sb-sub").textContent = modeSub(m);
   }
   $("scoreboard").hidden = !(m.over || (showScores && anyConnected())) || ended;
-  const leader = m.ps[0];
+  const leader = list[0];
   for (const L of locals) {
-    const mine = m.ps.find((r) => r.i === L.id);
+    const mine = list.find((r) => r.i === L.id);
     const el = h(L, "standing");
     if (!mine || !leader) { el.textContent = ""; continue; }
+    const line = modeLine(m, mine);
+    if (line) { el.textContent = line; el.classList.remove("leading"); continue; }
     el.textContent = leaderId === L.id
       ? `\u265B You lead · ${mine.f}` + (m.ps[1] ? ` (next ${m.ps[1].f})` : "")
       : `You ${mine.f} · ${leader.n} ${leader.f}`;
@@ -1342,6 +1389,98 @@ function renderScoreboard() {
   if (m.vote !== lastVoteOpen) { lastVoteOpen = m.vote; if (!m.vote) myVote = ""; }
   renderVotes();
 }
+// Game mode text for the scoreboard and the line under the clock.
+const MODE_NAMES = { ffa: "Free-for-all", gungame: "Gun Game", tdm: "Team Deathmatch", ctf: "Capture the Flag", zombies: "Zombies" };
+function modeSub(m) {
+  const name = MODE_NAMES[m.mode] || "Free-for-all";
+  switch (m.mode) {
+    case "gungame": return `${name} · kill with each weapon in turn, the knife last · ${fmtTime(m.left)} left`;
+    case "tdm": return `${name} · Red ${m.teams[0]} · Blue ${m.teams[1]} · first team to ${m.limit} · ${fmtTime(m.left)} left`;
+    case "ctf": return `${name} · Red ${m.teams[0]} · Blue ${m.teams[1]} captures · first to ${m.limit} · ${fmtTime(m.left)} left`;
+    case "zombies": return `${name} (co-op) · wave ${m.wave || 1} · ${m.zl || 0} zombies left`;
+  }
+  return `First to ${m.limit} frags · ${fmtTime(m.left)} left`;
+}
+function modeLine(m, mine) {
+  switch (m.mode) {
+    case "gungame": {
+      const ladder = [0, 1, 5, 2, 3, 4, 6, 8, 7];
+      const w = W[ladder[Math.min(mine.f, ladder.length - 1)]];
+      return `Weapon ${Math.min(mine.f + 1, ladder.length)}/${ladder.length}: ${w ? w.name : ""}`;
+    }
+    case "tdm": case "ctf": {
+      const t = mine.tm === 1 ? "Red" : "Blue";
+      return `${t} team · Red ${m.teams[0]} · Blue ${m.teams[1]}${m.mode === "ctf" ? " captures" : ""}`;
+    }
+    case "zombies": return `Wave ${m.wave || 1} · ${m.zl || 0} zombies left · ${mine.f} kills`;
+  }
+  return "";
+}
+
+// ---------- flags and drones (capture the flag, Drone Nuke) ----------
+const flagMeshes = new Map(); // team -> {group, base}
+const droneMeshes = new Map();
+function makeFlag(team) {
+  const color = team === 1 ? 0xff3a2a : 0x3a7aff;
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0xc8c8d0, metalness: 0.8, roughness: 0.3 })));
+  g.children[0].position.y = 1.2;
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.03), glowMat("#" + new THREE.Color(color).getHexString(), 1.4));
+  cloth.position.set(0.47, 2.05, 0);
+  g.add(cloth);
+  scene.add(g);
+  const base = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 32),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
+  base.rotation.x = -Math.PI / 2;
+  scene.add(base);
+  return { group: g, base, cloth };
+}
+function makeDrone() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 0.9), new THREE.MeshStandardMaterial({ color: 0x2a2f38, metalness: 0.7, roughness: 0.4 })));
+  for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) {
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.03, 12), new THREE.MeshBasicMaterial({ color: 0x9aa0a8, transparent: true, opacity: 0.5 }));
+    r.position.set(x, 0.15, z);
+    g.add(r);
+  }
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff2a10 }));
+  eye.position.y = -0.18;
+  g.add(eye);
+  g.userData.eye = eye;
+  scene.add(g);
+  return g;
+}
+function updateModeObjects(m) {
+  const fl = m.fl || [];
+  const seenF = new Set();
+  for (const f of fl) {
+    seenF.add(f.t);
+    let o = flagMeshes.get(f.t);
+    if (!o) { o = makeFlag(f.t); flagMeshes.set(f.t, o); }
+    o.base.position.set(f.b[0], f.b[1] + 0.06, f.b[2]);
+    o.carrier = f.c;
+    if (f.c) {
+      const a = avatars.get(f.c);
+      const L = localById(f.c);
+      if (L) { o.group.visible = false; continue; }
+      if (a) { o.group.visible = a.alive; o.group.position.set(a.group.position.x, a.group.position.y + 0.4, a.group.position.z); continue; }
+    }
+    o.group.visible = true;
+    o.group.position.set(f.p[0], f.p[1], f.p[2]);
+  }
+  for (const [t, o] of flagMeshes) if (!seenF.has(t)) { scene.remove(o.group); scene.remove(o.base); flagMeshes.delete(t); }
+  const seenD = new Set();
+  for (const d of m.dr || []) {
+    seenD.add(d.i);
+    let g = droneMeshes.get(d.i);
+    if (!g) { g = makeDrone(); droneMeshes.set(d.i, g); }
+    g.position.set(d.p[0], d.p[1], d.p[2]);
+    g.rotation.y += 0.3;
+    g.userData.eye.material.color.setHex(Math.floor(now() * 6) % 2 ? 0xff2a10 : 0xffe0a0);
+  }
+  for (const [i, g] of droneMeshes) if (!seenD.has(i)) { scene.remove(g); droneMeshes.delete(i); }
+}
+
 let lastVoteOpen = false;
 let scoreClockBase = { left: 0, at: 0, over: false };
 function fmtTime(s) { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
@@ -1497,7 +1636,8 @@ window.addEventListener("keydown", (e) => {
   }
   if (!locked || !kbmLocal) return;
   if (e.code === "KeyT" || e.code === "Enter") { e.preventDefault(); openChat(); return; }
-  if (/^Digit[1-7]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
+  if (/^Digit[1-9]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
+  if (e.code === "KeyN" && kbmLocal.nukes > 0) send(kbmLocal, { t: "nuke" });
   if (e.code === "Space") e.preventDefault();
   keys.add(e.code);
 });
@@ -1540,7 +1680,8 @@ const PAD_ACTIONS = [
   { key: "run", name: "Run (stays on until you stop)", def: [10] },
   { key: "next", name: "Next weapon", def: [5, 3, 15] },
   { key: "prev", name: "Previous weapon", def: [4, 2, 14] },
-  { key: "lance", name: "Lance", def: [12] },
+  { key: "nuke", name: "Call in a Drone Nuke", def: [12] },
+  { key: "lance", name: "Lance", def: [] },
   { key: "launcher", name: "Havoc Launcher", def: [13] },
   { key: "scores", name: "Scores (hold)", def: [8] },
   { key: "zoom", name: "Longshot scope (hold)", def: [6] },
@@ -1552,6 +1693,8 @@ function padBinds() {
   const saved = settings.padBinds || {};
   const out = {};
   for (const a of PAD_ACTIONS) out[a.key] = Array.isArray(saved[a.key]) ? saved[a.key].filter((b) => Number.isInteger(b) && b !== 9) : a.def.slice();
+  // before v2.5.1 D-pad up picked the Lance; it calls in the Drone Nuke now
+  if (!Array.isArray(saved.nuke) && out.lance.length === 1 && out.lance[0] === 12) out.lance = [];
   return out;
 }
 let binds = padBinds();
@@ -1630,6 +1773,7 @@ function readPad(L, pads, dt) {
     if (hit("prev")) cycleWeapon(L, -1);
   }
   if (hit("lance")) selectWeapon(L, 4);
+  if (hit("nuke") && L.nukes > 0) send(L, { t: "nuke" });
   if (hit("launcher")) selectWeapon(L, 2);
   const scoresHeld = held("scores");
   if (scoresHeld !== L.scoresHeld) { L.scoresHeld = scoresHeld; showScores = locals.some((x) => x.scoresHeld); renderScoreboard(); }
@@ -1782,7 +1926,7 @@ function assistTarget(L) {
   const aim = aimDir(me.yaw, me.pitch);
   let best = null;
   for (const [id, av] of avatars) {
-    if (id === L.id || !av.alive) continue;
+    if (id === L.id || !av.alive || !isFoe(L, id)) continue;
     const p = av.group.position;
     const d = new THREE.Vector3(p.x - eye.x, p.y + 1.1 - eye.y, p.z - eye.z);
     const dist = d.length();
@@ -1796,6 +1940,15 @@ function assistTarget(L) {
   return best;
 }
 
+// isFoe says whether player id is an enemy of local player L (teammates and,
+// in zombies, other survivors aren't).
+function isFoe(L, id) {
+  const me = names.get(L.id) || {}, o = names.get(id) || {};
+  if (scores.mode === "zombies") return !!me.z !== !!o.z;
+  if (me.tm && o.tm === me.tm) return false;
+  return true;
+}
+
 // Host lock-on (off unless the host turns it on in Host settings): while
 // the host holds right-click, the aim snaps to the nearest enemy (the head
 // with the Longshot), enemies show through walls, and the server lets the
@@ -1805,7 +1958,7 @@ function lockOn(L) {
   const eye = new THREE.Vector3(me.pos.x, me.pos.y + P.eye, me.pos.z);
   let best = null, bestD = Infinity;
   for (const [id, av] of avatars) {
-    if (id === L.id || !av.alive || locals.some((x) => x.id === id)) continue;
+    if (id === L.id || !av.alive || locals.some((x) => x.id === id) || !isFoe(L, id)) continue;
     const p = av.group.position;
     const d = new THREE.Vector3(p.x - eye.x, p.y + (me.w === 6 ? 1.62 : 1.1) - eye.y, p.z - eye.z);
     const dist = d.length();
@@ -2001,7 +2154,7 @@ function setBotsSelect(n) {
 $("bots").addEventListener("change", () => sendHost({ t: "bots", n: +$("bots").value }));
 
 // host match settings: weapons, respawn and health for everyone
-const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot"];
+const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot", "grenade"];
 function setRulesUI(r) {
   rules = r;
   $("r-map").value = r.map || "starfall";
@@ -2011,6 +2164,8 @@ function setRulesUI(r) {
   $("r-ammo").checked = !!r.infiniteAmmo;
   setSelectNear("r-respawn", r.respawnDelay);
   setSelectNear("r-shield", r.spawnShield || 2);
+  $("r-mode").value = r.mode || "ffa";
+  setSelectNear("r-grenade", r.grenadeDamage || 1);
   setSelectNear("r-health", r.startHealth);
   setSelectNear("r-armor", r.startArmor);
   $("r-hp-pickups").checked = !!r.healthPickups;
@@ -2036,6 +2191,8 @@ function collectRules() {
     infiniteAmmo: $("r-ammo").checked,
     respawnDelay: +$("r-respawn").value,
     spawnShield: +$("r-shield").value,
+    mode: $("r-mode").value,
+    grenadeDamage: +$("r-grenade").value,
     startHealth: +$("r-health").value,
     startArmor: +$("r-armor").value,
     healthPickups: $("r-hp-pickups").checked,
@@ -2052,7 +2209,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
+  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, mode: "ffa", grenadeDamage: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
 }));
 
 // Character: color, hat and body for the player who opened the menu.
@@ -2388,7 +2545,7 @@ function frame() {
   for (const L of locals) placeCamera(L, dt);
   const ear = primary();
   sfx.setListener(ear.camera.position.x, ear.camera.position.y, ear.camera.position.z, ear.me.yaw);
-  $("clock").textContent = fmtTime(scoreClockBase.left - (now() - scoreClockBase.at));
+  $("clock").textContent = scores.mode === "zombies" && !scores.over ? `Wave ${scores.wave || 1}` : fmtTime(scoreClockBase.left - (now() - scoreClockBase.at));
 
   // one view per player; each hides their own body and the others' guns
   const H = window.innerHeight;

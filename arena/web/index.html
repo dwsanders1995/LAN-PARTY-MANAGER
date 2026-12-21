@@ -118,6 +118,7 @@
           <label class="check"><input type="checkbox" id="r-w-lance"> Lance</label>
           <label class="check"><input type="checkbox" id="r-w-ion"> Ion Repeater</label>
           <label class="check"><input type="checkbox" id="r-w-longshot"> Longshot (sniper)</label>
+          <label class="check"><input type="checkbox" id="r-w-grenade"> Grenades</label>
         </div>
         <label>Weapon damage
           <select id="r-damage">
@@ -130,6 +131,19 @@
           <select id="r-respawn">
             <option value="0">Instant</option><option value="1">1 second (normal)</option><option value="3">3 seconds</option>
             <option value="5">5 seconds</option><option value="10">10 seconds</option>
+          </select>
+        </label>
+        <label title="Changing the mode restarts the match">Game mode
+          <select id="r-mode">
+            <option value="ffa">Free-for-all</option><option value="gungame">Gun Game</option>
+            <option value="tdm">Team Deathmatch</option><option value="ctf">Capture the Flag</option>
+            <option value="zombies">Zombies (co-op)</option>
+          </select>
+        </label>
+        <label>Grenade damage
+          <select id="r-grenade">
+            <option value="0.5">50%</option><option value="1">100% (normal)</option><option value="1.5">150%</option>
+            <option value="2">200%</option><option value="3">300%</option>
           </select>
         </label>
         <label title="Players who just spawned can't be hurt for this long, or until they fire.">Spawn protection
@@ -212,7 +226,7 @@
     </details>
     <div class="keys">
       <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span><span><kbd>Shift</kbd> run</span>
-      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>7</kbd> / wheel weapons</span><span><kbd>Right mouse</kbd> Longshot scope</span>
+      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>9</kbd> / wheel weapons (8 knife, 9 grenades)</span><span><kbd>N</kbd> Drone Nuke</span><span><kbd>Right mouse</kbd> Longshot scope</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
     </div>
     <div class="keys" id="pad-keys"></div>

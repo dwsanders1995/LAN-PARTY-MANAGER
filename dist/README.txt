@@ -56,8 +56,13 @@ match starts with a 20-second arena vote (also in the break after a match);
 the host can start right away or pick the arena in the Esc menu.
 Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
 5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
-Kill streaks (host can turn off): 3 Supply Drop, 5 Overdrive,
+Kill streaks (host can turn off): 3 Supply Drop, 5 Drone Nuke,
 7 Orbital Strike. Controller buttons can be changed in the Esc menu.
+Game modes (host, Esc menu): Free-for-all, Gun Game, Team Deathmatch,
+Capture the Flag and Zombies (co-op waves). Everyone has a knife (8) and
+grenades (9); the host sets grenade damage. 5 kills in a row gives a Drone
+Nuke: aim at a player and press N (D-pad up on a controller).
+Spawn protection: 2 seconds by default, the host can change it.
 Character (Esc menu): pick a color, one of six bodies and one of five hats.
 Respawn in the Esc menu if you're stuck; leaving the arena respawns you
 without counting a death.
