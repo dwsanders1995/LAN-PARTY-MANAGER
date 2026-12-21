@@ -18,6 +18,17 @@ const (
 var teamNames = [3]string{"", "Red", "Blue"}
 var teamHues = [3]float64{0, 0.0, 0.6}
 
+// displayHue is the color hue other players see for p: the player's own
+// color, except in team modes, where everyone on a team wears the team
+// color (Red or Blue). The player's own Hue is never changed, so their
+// chosen color comes back when the mode isn't a team mode.
+func (s *Server) displayHue(p *Player) float64 {
+	if p.team != 0 && p.team < len(teamHues) {
+		return teamHues[p.team]
+	}
+	return p.Hue
+}
+
 // gunLadder is the weapon order in Gun Game: a kill moves the killer up one
 // rung, and a kill with the last one (the knife) wins.
 var gunLadder = []int{WBlaster, WScatter, WIon, WHavoc, WArc, WLance, WLongshot, WGrenade, WKnife}

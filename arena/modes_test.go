@@ -1,6 +1,7 @@
 package arena
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -237,5 +238,73 @@ func TestModesWithBots(t *testing.T) {
 				t.Error("no one died")
 			}
 		})
+	}
+}
+
+func TestCTFTeamColors(t *testing.T) {
+	shown := func(s *Server) map[int][2]float64 {
+		b, err := json.Marshal(s.scores(s.now())["ps"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct {
+			I  int
+			H  float64
+			Tm int
+		}
+		if err := json.Unmarshal(b, &rows); err != nil {
+			t.Fatal(err)
+		}
+		out := map[int][2]float64{}
+		for _, r := range rows {
+			out[r.I] = [2]float64{r.H, float64(r.Tm)}
+		}
+		return out
+	}
+	s := modeServer(t, "ctf")
+	a := s.addPlayer("A", nil)
+	bot := s.addPlayer("Bot", newBot(s.rng))
+	b := s.addPlayer("B", nil)
+	for _, p := range []*Player{a, bot, b} {
+		p.Hue = 0.3 // everyone picked the same green
+	}
+	s.resetMatch()
+	got := shown(s)
+	for _, p := range []*Player{a, bot, b} {
+		if p.team != TeamRed && p.team != TeamBlue {
+			t.Fatalf("%s has no team in CTF", p.Name)
+		}
+		if got[p.ID][0] != teamHues[p.team] || int(got[p.ID][1]) != p.team {
+			t.Errorf("CTF: %s team %d shown hue %v, want team hue %v", p.Name, p.team, got[p.ID][0], teamHues[p.team])
+		}
+		if p.Hue != 0.3 {
+			t.Errorf("CTF changed %s's own color to %v", p.Name, p.Hue)
+		}
+	}
+	if teamHues[TeamRed] != 0 || teamHues[TeamBlue] < 0.55 || teamHues[TeamBlue] > 0.7 {
+		t.Errorf("team hues aren't red and blue: %v", teamHues)
+	}
+	// a player who changes their look mid-match still shows the team color
+	s.setLook(a, &Look{H: 0.8, Hat: 3, Model: 1})
+	if h := shown(s)[a.ID][0]; h != teamHues[a.team] {
+		t.Errorf("CTF: look change showed hue %v, want %v", h, teamHues[a.team])
+	}
+	// back to a non-team mode: everyone's own color shows again
+	s.cfg.Rules.Mode = "ffa"
+	s.resetMatch()
+	got = shown(s)
+	for _, p := range []*Player{bot, b} {
+		if got[p.ID][0] != 0.3 || got[p.ID][1] != 0 {
+			t.Errorf("FFA: %s shown %v, want own color 0.3 and no team", p.Name, got[p.ID])
+		}
+	}
+	if got[a.ID][0] != 0.8 {
+		t.Errorf("FFA: A shown %v, want own color 0.8", got[a.ID][0])
+	}
+	// Gun Game keeps custom colors too
+	s.cfg.Rules.Mode = "gungame"
+	s.resetMatch()
+	if h := shown(s)[b.ID][0]; h != 0.3 {
+		t.Errorf("Gun Game: B shown %v, want own color 0.3", h)
 	}
 }

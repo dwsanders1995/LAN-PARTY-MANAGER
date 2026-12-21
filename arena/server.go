@@ -1060,10 +1060,7 @@ func (s *Server) scores(now float64) map[string]any {
 	}
 	rows := []row{}
 	for _, p := range s.players {
-		hue := p.Hue
-		if p.team != 0 {
-			hue = teamHues[p.team] // team colors in team modes
-		}
+		hue := s.displayHue(p) // team colors in team modes
 		rows = append(rows, row{p.ID, p.Name, p.Frags, p.Deaths, p.bot != nil, r2(hue), p.Hat, p.Model, p.Chest, p.assist, p.team, p.zombie})
 	}
 	sort.Slice(rows, func(i, j int) bool {
