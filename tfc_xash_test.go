@@ -195,7 +195,7 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 	}
 	g.Dir = dir
 
-	hostCmd, err := tfcHostCommand(g, `Brody";+quit`)
+	hostCmd, err := tfcHostCommand(g, `Brody";+quit`, "")
 	if err != nil {
 		t.Fatalf("tfcHostCommand failed: %v", err)
 	}
