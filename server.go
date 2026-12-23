@@ -750,22 +750,25 @@ type playerView struct {
 }
 
 type gameView struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Installed     bool           `json:"installed"`
-	Sync          GameSyncStatus `json:"sync"`
-	PeerAvailable bool           `json:"peerAvailable"`
-	SetupHelp     string         `json:"setupHelp,omitempty"`
-	CanLocate     bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
-	Locating      bool           `json:"locating,omitempty"`  // copying from the player's own install
-	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
-	CustomFolder  bool           `json:"customFolder,omitempty"`
-	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
-	Maps          []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
-	DefaultMap    string         `json:"defaultMap,omitempty"`
-	Found         bool           `json:"found"`         // the game's program is in its folder on this PC
-	Exe           string         `json:"exe,omitempty"` // the program found, relative to its folder
-	FolderName    string         `json:"folderName,omitempty"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Installed        bool           `json:"installed"`
+	Sync             GameSyncStatus `json:"sync"`
+	PeerAvailable    bool           `json:"peerAvailable"`
+	SetupHelp        string         `json:"setupHelp,omitempty"`
+	CanLocate        bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
+	Locating         bool           `json:"locating,omitempty"`  // copying from the player's own install
+	Folder           string         `json:"folder,omitempty"`    // folder the game runs from on this PC
+	CustomFolder     bool           `json:"customFolder,omitempty"`
+	Browser          bool           `json:"browser,omitempty"` // built in, plays in a browser
+	Maps             []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
+	DefaultMap       string         `json:"defaultMap,omitempty"`
+	Gametypes        []haloGametype `json:"gametypes,omitempty"` // gametypes the host can pick (Halo)
+	DefaultGametype  string         `json:"defaultGametype,omitempty"`
+	DedicatedMissing bool           `json:"dedicatedMissing,omitempty"` // Halo: no haloceded.exe/haloded.exe, so the host starts the LAN game in Halo
+	Found            bool           `json:"found"`                      // the game's program is in its folder on this PC
+	Exe              string         `json:"exe,omitempty"`              // the program found, relative to its folder
+	FolderName       string         `json:"folderName,omitempty"`
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -855,6 +858,11 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		if isHost && s.native && g.SupportsMaps() {
 			gv.Maps = g.Maps()
 			gv.DefaultMap = g.defaultMap()
+			if g.isHalo() {
+				gv.Gametypes = haloGametypes()
+				gv.DefaultGametype = haloDefaultGametype
+				gv.DedicatedMissing = haloInstalled(g.dir()) && g.haloDedicatedExe() == ""
+			}
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
@@ -1072,8 +1080,9 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Game string
-		Map  string
+		Game     string
+		Map      string
+		Gametype string
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSONReadError(w, err)
@@ -1085,9 +1094,17 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gameMap := ""
+	gametype := ""
 	if g.SupportsMaps() {
 		var err error
 		if gameMap, err = g.resolveMap(req.Map); err != nil {
+			apiError(w, err.Error())
+			return
+		}
+	}
+	if g.isHalo() {
+		var err error
+		if gametype, err = g.resolveGametype(req.Gametype); err != nil {
 			apiError(w, err.Error())
 			return
 		}
@@ -1137,7 +1154,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	} else if split {
 		sess, splitHint, startErr = g.LaunchSplit(locals, true, "127.0.0.1", g.tfcPort(), gameMap, a.gameEnded)
 	} else {
-		sess, startErr = g.HostMapSession(s.name, gameMap, a.gameEnded)
+		sess, startErr = g.HostMatchSession(s.name, gameMap, gametype, a.gameEnded)
 	}
 	if startErr != nil {
 		a.mu.Lock()

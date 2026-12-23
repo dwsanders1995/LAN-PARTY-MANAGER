@@ -2,6 +2,7 @@ package main
 
 import (
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -47,16 +48,55 @@ func withCoDWindowed(args []string) []string {
 	return out
 }
 
+// hasAdapter reports whether args already pick a Halo display adapter.
+func hasAdapter(args []string) bool {
+	for _, a := range args {
+		low := strings.ToLower(a)
+		if low == "-adapter" || low == "/adapter" || strings.HasPrefix(low, "-adapter=") ||
+			strings.HasPrefix(low, "-adapter:") || strings.HasPrefix(low, "/adapter=") || strings.HasPrefix(low, "/adapter:") {
+			return true
+		}
+	}
+	return false
+}
+
+// withHaloAdapter adds -adapter <n> so Halo runs fullscreen on monitor m,
+// unless args already choose an adapter. Halo's adapter numbers are
+// Direct3D's, which start at 0 for the primary adapter, while the launcher
+// numbers monitors from 1 (primary first), so n is m.Index - 1.
+func withHaloAdapter(args []string, m Monitor) []string {
+	if hasAdapter(args) {
+		return args
+	}
+	n := m.Index - 1
+	if n < 0 {
+		n = 0
+	}
+	return append(append([]string(nil), args...), "-adapter", strconv.Itoa(n))
+}
+
 // applyDisplayArgs adjusts a single-instance game's launch arguments for this
 // PC's display mode.
+//
+// Halo ignores -vidmode when -window is also given, so Halo only gets -window
+// in windowed mode. In borderless and fullscreen modes it runs fullscreen at
+// -vidmode, on the chosen monitor through -adapter.
 func (g *Game) applyDisplayArgs(args []string) []string {
 	d := currentDisplay()
+	if g.isHalo() {
+		if d.Mode == displayModeWindowed {
+			return withHaloWindow(args)
+		}
+		m := targetMonitor()
+		if d.Monitor != "" || !m.Primary {
+			return withHaloAdapter(args, m)
+		}
+		return args
+	}
 	if d.Mode == displayModeFullscreen {
 		return args
 	}
 	switch {
-	case g.isHalo():
-		return withHaloWindow(args)
 	case g.isCoD():
 		return withCoDWindowed(args)
 	}
@@ -71,7 +111,13 @@ func (g *Game) placementFor() (ScreenRect, bool, bool) {
 	m := findMonitor(ms, d.Monitor)
 	nonPrimary := d.Monitor != "" && !m.Primary
 	switch {
-	case g.isHalo(), g.isCoD():
+	case g.isHalo():
+		// Outside windowed mode Halo runs fullscreen (-vidmode/-adapter); leave it alone.
+		if d.Mode != displayModeWindowed {
+			return ScreenRect{}, false, false
+		}
+		return m.rect(), false, true
+	case g.isCoD():
 		if d.Mode == displayModeFullscreen {
 			return ScreenRect{}, false, false
 		}

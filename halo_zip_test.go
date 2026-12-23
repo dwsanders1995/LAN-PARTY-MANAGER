@@ -417,7 +417,8 @@ func TestHaloVidModeArgsAndMergeMigration(t *testing.T) {
 	if got := h.expandFor(h.HostArgs, "Bob", "127.0.0.1"); !reflect.DeepEqual(got, want) {
 		t.Errorf("default Halo host args = %v, want %v", got, want)
 	}
-	if got := h.expandFor(h.JoinArgs, "Bob", "10.0.0.1"); !reflect.DeepEqual(got, want) {
+	wantJoin := []string{"-vidmode", "1600,900,75", "-connect", "10.0.0.1:2302"}
+	if got := h.expandFor(h.JoinArgs, "Bob", "10.0.0.1"); !reflect.DeepEqual(got, wantJoin) {
 		t.Errorf("default Halo join args = %v, want %v", got, want)
 	}
 
@@ -434,7 +435,7 @@ func TestHaloVidModeArgsAndMergeMigration(t *testing.T) {
 		t.Fatal("halo missing after merge")
 	}
 	if !reflect.DeepEqual(halo.HostArgs, []string{"-vidmode", "{width},{height},{refresh}"}) ||
-		!reflect.DeepEqual(halo.JoinArgs, []string{"-vidmode", "{width},{height},{refresh}"}) {
+		!reflect.DeepEqual(halo.JoinArgs, []string{"-vidmode", "{width},{height},{refresh}", "-connect", "{host}:2302"}) {
 		t.Errorf("migrated Halo args = %v / %v", halo.HostArgs, halo.JoinArgs)
 	}
 
@@ -447,14 +448,15 @@ func TestHaloVidModeArgsAndMergeMigration(t *testing.T) {
 		if !reflect.DeepEqual(custom[i].HostArgs, []string{"-vidmode", "1024,768,60"}) {
 			t.Errorf("custom -vidmode clobbered: %v", custom[i].HostArgs)
 		}
-		if !reflect.DeepEqual(custom[i].JoinArgs, []string{"-nosound", "-vidmode", "{width},{height},{refresh}"}) {
+		if !reflect.DeepEqual(custom[i].JoinArgs, []string{"-nosound", "-vidmode", "{width},{height},{refresh}", "-connect", "{host}:2302"}) {
 			t.Errorf("custom join args = %v", custom[i].JoinArgs)
 		}
 	}
 	// Merging twice doesn't duplicate -vidmode.
 	again := mergeGames(merged)
 	for i := range again {
-		if again[i].ID == "halo" && strings.Count(strings.Join(again[i].HostArgs, " "), "-vidmode") != 1 {
+		if again[i].ID == "halo" && (strings.Count(strings.Join(again[i].HostArgs, " "), "-vidmode") != 1 ||
+			strings.Count(strings.Join(again[i].JoinArgs, " "), "-connect") != 1) {
 			t.Errorf("second merge duplicated -vidmode: %v", again[i].HostArgs)
 		}
 	}
