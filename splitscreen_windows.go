@@ -168,3 +168,32 @@ func tileProcessWindow(pid int, rect ScreenRect, stop <-chan struct{}) {
 		}
 	}
 }
+
+// placeProcessWindow polls briefly for the process's visible top-level window
+// and moves it to rect, stripping its borders first when borderless is set.
+func placeProcessWindow(pid int, rect ScreenRect, borderless bool, stop <-chan struct{}) {
+	if pid <= 0 {
+		return
+	}
+	if borderless {
+		tileProcessWindow(pid, rect, stop)
+		return
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if hwnd := findMainWindowForPID(pid); hwnd != 0 {
+			procSetWindowPos.Call(hwnd, 0, uintptr(rect.X), uintptr(rect.Y), uintptr(rect.W), uintptr(rect.H), swpNoZOrder|swpNoActivate)
+			return
+		}
+		select {
+		case <-time.After(200 * time.Millisecond):
+		case <-stop:
+			return
+		}
+	}
+}

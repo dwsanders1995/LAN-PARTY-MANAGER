@@ -214,6 +214,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
 	mux.HandleFunc("POST /api/locals", a.handleLocals)
+	mux.HandleFunc("POST /api/display", a.handleDisplay)
 	mux.HandleFunc("POST /api/scan", a.handleScan)
 	mux.HandleFunc("POST /api/score", a.handleScore)
 	mux.HandleFunc("GET /api/music/search", a.handleMusicSearch)
@@ -548,6 +549,91 @@ func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// handleDisplay saves this PC's global display settings (monitor, mode,
+// resolution, refresh rate, split-screen layout) in launcher.json. Each PC
+// has its own monitor, so hosts and clients alike can change it. Games use
+// the resolution and refresh rate through {width}, {height}, {refresh} and {fps}.
+// Fields left out keep their saved values.
+func (a *App) handleDisplay(w http.ResponseWriter, r *http.Request) {
+	if a.nativeSession(w, r) == nil {
+		return
+	}
+	var req struct {
+		Width       *int    `json:"width"`
+		Height      *int    `json:"height"`
+		Refresh     *int    `json:"refresh"`
+		FPS         *int    `json:"fps"`
+		Monitor     *string `json:"monitor"`
+		Mode        *string `json:"mode"`
+		SplitLayout *string `json:"splitLayout"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if req.Refresh == nil {
+		req.Refresh = req.FPS
+	}
+	a.mu.Lock()
+	d := a.cfg.display()
+	a.mu.Unlock()
+	if req.Width != nil {
+		d.Width = *req.Width
+	}
+	if req.Height != nil {
+		d.Height = *req.Height
+	}
+	if req.Refresh != nil {
+		d.Refresh = *req.Refresh
+	}
+	if (req.Width != nil && d.Width == 0) || (req.Height != nil && d.Height == 0) || (req.Refresh != nil && d.Refresh == 0) {
+		apiError(w, "Send the resolution width, height and refresh rate.")
+		return
+	}
+	if err := d.validate(); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	if req.Monitor != nil {
+		m := strings.TrimSpace(*req.Monitor)
+		if len(m) > 64 {
+			apiError(w, "Unknown monitor.")
+			return
+		}
+		d.Monitor = m
+	}
+	if req.Mode != nil {
+		m := strings.ToLower(strings.TrimSpace(*req.Mode))
+		if !validDisplayMode(m) {
+			apiError(w, "Display mode must be borderless, windowed or fullscreen.")
+			return
+		}
+		d.Mode = m
+	}
+	if req.SplitLayout != nil {
+		l := strings.ToLower(strings.TrimSpace(*req.SplitLayout))
+		if l != "" && l != splitLayoutPerMonitor && l != splitLayoutSingle {
+			apiError(w, "Split-screen layout must be per-monitor or single.")
+			return
+		}
+		d.SplitLayout = l
+	}
+	d = d.effective()
+	a.mu.Lock()
+	a.cfg.DisplayWidth, a.cfg.DisplayHeight, a.cfg.DisplayRefresh = d.Width, d.Height, d.Refresh
+	a.cfg.DisplayMonitor, a.cfg.DisplayMode, a.cfg.SplitLayout = d.Monitor, d.Mode, d.SplitLayout
+	cfg := a.cfg
+	a.mu.Unlock()
+	if a.saveCfg != nil {
+		if err := a.saveCfg(cfg); err != nil {
+			apiError(w, "Could not save the display settings: "+err.Error())
+			return
+		}
+	}
+	setDisplay(d)
+	writeJSON(w, map[string]any{"ok": true, "display": d})
+}
+
 // handleKick lets the host (the player at a launcher PC that did not join
 // another lobby by address) remove someone from the lobby.
 func (a *App) handleKick(w http.ResponseWriter, r *http.Request) {
@@ -875,6 +961,13 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	if canHost {
 		state["overchargeMode"] = a.arena.Rules().Mode
 	}
+	if s.native {
+		a.mu.Lock()
+		d := a.cfg.display()
+		a.mu.Unlock()
+		state["display"] = d
+		state["monitors"] = listMonitors()
+	}
 	state["board"] = a.boardRows(peers)
 	state["music"] = a.hostMusic(peers)
 	if canHost {
@@ -961,6 +1054,9 @@ func (a *App) preparingStatus(g *Game) string {
 	}
 	if g.isQuake3() && quake3NeedsPrepare(g.dir()) {
 		return "Preparing Quake III Arena..."
+	}
+	if g.isHalo() && haloNeedsPrepare(g.dir()) {
+		return "Preparing " + g.Name + "..."
 	}
 	return ""
 }
@@ -1265,6 +1361,7 @@ func (a *App) hostBrowserGame(name string) {
 	gen := a.arenaGen
 	a.mu.Unlock()
 	window := openGame(a.gameURLWithLocals("127.0.0.1", a.cfg.ArenaPort, name))
+	placeBrowserGameWindow(window)
 	// still is whether this match is the one this window belongs to
 	still := func() bool {
 		a.mu.Lock()
@@ -1341,6 +1438,13 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 			}
 			a.mu.Unlock()
 		}
+		if g.isHalo() && haloNeedsPrepare(g.dir()) {
+			a.mu.Lock()
+			if a.inGame && a.gameName == g.Name {
+				a.status = "Preparing " + g.Name + "..."
+			}
+			a.mu.Unlock()
+		}
 		if g.Browser() {
 			port := hostPort
 			if port <= 0 {
@@ -1352,6 +1456,7 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 				target = a.unreachableURL(hostIP, port, target)
 			}
 			window := openGame(target)
+			placeBrowserGameWindow(window)
 			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", label, hostName, hostIP))
 			opened := time.Now()
 			if window != nil {

@@ -48,6 +48,149 @@ function rememberMap(g) {
   const m = chosenMap(g);
   try { if (m) localStorage.setItem("lobbyMap:" + g.id, m); } catch (_) { /* no storage */ }
 }
+/* This PC's global Resolution & Refresh rate (saved in launcher.json).
+   Game arguments can use {width}, {height}, {refresh} and {fps}; Halo starts
+   with -vidmode {width},{height},{refresh}. */
+const DISPLAY_RESOLUTIONS = [[1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]];
+const DISPLAY_REFRESH = [60, 75, 120, 144, 165, 240];
+const DISPLAY_CUSTOM = "__custom__:";
+const DISPLAY_LIMITS = { w: [640, 7680], h: [480, 4320], r: [30, 360] };
+let displayDraft = null; // { res, w, h, refresh, r } while "Custom..." is being edited
+let displayError = "";
+function displaySaved() {
+  const d = (state && state.display) || {};
+  return { width: d.width || 1920, height: d.height || 1080, refresh: d.refresh || 60,
+    monitor: d.monitor || "", mode: d.mode || "borderless", splitLayout: d.splitLayout || "" };
+}
+function monitorsList() { return (state && Array.isArray(state.monitors)) ? state.monitors : []; }
+function monitorLabel(m) { return m.name || `Monitor ${m.index}`; }
+function displayInt(v) {
+  const t = String(v == null ? "" : v).trim();
+  return /^\d{1,5}$/.test(t) ? parseInt(t, 10) : NaN;
+}
+function displayInRange(n, [lo, hi]) { return Number.isInteger(n) && n >= lo && n <= hi; }
+async function saveDisplay(patch) {
+  displayError = "";
+  try {
+    const res = await api("/api/display", patch);
+    if (state && res.display) state.display = res.display;
+    displayDraft = null;
+  } catch (err) {
+    displayError = err.message;
+  }
+  renderDisplaySettings(true);
+  for (const k in rendered) delete rendered[k];
+}
+function saveResolution(width, height, refresh) { return saveDisplay({ width, height, refresh }); }
+function renderDisplaySettings(force) {
+  const box = $("display-settings");
+  const native = !!(state && state.me && state.me.native);
+  box.hidden = !native;
+  if (!native) return;
+  if (!force && box.contains(document.activeElement) && document.activeElement !== box) return; // don't interrupt typing
+  const d = displaySaved();
+  const draft = displayDraft;
+  const presetRes = DISPLAY_RESOLUTIONS.some(([w, h]) => w === d.width && h === d.height);
+  const resCustom = draft ? draft.res === DISPLAY_CUSTOM : !presetRes;
+  const presetRef = DISPLAY_REFRESH.includes(d.refresh);
+  const refCustom = draft ? draft.refresh === DISPLAY_CUSTOM : !presetRef;
+  const busy = !!(state && (state.inGame || state.starting));
+  const times = "\u00d7";
+
+  const resSel = el("select", { class: "display-select", "aria-label": "Resolution", disabled: busy,
+    onchange: (e) => {
+      if (e.target.value === DISPLAY_CUSTOM) {
+        displayDraft = { ...(draft || {}), res: DISPLAY_CUSTOM, w: String(d.width), h: String(d.height) };
+        renderDisplaySettings(true);
+        const i = $("display-settings").querySelector(".display-w"); if (i) i.focus();
+        return;
+      }
+      const [w, h] = e.target.value.split("x").map(Number);
+      saveResolution(w, h, d.refresh);
+    } },
+    ...DISPLAY_RESOLUTIONS.map(([w, h]) => el("option", { value: `${w}x${h}`, selected: !resCustom && w === d.width && h === d.height }, `${w}${times}${h}`)),
+    el("option", { value: DISPLAY_CUSTOM, selected: resCustom }, "Custom..."));
+  const numInput = (cls, label, value, oninput) => el("input", { type: "number", inputmode: "numeric", class: "display-num " + cls,
+    "aria-label": label, value, disabled: busy, oninput });
+  const customW = numInput("display-w", "Custom width", draft && draft.w !== undefined ? draft.w : String(d.width),
+    (e) => { displayDraft = { ...(displayDraft || { res: DISPLAY_CUSTOM }), res: DISPLAY_CUSTOM, w: e.target.value }; });
+  const customH = numInput("display-h", "Custom height", draft && draft.h !== undefined ? draft.h : String(d.height),
+    (e) => { displayDraft = { ...(displayDraft || { res: DISPLAY_CUSTOM }), res: DISPLAY_CUSTOM, h: e.target.value }; });
+  const applyRes = el("button", { type: "button", class: "small", disabled: busy, onclick: () => {
+    const w = displayInt(customW.value), h = displayInt(customH.value);
+    if (!displayInRange(w, DISPLAY_LIMITS.w) || !displayInRange(h, DISPLAY_LIMITS.h)) {
+      displayError = `Custom resolution must be ${DISPLAY_LIMITS.w[0]}-${DISPLAY_LIMITS.w[1]} wide and ${DISPLAY_LIMITS.h[0]}-${DISPLAY_LIMITS.h[1]} tall.`;
+      renderDisplaySettings(true);
+      return;
+    }
+    saveResolution(w, h, d.refresh);
+  } }, "Apply");
+
+  const refSel = el("select", { class: "display-select", "aria-label": "Refresh rate", disabled: busy,
+    onchange: (e) => {
+      if (e.target.value === DISPLAY_CUSTOM) {
+        displayDraft = { ...(draft || {}), refresh: DISPLAY_CUSTOM, r: String(d.refresh) };
+        renderDisplaySettings(true);
+        const i = $("display-settings").querySelector(".display-r"); if (i) i.focus();
+        return;
+      }
+      saveResolution(d.width, d.height, Number(e.target.value));
+    } },
+    ...DISPLAY_REFRESH.map((r) => el("option", { value: String(r), selected: !refCustom && r === d.refresh }, r + " Hz")),
+    el("option", { value: DISPLAY_CUSTOM, selected: refCustom }, "Custom..."));
+  const customR = numInput("display-r", "Custom refresh rate", draft && draft.r !== undefined ? draft.r : String(d.refresh),
+    (e) => { displayDraft = { ...(displayDraft || {}), refresh: DISPLAY_CUSTOM, r: e.target.value }; });
+  const applyRef = el("button", { type: "button", class: "small", disabled: busy, onclick: () => {
+    const r = displayInt(customR.value);
+    if (!displayInRange(r, DISPLAY_LIMITS.r)) {
+      displayError = `Custom refresh rate must be ${DISPLAY_LIMITS.r[0]}-${DISPLAY_LIMITS.r[1]} Hz.`;
+      renderDisplaySettings(true);
+      return;
+    }
+    saveResolution(d.width, d.height, r);
+  } }, "Apply");
+  for (const [inp, btn] of [[customW, applyRes], [customH, applyRes], [customR, applyRef]]) {
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); btn.click(); } });
+  }
+
+  const mons = monitorsList();
+  const monSel = mons.length ? el("select", { class: "display-select display-monitor", "aria-label": "Monitor", disabled: busy,
+    title: "Which monitor games open on",
+    onchange: (e) => saveDisplay({ monitor: e.target.value }),
+  },
+    el("option", { value: "", selected: !d.monitor }, "Primary monitor"),
+    ...mons.filter((m) => !m.primary).map((m) => el("option", { value: m.id, selected: d.monitor.toLowerCase() === String(m.id).toLowerCase() }, monitorLabel(m)))) : null;
+  const chosen = mons.find((m) => d.monitor ? String(m.id).toLowerCase() === d.monitor.toLowerCase() : m.primary);
+  const nativeBtn = chosen && (chosen.width !== d.width || chosen.height !== d.height || chosen.refresh !== d.refresh)
+    ? el("button", { type: "button", class: "small subtle", disabled: busy, title: `Use ${chosen.width}x${chosen.height} @ ${chosen.refresh} Hz`,
+        onclick: () => saveResolution(chosen.width, chosen.height, chosen.refresh) }, "Use monitor native")
+    : null;
+  const modeSel = el("select", { class: "display-select", "aria-label": "Display mode", disabled: busy,
+    title: "Borderless fills the chosen monitor without a title bar; windowed keeps the title bar; fullscreen leaves the game's own fullscreen.",
+    onchange: (e) => saveDisplay({ mode: e.target.value }),
+  },
+    ...[["borderless", "Borderless"], ["windowed", "Windowed"], ["fullscreen", "Fullscreen"]].map(([v, label]) =>
+      el("option", { value: v, selected: d.mode === v }, label)));
+  const locals = (state && state.locals) || [];
+  const splitSel = mons.length > 1 && locals.length > 1 ? el("select", { class: "display-select", "aria-label": "Split-screen layout", disabled: busy,
+    title: "Split screen in Quake III and Team Fortress Classic. Each player can also pick a monitor in the Players list.",
+    onchange: (e) => saveDisplay({ splitLayout: e.target.value }),
+  },
+    el("option", { value: "per-monitor", selected: d.splitLayout !== "single" }, "One monitor per player"),
+    el("option", { value: "single", selected: d.splitLayout === "single" }, "Split on one monitor")) : null;
+
+  box.replaceChildren(
+    monSel ? el("span", { class: "display-label" }, "Monitor") : null, monSel,
+    el("span", { class: "display-label" }, "Display mode"), modeSel,
+    el("span", { class: "display-label" }, "Resolution"), resSel,
+    resCustom ? customW : null, resCustom ? el("span", { class: "display-x" }, times) : null, resCustom ? customH : null, resCustom ? applyRes : null,
+    el("span", { class: "display-label" }, "Refresh rate"), refSel,
+    refCustom ? customR : null, refCustom ? el("span", { class: "display-x" }, "Hz") : null, refCustom ? applyRef : null,
+    nativeBtn,
+    splitSel ? el("span", { class: "display-label" }, "Split screen") : null, splitSel,
+    displayError ? el("span", { class: "display-error", role: "alert" }, displayError) : null);
+}
+
 let state = null;
 let pollTimer = null;
 const rendered = {}; // last data drawn per section, so clicks aren't lost to redraws
@@ -247,13 +390,14 @@ function render() {
   $("status-bar").hidden = !statusMsg;
   $("stop-btn").hidden = !(native && s.inGame);
   $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
+  renderDisplaySettings(false);
   // a browser game is running: anyone can open it, and a launcher player
   // whose game window closed can go back in
   const playBanner = $("play-banner");
   playBanner.hidden = !s.play || (native && s.inGame);
   if (s.play) $("play-link").href = s.play;
 
-  if (changed("players", playersKey(s.players), s.locals, connectedPads().map((g) => g.index), native, s.inGame, selectedGame, s.me.canKick)) {
+  if (changed("players", playersKey(s.players), s.locals, connectedPads().map((g) => g.index), native, s.inGame, selectedGame, s.me.canKick, s.monitors)) {
     renderPlayers(s.players, native, s.inGame);
   }
   noteUptimes(s.players);
@@ -350,6 +494,21 @@ function renderPlayers(players, native, inGame) {
         li.append(sel);
       }
     }
+    if (p.local && typeof p.slot === "number" && !inGame && state && state.locals && state.locals.length > 1 && monitorsList().length > 1) {
+      const lp = state.locals[p.slot];
+      if (lp) {
+        const cur = (lp.monitor || "").toLowerCase();
+        const msel = el("select", {
+          class: "local-dev-select local-monitor-select",
+          title: `Split-screen monitor for ${p.name}`,
+          "aria-label": `Split-screen monitor for ${p.name}`,
+          onchange: (e) => act("/api/locals", { action: "monitor", slot: p.slot, monitor: e.target.value }),
+        },
+          el("option", { value: "", selected: !cur }, "Auto monitor"),
+          ...monitorsList().map((m) => el("option", { value: m.id, selected: cur === String(m.id).toLowerCase() }, `Monitor ${m.index}${m.primary ? " (Primary)" : ""}`)));
+        li.append(msel);
+      }
+    }
     if (p.local && p.slot > 0 && !inGame) {
       li.append(el("button", {
         class: "small subtle", textContent: "Remove",
@@ -399,7 +558,7 @@ function selectGame(id) {
   localStorage.setItem("lobbyGame", id);
   if (!state) return;
   const native = state.me.native;
-  if (changed("players", playersKey(state.players), state.locals, connectedPads().map((g) => g.index), native, state.inGame, selectedGame, state.me.canKick)) {
+  if (changed("players", playersKey(state.players), state.locals, connectedPads().map((g) => g.index), native, state.inGame, selectedGame, state.me.canKick, state.monitors)) {
     renderPlayers(state.players, native, state.inGame);
     noteUptimes(state.players);
   }

@@ -1041,6 +1041,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 	// Quake III Arena: once quake3.zip has been extracted, sync the extracted
 	// game only, not the zip as well.
 	skipQuake3Zips := quake3Installed(rootAbs)
+	// Halo: once Halo.zip has been extracted, sync the extracted game only,
+	// not the zip as well.
+	skipHaloZips := haloInstalled(rootAbs)
 
 	err = filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -1081,6 +1084,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			return nil // already extracted: don't send the archive a second time
 		}
 		if skipQuake3Zips && isQuake3Archive(path) {
+			return nil // already extracted: don't send the archive a second time
+		}
+		if skipHaloZips && isHaloArchive(path) {
 			return nil // already extracted: don't send the archive a second time
 		}
 		info, err := d.Info()

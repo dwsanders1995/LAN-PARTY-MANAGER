@@ -9,3 +9,5 @@ func primaryScreenSize() (int, int) {
 func tileProcessWindow(pid int, rect ScreenRect, stop <-chan struct{}) {
 	// Window tiling is only needed on Windows.
 }
+
+func placeProcessWindow(pid int, rect ScreenRect, borderless bool, stop <-chan struct{}) {}
