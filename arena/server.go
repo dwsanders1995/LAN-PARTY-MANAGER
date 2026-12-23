@@ -77,6 +77,8 @@ type Player struct {
 	shieldUntil     float64 // spawn protection: others can't hurt the player until then
 	paused          bool    // the player has the Esc menu open
 	pauseGraceUntil float64 // pause protection lasts until then after unpausing
+	pauseAnchor     Vec     // where p was when the pause started
+	pauseRadius     float64 // how far p may drift horizontally from pauseAnchor while paused
 	lock            bool    // the host is holding lock-on (see Rules.HostLockOn)
 	respawnAt       float64
 	Frags           int
@@ -93,6 +95,32 @@ type Player struct {
 	boostUntil      float64 // Overdrive: double damage until then
 	hist            [histLen]histEntry
 	histN           int
+}
+
+// While paused a player sends no movement input, so horizontally they only
+// coast with the speed they had when the pause started (slowed by friction
+// and walls). pauseDrift is free horizontal slack; a position farther from
+// where the pause started than coasting could carry them comes from a
+// modified client walking around while claiming to be paused, and its
+// horizontal position is held back. Falling (vertical movement) is never
+// limited. The speed is the server's record, not what the client reports,
+// so it can't be inflated.
+const (
+	pauseDrift     = 1.0  // units of free horizontal slack while paused
+	pauseMaxSpeed  = 60.0 // cap on the horizontal drift speed credited
+	pauseCoastTime = 3.0  // seconds over which the speed at pause is credited
+)
+
+// limitPausedMove returns np with its horizontal position kept within what a
+// coasting player could have reached from where the pause started.
+func (s *Server) limitPausedMove(p *Player, np Vec) Vec {
+	dx, dz := np.X-p.pauseAnchor.X, np.Z-p.pauseAnchor.Z
+	if d := math.Hypot(dx, dz); d > p.pauseRadius {
+		k := p.pauseRadius / d
+		np.X = p.pauseAnchor.X + dx*k
+		np.Z = p.pauseAnchor.Z + dz*k
+	}
+	return np
 }
 
 // pauseGrace is how long a player stays protected after unpausing.
@@ -113,6 +141,9 @@ func (s *Server) setPaused(p *Player, on bool) {
 	p.paused = on
 	if on {
 		p.Fire = false
+		p.pauseAnchor = p.Pos
+		speed := math.Min(math.Hypot(p.Vel.X, p.Vel.Z), pauseMaxSpeed)
+		p.pauseRadius = pauseDrift + speed*pauseCoastTime
 	} else {
 		p.pauseGraceUntil = s.now() + pauseGrace
 	}
@@ -640,6 +671,9 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 				s.respawn(p) // flew far out past the walls: back to a spawn, no death
 			}
 			return
+		}
+		if p.paused {
+			np = s.limitPausedMove(p, np)
 		}
 		p.Pos = np
 		p.Vel = Vec{m.V[0], m.V[1], m.V[2]}

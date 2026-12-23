@@ -2,11 +2,14 @@ package main
 
 import (
 	"archive/zip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Host map picker: the host chooses which map the listen server starts on
@@ -154,10 +157,78 @@ func (g *Game) Maps() []string {
 
 // scanTFCMaps finds tfc/maps/*.bsp in the extracted TFC install under dir,
 // or, if nothing is extracted yet, inside Half-Life.zip.
+// The host lobby asks for the map list every second, so scanned TFC map
+// lists are cached until the maps folder (or Half-Life.zip) changes, and
+// rechecked at most every tfcMapCacheTTL.
+const tfcMapCacheTTL = 5 * time.Second
+
+type tfcMapCacheEntry struct {
+	key     string
+	maps    []string
+	checked time.Time
+}
+
+var (
+	tfcMapCacheMu sync.Mutex
+	tfcMapCache   = map[string]tfcMapCacheEntry{}
+	tfcMapScans   int // scans actually performed (tests)
+)
+
+func stamp(path string) string {
+	if path == "" {
+		return "-"
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d/%d", st.ModTime().UnixNano(), st.Size())
+}
+
+// tfcMapScanKey changes whenever the TFC install location, its tfc/maps
+// folder, or Half-Life.zip changes.
+func tfcMapScanKey(dir string) string {
+	root := locateTFCRoot(dir)
+	maps := ""
+	if root != "" {
+		if tfc := findChildCI(root, "tfc"); tfc != "" {
+			maps = findChildCI(tfc, "maps")
+		}
+	}
+	return root + "|" + maps + "|" + stamp(maps) + "|" + stamp(findTFCZip(dir))
+}
+
 func scanTFCMaps(dir string) []string {
 	if dir == "" || !tfcIsDir(dir) {
 		return nil
 	}
+	now := time.Now()
+	tfcMapCacheMu.Lock()
+	if c, ok := tfcMapCache[dir]; ok && now.Sub(c.checked) < tfcMapCacheTTL {
+		tfcMapCacheMu.Unlock()
+		return append([]string(nil), c.maps...)
+	}
+	tfcMapCacheMu.Unlock()
+
+	key := tfcMapScanKey(dir)
+	tfcMapCacheMu.Lock()
+	if c, ok := tfcMapCache[dir]; ok && c.key == key {
+		c.checked = now
+		tfcMapCache[dir] = c
+		tfcMapCacheMu.Unlock()
+		return append([]string(nil), c.maps...)
+	}
+	tfcMapCacheMu.Unlock()
+
+	maps := scanTFCMapsUncached(dir)
+	tfcMapCacheMu.Lock()
+	tfcMapScans++
+	tfcMapCache[dir] = tfcMapCacheEntry{key: key, maps: maps, checked: now}
+	tfcMapCacheMu.Unlock()
+	return append([]string(nil), maps...)
+}
+
+func scanTFCMapsUncached(dir string) []string {
 	if root := locateTFCRoot(dir); root != "" {
 		if maps := tfcMapsInRoot(root); len(maps) > 0 {
 			return maps

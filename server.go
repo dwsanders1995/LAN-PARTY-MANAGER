@@ -59,6 +59,8 @@ type App struct {
 	chatSeq     int
 	chatCleared int // chatSeq when the chat was last cleared
 	inGame      bool
+	starting    bool   // Start was pressed and the game is being launched
+	prevStatus  string // status before "Preparing Team Fortress Classic..."
 	status      string // what this PC is doing, shown on its lobby page
 	gameName    string // game running on this PC, if any
 
@@ -96,6 +98,7 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 		locating:    map[string]bool{},
 	}
 	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
+	a.sync.gameRunning = a.gameRunning
 	arenaCfg := arena.DefaultConfig()
 	arenaCfg.MinPlayers = cfg.OverchargeBots
 	if cfg.OverchargeRules != nil {
@@ -925,6 +928,17 @@ func (a *App) missingMessage(g *Game, hosting bool) string {
 		g.Name, "this PC", strings.Join(missing, ", "), g.SetupHelp)
 }
 
+// gameRunning reports whether the game with this ID is running on this PC.
+func (a *App) gameRunning(id string) bool {
+	g := a.cfg.game(id)
+	if g == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inGame && a.gameName == g.Name
+}
+
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
 	if s == nil {
@@ -960,16 +974,47 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		apiError(w, msg)
 		return
 	}
+	// Checked before taking a.mu: sync calls back into the App.
+	syncing := a.sync.SyncingGameID() == g.ID
 	a.mu.Lock()
 	busy := a.inGame
+	starting := a.starting
+	if !busy && !syncing && !starting {
+		a.starting = true
+		if g.isTFC() {
+			// Preparing can take a while (extracting Half-Life.zip), so say so.
+			a.prevStatus = a.status
+			a.status = "Preparing Team Fortress Classic..."
+		}
+	}
 	a.mu.Unlock()
 	if busy {
 		apiError(w, "A game is already running on this PC.")
 		return
 	}
+	if syncing {
+		apiError(w, g.Name+" is syncing right now. Start it when the sync is done.")
+		return
+	}
+	if starting {
+		apiError(w, "A game is already starting on this PC. Please wait.")
+		return
+	}
+	defer func() {
+		a.mu.Lock()
+		a.starting = false
+		a.mu.Unlock()
+	}()
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
 	} else if err := g.HostMap(s.name, gameMap, a.gameEnded); err != nil {
+		if g.isTFC() {
+			a.mu.Lock()
+			if a.status == "Preparing Team Fortress Classic..." {
+				a.status = a.prevStatus
+			}
+			a.mu.Unlock()
+		}
 		apiError(w, err.Error())
 		return
 	}
@@ -983,7 +1028,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(gameMap, "2fort") {
 			label = "2fort CTF"
 		}
-		status = fmt.Sprintf("Hosting %s (%s on port %d). Everyone in the lobby is joining you.", g.Name, label, tfcDefaultPort)
+		status = fmt.Sprintf("Hosting %s (%s on port %d). Everyone in the lobby is joining you.", g.Name, label, g.tfcPort())
 	}
 	a.setInGame(g.Name, status)
 	a.lobby.SetHosting(g.ID)
@@ -1128,8 +1173,11 @@ func (a *App) endBrowserGame(msg string) {
 }
 
 func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) string {
+	if a.sync.SyncingGameID() == g.ID {
+		return g.Name + " is syncing right now. Join when the sync is done."
+	}
 	a.mu.Lock()
-	if a.inGame {
+	if a.inGame || a.starting {
 		a.mu.Unlock()
 		return "You're already in a game. Quit it, then use Join next to the host's name."
 	}

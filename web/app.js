@@ -8,7 +8,9 @@ let selectedGame = localStorage.getItem("lobbyGame") || "";
 
 /* Host map picker (TFC, Quake III, CoD 2, CoD 4) */
 const MAP_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const CUSTOM_MAP = "\u0000custom";
+// CUSTOM_MAP marks the "Custom..." choice. Map names can't contain ":", so it
+// can never collide with a real map.
+const CUSTOM_MAP = "__custom__:";
 const mapChoice = {};  // game id -> chosen map (or CUSTOM_MAP while typing a custom one)
 const mapCustom = {};  // game id -> text typed in the custom map box
 function loadMapChoice(g) {
