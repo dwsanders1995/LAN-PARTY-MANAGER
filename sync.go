@@ -1179,7 +1179,9 @@ func isSkippedSyncName(name string) bool {
 		strings.HasSuffix(lower, ".cfg") ||
 		strings.HasSuffix(lower, ".log") ||
 		strings.HasPrefix(lower, "q3config") ||
-		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) {
+		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) ||
+		// Halo init files the launcher writes on the host for each match.
+		lower == haloInitFile || lower == haloHostInitFile {
 		return true
 	}
 	return false

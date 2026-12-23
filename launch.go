@@ -440,6 +440,15 @@ func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*ga
 			}
 			return g.hostHaloDedicated(sess, ded, name, m, gametype, done)
 		}
+		// No dedicated server: the host's own Halo starts the chosen map and
+		// gametype as a listen server.
+		if m == "" {
+			m = g.defaultMap()
+		}
+		if gametype == "" {
+			gametype = haloDefaultGametype
+		}
+		return g.hostHaloClient(sess, name, m, gametype, done)
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
@@ -452,7 +461,7 @@ func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*ga
 	}
 	exe := g.clientExe()
 	hostArgs := g.HostArgs
-	if m != "" && g.SupportsMaps() && !g.isHalo() { // Halo's map goes to its dedicated server's init file
+	if m != "" && g.SupportsMaps() && !g.isHalo() { // Halo's map goes to its init file
 		hostArgs = hostArgsForMap(g.HostArgs, m)
 	}
 	client := g.command(exe, g.applyDisplayArgs(g.expandFor(hostArgs, name, "127.0.0.1")))

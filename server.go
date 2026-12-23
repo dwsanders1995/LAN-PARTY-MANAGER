@@ -765,7 +765,7 @@ type gameView struct {
 	DefaultMap       string         `json:"defaultMap,omitempty"`
 	Gametypes        []haloGametype `json:"gametypes,omitempty"` // gametypes the host can pick (Halo)
 	DefaultGametype  string         `json:"defaultGametype,omitempty"`
-	DedicatedMissing bool           `json:"dedicatedMissing,omitempty"` // Halo: no haloceded.exe/haloded.exe, so the host starts the LAN game in Halo
+	DedicatedMissing bool           `json:"dedicatedMissing,omitempty"` // Halo: no haloceded.exe/haloded.exe, so the host's own Halo hosts the match
 	Found            bool           `json:"found"`                      // the game's program is in its folder on this PC
 	Exe              string         `json:"exe,omitempty"`              // the program found, relative to its folder
 	FolderName       string         `json:"folderName,omitempty"`

@@ -801,7 +801,7 @@ function renderGametypePicker(g, inGame) {
   return el("div", { class: "modes map-picker gametype-picker", onclick: stop, onkeydown: stop },
     el("span", { class: "modes-label" }, "Gametype"), select,
     g.dedicatedMissing ? el("span", { class: "map-hint" },
-      "Add haloceded.exe (Halo Custom Edition dedicated server) to the Halo folder to start this map and gametype automatically. Without it, create the LAN game in Halo; joiners still connect to you automatically.") : null);
+      "Your Halo starts this map and gametype automatically; joiners connect to you automatically.") : null);
 }
 
 // Overcharge's game modes: the host picks one before (or during) a match.
