@@ -307,8 +307,9 @@ func mergeGames(loaded []Game) []Game {
 
 // migrateTFCArgs upgrades saved Team Fortress Classic arguments from earlier
 // launcher versions: switches +sv_lan 1 to +sv_lan 0 so port-forwarded WAN
-// clients can connect, and adds -fullscreen unless the user explicitly chose
+// clients can connect, and adds -borderless unless the user explicitly chose
 // a display mode (-windowed, -borderless, or -fullscreen).
+// The added flag is -borderless (fullscreen borderless window).
 func migrateTFCArgs(g *Game) {
 	if len(g.HostArgs) > 0 {
 		hostArgs := append([]string(nil), g.HostArgs...)
@@ -317,31 +318,31 @@ func migrateTFCArgs(g *Game) {
 				hostArgs[i+1] = "0"
 			}
 		}
-		g.HostArgs = ensureTFCFullscreenArg(hostArgs)
+		g.HostArgs = ensureTFCDisplayArg(hostArgs)
 	}
 	if len(g.JoinArgs) > 0 {
-		g.JoinArgs = ensureTFCFullscreenArg(append([]string(nil), g.JoinArgs...))
+		g.JoinArgs = ensureTFCDisplayArg(append([]string(nil), g.JoinArgs...))
 	}
 }
 
-func ensureTFCFullscreenArg(args []string) []string {
+func ensureTFCDisplayArg(args []string) []string {
 	for _, a := range args {
 		switch strings.ToLower(strings.TrimSpace(a)) {
 		case "-fullscreen", "-windowed", "-borderless":
 			return args
 		}
 	}
-	// Insert -fullscreen right after "-ref <driver>" when present, else prepend.
+	// Insert -borderless right after "-ref <driver>" when present, else prepend.
 	for i := 0; i+1 < len(args); i++ {
 		if strings.EqualFold(args[i], "-ref") {
 			out := make([]string, 0, len(args)+1)
 			out = append(out, args[:i+2]...)
-			out = append(out, "-fullscreen")
+			out = append(out, "-borderless")
 			out = append(out, args[i+2:]...)
 			return out
 		}
 	}
-	return append([]string{"-fullscreen"}, args...)
+	return append([]string{"-borderless"}, args...)
 }
 
 // overchargeGame is Overcharge, the arena shooter built into the launcher

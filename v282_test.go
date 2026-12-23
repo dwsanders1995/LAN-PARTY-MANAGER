@@ -20,7 +20,7 @@ import (
 )
 
 func TestTFCDefaultsAndMergeGamesMigration(t *testing.T) {
-	// Default args must have +sv_lan 0 and -fullscreen.
+	// Default args must have +sv_lan 0 and -borderless.
 	hasPair := func(args []string, k, v string) bool {
 		for i := 0; i+1 < len(args); i++ {
 			if strings.EqualFold(args[i], k) && args[i+1] == v {
@@ -32,11 +32,11 @@ func TestTFCDefaultsAndMergeGamesMigration(t *testing.T) {
 	if !hasPair(defaultTFCHostArgs, "+sv_lan", "0") {
 		t.Fatalf("defaultTFCHostArgs missing +sv_lan 0: %v", defaultTFCHostArgs)
 	}
-	if !slices.Contains(defaultTFCHostArgs, "-fullscreen") {
-		t.Fatalf("defaultTFCHostArgs missing -fullscreen: %v", defaultTFCHostArgs)
+	if !slices.Contains(defaultTFCHostArgs, "-borderless") {
+		t.Fatalf("defaultTFCHostArgs missing -borderless: %v", defaultTFCHostArgs)
 	}
-	if !slices.Contains(defaultTFCJoinArgs, "-fullscreen") {
-		t.Fatalf("defaultTFCJoinArgs missing -fullscreen: %v", defaultTFCJoinArgs)
+	if !slices.Contains(defaultTFCJoinArgs, "-borderless") {
+		t.Fatalf("defaultTFCJoinArgs missing -borderless: %v", defaultTFCJoinArgs)
 	}
 
 	// Saved v2.8.1 config with +sv_lan 1 and no display mode flag gets upgraded.
@@ -65,14 +65,14 @@ func TestTFCDefaultsAndMergeGamesMigration(t *testing.T) {
 	if !hasPair(got.HostArgs, "+port", "27020") {
 		t.Fatalf("expected custom +port 27020 preserved, got %v", got.HostArgs)
 	}
-	if !slices.Contains(got.HostArgs, "-fullscreen") {
-		t.Fatalf("expected -fullscreen added to HostArgs, got %v", got.HostArgs)
+	if !slices.Contains(got.HostArgs, "-borderless") {
+		t.Fatalf("expected -borderless added to HostArgs, got %v", got.HostArgs)
 	}
-	if !slices.Contains(got.JoinArgs, "-fullscreen") {
-		t.Fatalf("expected -fullscreen added to JoinArgs, got %v", got.JoinArgs)
+	if !slices.Contains(got.JoinArgs, "-borderless") {
+		t.Fatalf("expected -borderless added to JoinArgs, got %v", got.JoinArgs)
 	}
 
-	// Explicit -windowed must be respected and not have -fullscreen added.
+	// Explicit -windowed must be respected and not have -borderless added.
 	windowed := []Game{{
 		ID:        "tfc",
 		Name:      "Team Fortress Classic",
@@ -86,14 +86,30 @@ func TestTFCDefaultsAndMergeGamesMigration(t *testing.T) {
 		if mergedWin[i].ID != "tfc" {
 			continue
 		}
-		if slices.Contains(mergedWin[i].HostArgs, "-fullscreen") {
+		if slices.Contains(mergedWin[i].HostArgs, "-borderless") {
 			t.Fatalf("HostArgs should respect -windowed, got %v", mergedWin[i].HostArgs)
 		}
-		if slices.Contains(mergedWin[i].JoinArgs, "-fullscreen") {
+		if slices.Contains(mergedWin[i].JoinArgs, "-borderless") {
 			t.Fatalf("JoinArgs should respect -windowed, got %v", mergedWin[i].JoinArgs)
 		}
 		if !hasPair(mergedWin[i].HostArgs, "+sv_lan", "0") {
 			t.Fatalf("expected +sv_lan 0 even when -windowed, got %v", mergedWin[i].HostArgs)
+		}
+	}
+
+	// Explicit -fullscreen saved config is left as the user set it.
+	full := mergeGames([]Game{{
+		ID: "tfc", Name: "Team Fortress Classic", Dir: t.TempDir(), ClientExe: xashExeName,
+		HostArgs: []string{"-game", "tfc", "-ref", "gl", "-fullscreen", "+sv_lan", "0", "+map", "2fort"},
+		JoinArgs: []string{"-game", "tfc", "-ref", "gl", "-fullscreen", "+connect", "{host}:27015"},
+	}})
+	for i := range full {
+		if full[i].ID != "tfc" {
+			continue
+		}
+		if !slices.Contains(full[i].HostArgs, "-fullscreen") || slices.Contains(full[i].HostArgs, "-borderless") ||
+			!slices.Contains(full[i].JoinArgs, "-fullscreen") || slices.Contains(full[i].JoinArgs, "-borderless") {
+			t.Fatalf("explicit -fullscreen should be kept: host=%v join=%v", full[i].HostArgs, full[i].JoinArgs)
 		}
 	}
 }
@@ -121,7 +137,7 @@ func TestTFCJoinCommandCustomPortPropagation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tfcJoinCommand: %v", err)
 	}
-	wantCustom := []string{"-game", "tfc", "-ref", "gl", "-fullscreen", "+name", "Dalton", "+connect", "203.0.113.10:27025"}
+	wantCustom := []string{"-game", "tfc", "-ref", "gl", "-borderless", "+name", "Dalton", "+connect", "203.0.113.10:27025"}
 	if !reflect.DeepEqual(cmd.Args[1:], wantCustom) {
 		t.Fatalf("custom port args = %v, want %v", cmd.Args[1:], wantCustom)
 	}
@@ -135,7 +151,7 @@ func TestTFCJoinCommandCustomPortPropagation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tfcJoinCommand default: %v", err)
 	}
-	wantDefault := []string{"-game", "tfc", "-ref", "gl", "-fullscreen", "+name", "Dalton", "+connect", "203.0.113.10:27015"}
+	wantDefault := []string{"-game", "tfc", "-ref", "gl", "-borderless", "+name", "Dalton", "+connect", "203.0.113.10:27015"}
 	if !reflect.DeepEqual(cmdDefault.Args[1:], wantDefault) {
 		t.Fatalf("default port args = %v, want %v", cmdDefault.Args[1:], wantDefault)
 	}

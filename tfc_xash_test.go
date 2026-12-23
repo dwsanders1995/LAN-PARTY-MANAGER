@@ -207,7 +207,7 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 		t.Fatalf("hostCmd.Path = %q, want %s", hostCmd.Path, xashExeName)
 	}
 	wantHostArgs := []string{
-		"-game", "tfc", "-ref", "gl", "-fullscreen",
+		"-game", "tfc", "-ref", "gl", "-borderless",
 		"+name", "Brodyquit", "+hostname", "Brodyquit",
 		"+maxplayers", "16", "+sv_lan", "0", "+port", "27015",
 		"+map", "2fort",
@@ -227,7 +227,7 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 		t.Fatalf("joinCmd.Path = %q, want %s", joinCmd.Path, xashExeName)
 	}
 	wantJoinArgs := []string{
-		"-game", "tfc", "-ref", "gl", "-fullscreen",
+		"-game", "tfc", "-ref", "gl", "-borderless",
 		"+name", "Dalton", "+connect", "192.168.1.42:27015",
 	}
 	if !reflect.DeepEqual(joinCmd.Args[1:], wantJoinArgs) {

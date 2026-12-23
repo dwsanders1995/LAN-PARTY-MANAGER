@@ -37,13 +37,13 @@ const (
 
 var (
 	defaultTFCHostArgs = []string{
-		"-game", "tfc", "-ref", "gl", "-fullscreen",
+		"-game", "tfc", "-ref", "gl", "-borderless",
 		"+name", "{name}", "+hostname", "{name}",
 		"+maxplayers", "16", "+sv_lan", "0", "+port", "27015",
 		"+map", "2fort",
 	}
 	defaultTFCJoinArgs = []string{
-		"-game", "tfc", "-ref", "gl", "-fullscreen",
+		"-game", "tfc", "-ref", "gl", "-borderless",
 		"+name", "{name}", "+connect", "{host}:27015",
 	}
 )
