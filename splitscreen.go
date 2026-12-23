@@ -79,7 +79,7 @@ func SplitLayout(screenW, screenH, count int) []ScreenRect {
 // supportsSplitScreen reports whether this native game supports local
 // multi-instance tiled split screen.
 func supportsSplitScreen(g *Game) bool {
-	return g != nil && (g.isQuake3() || g.isTFC())
+	return g != nil && (g.isQuake3() || g.isTFC() || g.isCOD4())
 }
 
 // isPlayStationPad reports whether a controller ID string looks like a Sony
@@ -461,6 +461,14 @@ func (g *Game) LaunchSplit(locals []localPlayer, isHost bool, hostIP string, por
 	}
 	if len(locals) > maxLocalPlayers {
 		locals = locals[:maxLocalPlayers]
+	}
+	if g.isCOD4() { // its extra copies, controllers and joining work differently
+		if isHost {
+			sess, err := g.hostCOD4(locals, gameMap, "", done)
+			return sess, "", err
+		}
+		sess, err := g.joinCOD4(locals, hostIP, done)
+		return sess, "", err
 	}
 
 	var tfcRoot string

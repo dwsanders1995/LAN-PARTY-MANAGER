@@ -1068,6 +1068,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			return nil
 		}
 		if d.IsDir() {
+			if isCOD4PlayersDir(path) || isCOD4SplitDir(path) {
+				return filepath.SkipDir // each PC keeps its own profiles and stats
+			}
 			// Steam engine DLLs backed up when Xash3D was installed are local only.
 			if strings.EqualFold(name, xashBackupFolder) {
 				return filepath.SkipDir
@@ -1075,6 +1078,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			return nil
+		}
+		if isCOD4RuntimeFile(path) {
 			return nil
 		}
 		if strings.EqualFold(name, xashEngineManifest) {

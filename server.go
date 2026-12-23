@@ -763,7 +763,7 @@ type gameView struct {
 	Browser          bool           `json:"browser,omitempty"` // built in, plays in a browser
 	Maps             []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
 	DefaultMap       string         `json:"defaultMap,omitempty"`
-	Gametypes        []haloGametype `json:"gametypes,omitempty"` // gametypes the host can pick (Halo)
+	Gametypes        []haloGametype `json:"gametypes,omitempty"` // gametypes the host can pick (Halo, Call of Duty 4)
 	DefaultGametype  string         `json:"defaultGametype,omitempty"`
 	DedicatedMissing bool           `json:"dedicatedMissing,omitempty"` // Halo: no haloceded.exe/haloded.exe, so the host's own Halo hosts the match
 	Found            bool           `json:"found"`                      // the game's program is in its folder on this PC
@@ -862,6 +862,10 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 				gv.Gametypes = haloGametypes()
 				gv.DefaultGametype = haloDefaultGametype
 				gv.DedicatedMissing = haloInstalled(g.dir()) && g.haloDedicatedExe() == ""
+			}
+			if g.isCOD4() {
+				gv.Gametypes = cod4Modes
+				gv.DefaultGametype = cod4Modes[0].ID
 			}
 		}
 		if isHost {
@@ -1102,7 +1106,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if g.isHalo() {
+	if g.isHalo() || g.isCOD4() {
 		var err error
 		if gametype, err = g.resolveGametype(req.Gametype); err != nil {
 			apiError(w, err.Error())
@@ -1151,6 +1155,8 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	var startErr error
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
+	} else if g.isCOD4() {
+		sess, startErr = g.hostCOD4(locals, gameMap, gametype, a.gameEnded)
 	} else if split {
 		sess, splitHint, startErr = g.LaunchSplit(locals, true, "127.0.0.1", g.tfcPort(), gameMap, a.gameEnded)
 	} else {
@@ -1179,7 +1185,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
 	if gameMap != "" && !g.isTFC() {
-		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, gameMap)
+		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, g.matchLabel(gameMap, gametype))
 	}
 	if g.isTFC() {
 		a.sync.InvalidateGameHashes(g)
@@ -1197,7 +1203,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	hostSession := a.lobby.SetHostingDetails(g.ID, hostPort, gameMap)
 	a.lobby.LaunchDetails(g.ID, hostPort, gameMap, hostSession)
 	if gameMap != "" {
-		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, gameMap))
+		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, g.matchLabel(gameMap, gametype)))
 	} else {
 		a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
 	}
@@ -1490,7 +1496,9 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 		var sess *gameSession
 		var splitHint string
 		var joinErr error
-		if len(locals) > 1 && supportsSplitScreen(g) {
+		if g.isCOD4() {
+			sess, joinErr = g.joinCOD4(locals, hostIP, a.gameEnded)
+		} else if len(locals) > 1 && supportsSplitScreen(g) {
 			sess, splitHint, joinErr = g.LaunchSplit(locals, false, hostIP, hostPort, gameMap, a.gameEnded)
 		} else {
 			sess, joinErr = g.JoinPortSession(a.lobby.Name(), hostIP, hostPort, a.gameEnded)

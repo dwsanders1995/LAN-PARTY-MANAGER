@@ -402,7 +402,8 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 	return g.HostMatchSession(name, m, "", done)
 }
 
-// HostMatchSession is HostMapSession with the gametype the host picked (Halo).
+// HostMatchSession is HostMapSession with the gametype the host picked
+// (Halo and Call of Duty 4).
 func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*gameSession, error) {
 	sess := newGameSession()
 	if g.isTFC() {
@@ -449,6 +450,9 @@ func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*ga
 			gametype = haloDefaultGametype
 		}
 		return g.hostHaloClient(sess, name, m, gametype, done)
+	}
+	if g.isCOD4() {
+		return g.hostCOD4([]localPlayer{{Name: name, Dev: "kbm", Pad: noPad}}, m, gametype, done)
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
@@ -527,6 +531,9 @@ func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*
 			done(err)
 		}()
 		return sess, nil
+	}
+	if g.isCOD4() {
+		return g.joinCOD4([]localPlayer{{Name: name, Dev: "kbm", Pad: noPad}}, host, done)
 	}
 	exe := g.clientExe()
 	client := g.command(exe, g.applyDisplayArgs(g.expandFor(g.JoinArgs, name, host)))

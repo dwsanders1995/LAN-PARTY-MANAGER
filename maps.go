@@ -31,7 +31,7 @@ var stockMaps = map[string][]string{
 		"mp_trainstation"},
 	"cod4": {"mp_crash", "mp_shipment", "mp_killhouse", "mp_backlot", "mp_bloc", "mp_bog",
 		"mp_broadcast", "mp_cargoship", "mp_citystreets", "mp_convoy", "mp_countdown", "mp_crossfire",
-		"mp_downpour", "mp_farm", "mp_overgrown", "mp_pipeline", "mp_showdown", "mp_strike", "mp_vacant"},
+		"mp_farm", "mp_overgrown", "mp_pipeline", "mp_showdown", "mp_strike", "mp_vacant"},
 }
 
 // mapNameRE is what a map name may contain: letters, digits, _ and -. That
@@ -177,7 +177,13 @@ func (g *Game) Maps() []string {
 			add(m)
 		}
 	}
-	for _, m := range stockMaps[id] {
+	stock := stockMaps[id]
+	if g.isCOD4() {
+		if installed := scanCOD4Maps(g.cod4Root()); len(installed) > 0 {
+			stock = installed
+		}
+	}
+	for _, m := range stock {
 		add(m)
 	}
 	sort.SliceStable(list, func(i, j int) bool {

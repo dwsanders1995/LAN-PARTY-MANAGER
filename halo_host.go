@@ -231,6 +231,9 @@ func haloGametypes() []haloGametype {
 // resolveGametype turns the gametype the host picked into the one to start.
 // Empty means Slayer.
 func (g *Game) resolveGametype(choice string) (string, error) {
+	if g.isCOD4() {
+		return resolveCOD4Mode(choice)
+	}
 	choice = strings.TrimSpace(choice)
 	if choice == "" {
 		return haloDefaultGametype, nil

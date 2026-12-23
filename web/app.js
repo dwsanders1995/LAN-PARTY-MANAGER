@@ -181,7 +181,7 @@ function renderDisplaySettings(force) {
       el("option", { value: v, selected: d.mode === v }, label)));
   const locals = (state && state.locals) || [];
   const splitSel = mons.length > 1 && locals.length > 1 ? el("select", { class: "display-select", "aria-label": "Split-screen layout", disabled: busy,
-    title: "Split screen in Quake III and Team Fortress Classic. Each player can also pick a monitor in the Players list.",
+    title: "Split screen in Quake III, Team Fortress Classic and Call of Duty 4. Each player can also pick a monitor in the Players list.",
     onchange: (e) => saveDisplay({ splitLayout: e.target.value }),
   },
     el("option", { value: "per-monitor", selected: d.splitLayout !== "single" }, "One monitor per player"),
@@ -775,7 +775,7 @@ function renderMapPicker(g, inGame) {
     custom ? el("span", { class: "map-hint" }, g.id === "halo" ? "Letters, numbers, spaces, _ and - only" : "Letters, numbers, _ and - only") : null);
 }
 
-// The host's Halo gametype picker, shown under the map picker.
+// The host's gametype picker (Halo, CoD 4), shown under the map picker.
 const gametypeChoice = {}; // game id -> chosen gametype
 function chosenGametype(g) {
   if (!g || !Array.isArray(g.gametypes) || !g.gametypes.length) return "";
@@ -1032,9 +1032,9 @@ function renderLocals(s, native) {
   const freePad = pads.find((g) => !locals.some((l) => l.dev === "pad" && l.pad === g.index));
   let hint;
   if (s.inGame) hint = "Players on this PC: " + locals.length + " of " + max + ".";
-  else if (full) hint = `This PC has ${max} players, the most it can have (split screen ready for Quake III, TFC, and Overcharge).`;
-  else if (pads.length) hint = `${locals.length} of ${max} players on this PC (split screen works in Quake III, TFC, and Overcharge). Press Start on a controller or click Add controller player.`;
-  else hint = `${locals.length} of ${max} players on this PC. Connect up to 4 Xbox or PlayStation controllers for split screen in Quake III, TFC, or Overcharge.`;
+  else if (full) hint = `This PC has ${max} players, the most it can have (split screen ready for Quake III, TFC, CoD 4, and Overcharge).`;
+  else if (pads.length) hint = `${locals.length} of ${max} players on this PC (split screen works in Quake III, TFC, CoD 4, and Overcharge). Press Start on a controller or click Add controller player.`;
+  else hint = `${locals.length} of ${max} players on this PC. Connect up to 4 Xbox or PlayStation controllers for split screen in Quake III, TFC, CoD 4, or Overcharge.`;
   $("local-hint").textContent = hint;
   $("local-pad").hidden = full || !freePad || !!joinPending || s.inGame;
   $("local-kbm").hidden = full || hasKbm || !!joinPending || s.inGame;
@@ -1187,6 +1187,7 @@ function pressFocused() {
 
 function padLoop() {
   requestAnimationFrame(padLoop);
+  if (!document.hasFocus()) return; // the controllers are playing a game
   const pads = connectedPads();
   if (!pads.length) return;
   const nowMs = performance.now();
