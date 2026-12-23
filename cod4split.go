@@ -314,6 +314,10 @@ func (g *Game) startCOD4(locals []localPlayer, args []string, host string, hosti
 	if len(locals) == 0 {
 		return nil, errors.New("nobody is playing on this PC")
 	}
+	if err := PrepareCoD4(g.dir()); err != nil {
+		return nil, err
+	}
+	rescanGames()
 	seats, err := cod4Seats(locals, connectedPads())
 	if err != nil {
 		return nil, err

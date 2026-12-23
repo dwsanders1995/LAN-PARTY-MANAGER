@@ -322,6 +322,10 @@ func (g *Game) MissingFiles(hosting bool) []string {
 		// Halo.zip is extracted into the folder on the first start or join.
 		return nil
 	}
+	if g.isCOD4() && !cod4Installed(g.dir()) && findCoD4Zip(g.dir()) != "" {
+		// COD_4.zip is extracted into the folder on the first start or join.
+		return nil
+	}
 	check := func(exe string) {
 		if exe == "" {
 			return
@@ -432,6 +436,9 @@ func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*ga
 		if err := PrepareHalo(g.dir()); err != nil {
 			return nil, err
 		}
+		// Clear an init.txt left by a host session that crashed, so it can't
+		// start a match here unexpectedly.
+		g.restoreHaloInitFor()
 		if ded := g.haloDedicatedExe(); ded != "" {
 			if m == "" {
 				m = g.defaultMap()
@@ -514,6 +521,8 @@ func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*
 		if err := PrepareHalo(g.dir()); err != nil {
 			return nil, err
 		}
+		// A stale launcher init.txt would auto-host a match instead of joining.
+		g.restoreHaloInitFor()
 	}
 	if g.isTFC() {
 		client, err := tfcJoinCommand(g, name, host, port)
