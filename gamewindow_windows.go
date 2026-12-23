@@ -39,12 +39,14 @@ const joinPeriod = 2 * time.Minute
 // managedWindow is one player's game window while it is open.
 type managedWindow struct {
 	*seatWindow
-	hwnd    uintptr
-	fronted bool
-	turn    time.Time // when it was last brought forward to join
-	joined  bool
-	top     bool
-	bridge  *padBridge
+	hwnd     uintptr
+	fronted  bool
+	turn     time.Time // when it was last brought forward to join
+	placed   uintptr   // the windowed-mode window already moved onto its monitor
+	placedAt time.Time // when it was first moved there
+	joined   bool
+	top      bool
+	bridge   *padBridge
 }
 
 // manageGameWindows keeps every player's borderless game window in its place, sends each controller to its own window, and brings windows forward
@@ -87,8 +89,16 @@ func manageGameWindows(ready <-chan *seatWindow, seats int, server string, stop 
 					w.bridge = startPadBridge(w.seat.Pad, hwnd)
 				}
 			}
-			if hwnd != 0 && w.screen.mode == displayModeBorderless {
+			switch {
+			case hwnd == 0:
+			case w.screen.mode == displayModeBorderless:
 				makeBorderless(hwnd, w.screen.rect)
+			case w.screen.mode == displayModeWindowed && (w.placed != hwnd || time.Since(w.placedAt) < windowedSettle):
+				// Windowed: keep the title bar and borders, just open on the chosen monitor.
+				// For a few seconds after that, move it back if the game moves it itself.
+				if placeWindowed(hwnd, w.screen.rect) && w.placed != hwnd {
+					w.placed, w.placedAt = hwnd, time.Now()
+				}
 			}
 		}
 		if len(wins) == 0 {
@@ -206,6 +216,31 @@ func makeBorderless(hwnd uintptr, t ScreenRect) {
 	}
 	procSetWindowLongW.Call(hwnd, gwlStyle, style&^uintptr(frame))
 	procSetWindowPos.Call(hwnd, 0, uintptr(t.X), uintptr(t.Y), uintptr(t.W), uintptr(t.H), noZOrderFrameChangedAsync)
+}
+
+// windowedSettle is how long after placing a windowed game window it is moved
+// back if the game moves it while starting up. After that the player may move it.
+const windowedSettle = 5 * time.Second
+
+// placeWindowed moves a windowed game window onto t without changing its
+// style, so its title bar and borders stay. It reports whether it is done: the
+// window is on t (or was just moved there). A minimized window is left alone
+// and tried again later, and once placed the player can move it freely.
+func placeWindowed(hwnd uintptr, t ScreenRect) bool {
+	if t.W <= 0 || t.H <= 0 {
+		return true
+	}
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		return false
+	}
+	var r struct{ L, T, R, B int32 }
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	if int(r.L) == t.X && int(r.T) == t.Y && int(r.R-r.L) == t.W && int(r.B-r.T) == t.H {
+		return true
+	}
+	const noZOrderNoActivate = 0x4 | 0x10 // SWP_NOZORDER | SWP_NOACTIVATE
+	procSetWindowPos.Call(hwnd, 0, uintptr(int32(t.X)), uintptr(int32(t.Y)), uintptr(t.W), uintptr(t.H), noZOrderNoActivate)
+	return true
 }
 
 func bringToFront(hwnd uintptr) bool {

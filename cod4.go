@@ -133,7 +133,7 @@ func setDvar(args []string, key, value string) []string {
 type cod4Screen struct {
 	rect ScreenRect
 	mode string // displayModeBorderless, displayModeWindowed or displayModeFullscreen
-	// monitor is the full screen monitor, counted from 1 (0: automatic)
+	// monitor is the full screen monitor's Direct3D adapter, counted from 1 (0: automatic)
 	monitor int
 }
 
@@ -154,7 +154,7 @@ func cod4Screens(locals []localPlayer, d Display, ms []Monitor) []cod4Screen {
 		w, h := min(d.Width, m.Width*9/10), min(d.Height, m.Height*9/10)
 		s.rect = ScreenRect{X: m.X + (m.Width-w)/2, Y: m.Y + (m.Height-h)/2, W: w, H: h}
 	case displayModeFullscreen:
-		s.monitor = m.Index
+		s.monitor = m.d3dAdapter() + 1 // r_monitor counts adapters from 1
 	}
 	return []cod4Screen{s}
 }

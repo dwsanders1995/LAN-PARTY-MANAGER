@@ -745,7 +745,7 @@ type playerView struct {
 	KickKey    string   `json:"kickKey,omitempty"` // what /api/kick needs to remove this player
 	Up         int      `json:"up"`                // seconds connected to the lobby
 	Dev        string   `json:"dev,omitempty"`     // a launcher PC player's device: "kbm" or "pad"
-	Slot       int      `json:"slot,omitempty"`    // this PC's local player number minus one (extra players only)
+	Slot       *int     `json:"slot,omitempty"`    // this PC's local player number minus one; set for every local player, even Player 1 (slot 0)
 	Local      bool     `json:"local,omitempty"`   // plays on the same PC as the page
 }
 
@@ -797,7 +797,8 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		v := playerView{Name: p.Name, Status: p.Status, Web: p.Web, Up: p.Up, Dev: p.Dev}
 		if !p.Web {
 			v.Local = s.native
-			v.Slot = localSlot
+			slot := localSlot
+			v.Slot = &slot
 			localSlot++
 		}
 		if p.Web {

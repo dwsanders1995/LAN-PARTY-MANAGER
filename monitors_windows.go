@@ -33,7 +33,8 @@ const (
 )
 
 type monitorEnum struct {
-	list []Monitor
+	list    []Monitor
+	handles []uintptr // each monitor's HMONITOR, parallel to list
 }
 
 var (
@@ -73,6 +74,7 @@ var (
 			}
 		}
 		e.list = append(e.list, m)
+		e.handles = append(e.handles, hmon)
 		return 1
 	})
 )
@@ -88,5 +90,64 @@ func enumerateMonitors() []Monitor {
 		w, h := primaryScreenSize()
 		return sortMonitors([]Monitor{{ID: `\\.\DISPLAY1`, Width: w, Height: h, Refresh: 60, Primary: true}})
 	}
+	assignD3DAdapters(e.list, e.handles)
 	return sortMonitors(e.list)
+}
+
+var (
+	d3d9DLL             = syscall.NewLazyDLL("d3d9.dll")
+	procDirect3DCreate9 = d3d9DLL.NewProc("Direct3DCreate9")
+)
+
+const d3dSDKVersion = 32
+
+// comMethod returns the address of method slot of a COM object's vtable.
+func comMethod(obj unsafe.Pointer, slot uintptr) uintptr {
+	vtbl := *(*unsafe.Pointer)(obj)
+	return *(*uintptr)(unsafe.Add(vtbl, slot*unsafe.Sizeof(uintptr(0))))
+}
+
+// d3d9MonitorAdapters asks Direct3D 9 which adapter each monitor is, as a map
+// from HMONITOR to 0-based adapter index. It returns nil when d3d9.dll isn't
+// available or Direct3D can't be created.
+//
+// IDirect3D9 vtable: IUnknown takes slots 0-2 (QueryInterface, AddRef,
+// Release); then 3 RegisterSoftwareDevice, 4 GetAdapterCount, ... and
+// 15 GetAdapterMonitor.
+func d3d9MonitorAdapters() map[uintptr]int {
+	if procDirect3DCreate9.Find() != nil {
+		return nil
+	}
+	d3d, _, _ := procDirect3DCreate9.Call(d3dSDKVersion)
+	if d3d == 0 {
+		return nil
+	}
+	obj := *(*unsafe.Pointer)(unsafe.Pointer(&d3d))
+	defer syscall.SyscallN(*(*uintptr)(unsafe.Add(*(*unsafe.Pointer)(obj), 2*unsafe.Sizeof(uintptr(0)))), d3d) // Release
+	count, _, _ := syscall.SyscallN(comMethod(obj, 4), d3d)
+	out := map[uintptr]int{}
+	for i := uintptr(0); i < count && i < 64; i++ {
+		if hmon, _, _ := syscall.SyscallN(comMethod(obj, 15), d3d, i); hmon != 0 {
+			out[hmon] = int(i)
+		}
+	}
+	return out
+}
+
+// assignD3DAdapters records each monitor's Direct3D 9 adapter index, matched
+// by HMONITOR. Monitors Direct3D doesn't know keep Adapter nil and fall back
+// to the launcher's order.
+func assignD3DAdapters(ms []Monitor, handles []uintptr) {
+	adapters := d3d9MonitorAdapters()
+	if len(adapters) == 0 {
+		return
+	}
+	for i := range ms {
+		if i < len(handles) {
+			if a, ok := adapters[handles[i]]; ok {
+				adapter := a
+				ms[i].Adapter = &adapter
+			}
+		}
+	}
 }

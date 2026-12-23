@@ -62,16 +62,12 @@ func hasAdapter(args []string) bool {
 
 // withHaloAdapter adds -adapter <n> so Halo runs fullscreen on monitor m,
 // unless args already choose an adapter. Halo's adapter numbers are
-// Direct3D's, which start at 0 for the primary adapter, while the launcher
-// numbers monitors from 1 (primary first), so n is m.Index - 1.
+// Direct3D's 0-based adapter indexes (see Monitor.d3dAdapter).
 func withHaloAdapter(args []string, m Monitor) []string {
 	if hasAdapter(args) {
 		return args
 	}
-	n := m.Index - 1
-	if n < 0 {
-		n = 0
-	}
+	n := m.d3dAdapter()
 	return append(append([]string(nil), args...), "-adapter", strconv.Itoa(n))
 }
 
