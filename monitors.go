@@ -17,6 +17,19 @@ type Monitor struct {
 	Height  int    `json:"height"`
 	Refresh int    `json:"refresh"`
 	Primary bool   `json:"primary"`
+	// Adapter is this monitor's 0-based Direct3D 9 adapter index, or nil when
+	// it isn't known (Direct3D 9 unavailable, or not Windows).
+	Adapter *int `json:"-"`
+}
+
+// d3dAdapter is the 0-based adapter number Direct3D 9 games (Halo's -adapter)
+// use for this monitor. When Direct3D didn't report it, it falls back to the
+// launcher's own order, which counts from 1 with the primary monitor first.
+func (m Monitor) d3dAdapter() int {
+	if m.Adapter != nil && *m.Adapter >= 0 {
+		return *m.Adapter
+	}
+	return max(0, m.Index-1)
 }
 
 func (m Monitor) rect() ScreenRect { return ScreenRect{X: m.X, Y: m.Y, W: m.Width, H: m.Height} }

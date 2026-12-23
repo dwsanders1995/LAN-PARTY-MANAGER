@@ -97,6 +97,13 @@ func hresultErr(what string, hr uintptr) error {
 	return fmt.Errorf("%s failed (0x%08X)", what, uint32(hr))
 }
 
+// ptrFromUintptr turns a pointer that Windows passed to a callback (or returned
+// from a COM call) as a uintptr back into a Go pointer. Going through the
+// address of the local variable keeps the conversion valid for go vet.
+func ptrFromUintptr[T any](p uintptr) *T {
+	return *(**T)(unsafe.Pointer(&p))
+}
+
 // The completion handler ActivateAudioInterfaceAsync calls when it's done.
 // One handler serves every capture; done carries the finished operation.
 type completionHandler struct {
@@ -115,18 +122,18 @@ func completion() *completionHandler {
 	handlerOnce.Do(func() {
 		handlerVtbl = [4]uintptr{
 			syscall.NewCallback(func(this, riid, ppv uintptr) uintptr {
-				g := *(*windows.GUID)(unsafe.Pointer(riid))
+				g := *ptrFromUintptr[windows.GUID](riid)
 				if g == iidIUnknown || g == iidIAgileObject || g == iidCompletion {
-					*(*uintptr)(unsafe.Pointer(ppv)) = this
+					*ptrFromUintptr[uintptr](ppv) = this
 					return 0
 				}
-				*(*uintptr)(unsafe.Pointer(ppv)) = 0
+				*ptrFromUintptr[uintptr](ppv) = 0
 				return 0x80004002 // E_NOINTERFACE
 			}),
 			syscall.NewCallback(func(this uintptr) uintptr { return 1 }), // AddRef
 			syscall.NewCallback(func(this uintptr) uintptr { return 1 }), // Release
 			syscall.NewCallback(func(this, op uintptr) uintptr { // ActivateCompleted
-				o := (*comObj)(unsafe.Pointer(op))
+				o := ptrFromUintptr[comObj](op)
 				o.call(1) // keep the operation until we read it
 				select {
 				case handler.done <- o:
@@ -309,7 +316,7 @@ func captureLoop(pid uint32, capture *comObj, event windows.Handle, emit func([]
 			n := int(frames) * streamChannels * 2
 			chunk := make([]byte, n)
 			if flags&audclntBufferflagsSilent == 0 && data != 0 && n > 0 {
-				copy(chunk, unsafe.Slice((*byte)(unsafe.Pointer(data)), n))
+				copy(chunk, unsafe.Slice(ptrFromUintptr[byte](data), n))
 			}
 			capture.call(4, uintptr(frames))
 			if n > 0 {

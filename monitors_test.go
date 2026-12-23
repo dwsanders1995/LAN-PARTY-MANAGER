@@ -280,3 +280,83 @@ func TestSplitScreenPerMonitorGeometry(t *testing.T) {
 		t.Errorf("single monitor default = %+v", rects)
 	}
 }
+
+func adapterPtr(i int) *int { return &i }
+
+func TestD3DAdapter(t *testing.T) {
+	for _, tc := range []struct {
+		what string
+		m    Monitor
+		want int
+	}{
+		{"explicit adapter differs from order", Monitor{Index: 2, Adapter: adapterPtr(0)}, 0},
+		{"explicit adapter 2", Monitor{Index: 1, Primary: true, Adapter: adapterPtr(2)}, 2},
+		{"fallback to index-1", Monitor{Index: 3}, 2},
+		{"fallback primary", Monitor{Index: 1, Primary: true}, 0},
+		{"fallback unnumbered", Monitor{}, 0},
+		{"negative adapter falls back", Monitor{Index: 2, Adapter: adapterPtr(-1)}, 1},
+	} {
+		if got := tc.m.d3dAdapter(); got != tc.want {
+			t.Errorf("%s: d3dAdapter() = %d, want %d", tc.what, got, tc.want)
+		}
+	}
+}
+
+// When Direct3D 9 reports adapter indexes that differ from the launcher's
+// primary-first order, Halo -adapter and CoD 4 r_monitor follow Direct3D.
+func TestLaunchUsesD3DAdapterOrder(t *testing.T) {
+	ms := testMonitors()          // DISPLAY1 primary (1), DISPLAY2 (2), DISPLAY3 (3)
+	ms[0].Adapter = adapterPtr(1) // primary is Direct3D adapter 1
+	ms[1].Adapter = adapterPtr(2)
+	ms[2].Adapter = adapterPtr(0)
+	withMonitors(t, ms)
+	cfg := defaultConfig()
+	var halo *Game
+	for i := range cfg.Games {
+		if cfg.Games[i].isHalo() {
+			halo = &cfg.Games[i]
+		}
+	}
+	if halo == nil {
+		t.Fatal("no Halo game in default config")
+	}
+	for _, tc := range []struct{ monitor, adapter string }{
+		{`\\.\DISPLAY3`, "0"},
+		{`\\.\DISPLAY2`, "2"},
+	} {
+		withDisplay(t, Display{Mode: "fullscreen", Monitor: tc.monitor})
+		got := halo.applyDisplayArgs([]string{"-vidmode", "1920,1080,60"})
+		if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60", "-adapter", tc.adapter}) {
+			t.Errorf("halo on %s = %v, want -adapter %s", tc.monitor, got, tc.adapter)
+		}
+	}
+	// The primary monitor, picked explicitly, is Direct3D adapter 1 here.
+	withDisplay(t, Display{Mode: "borderless", Monitor: `\\.\DISPLAY1`})
+	got := halo.applyDisplayArgs([]string{"-vidmode", "1920,1080,60"})
+	if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60", "-adapter", "1"}) {
+		t.Errorf("halo on primary = %v, want -adapter 1", got)
+	}
+
+	solo := make([]localPlayer, 1)
+	for _, tc := range []struct {
+		monitor string
+		want    string
+	}{
+		{"DISPLAY3", "1"}, {"DISPLAY2", "3"}, {"DISPLAY1", "2"},
+	} {
+		screens := cod4Screens(solo, Display{Width: 1920, Height: 1080, Mode: displayModeFullscreen, Monitor: `\\.\` + tc.monitor}, ms)
+		settings := screens[0].settings()
+		found := false
+		for _, s := range settings {
+			if s[0] == "r_monitor" {
+				found = true
+				if s[1] != tc.want {
+					t.Errorf("cod4 fullscreen on %s: r_monitor = %s, want %s", tc.monitor, s[1], tc.want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("cod4 fullscreen on %s: no r_monitor in %v", tc.monitor, settings)
+		}
+	}
+}

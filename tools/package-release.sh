@@ -24,7 +24,7 @@ note() { # folder, game, what goes in it
 for d in BURNOUT_3 COD_2 COD_4 DIABLO_2 GOLF_WITH_FRIENDS HALO NFSU2 QUAKE_3 TEAM_FORTRESS_CLASSIC TWISTED_METAL_BLACK; do mkdir -p "$root/GAMES/$d"; done
 note BURNOUT_3 "Burnout 3: Takedown" "An emulator (PCSX2: pcsx2-qt.exe) and your own disc image (.iso or .chd). The launcher opens the emulator with the disc image it finds here."
 note COD_2 "Call of Duty 2" "Your Call of Duty 2 install folder, with CoD2MP_s.exe (it can be in a subfolder)."
-note COD_4 "Call of Duty 4: Modern Warfare" "Your Call of Duty 4 install folder, with iw3mp.exe (it can be in a subfolder)."
+note COD_4 "Call of Duty 4: Modern Warfare" "COD_4.zip (unpacked automatically the first time the game starts or is joined), or your Call of Duty 4 install folder, with iw3mp.exe (it can be in a subfolder)."
 note DIABLO_2 "Diablo II" "Your Diablo II install folder, with Game.exe or Diablo II.exe."
 note GOLF_WITH_FRIENDS "Golf With Your Friends" "Your Golf With Your Friends install folder, with Golf With Your Friends.exe."
 note TEAM_FORTRESS_CLASSIC "Team Fortress Classic" "Half-Life.zip or a Half-Life install with Team Fortress Classic (hl.exe and the tfc folder). Steam-free Xash3D is bundled and prepared automatically when launching."
