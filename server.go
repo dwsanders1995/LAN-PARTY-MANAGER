@@ -59,11 +59,12 @@ type App struct {
 	chatSeq     int
 	chatCleared int // chatSeq when the chat was last cleared
 	inGame      bool
-	starting    bool   // Start was pressed and the game is being launched
-	prevStatus  string // status before "Preparing <game>..."
-	prepStatus  string // the "Preparing <game>..." status currently shown, if any
-	status      string // what this PC is doing, shown on its lobby page
-	gameName    string // game running on this PC, if any
+	starting    bool         // Start was pressed and the game is being launched
+	prevStatus  string       // status before "Preparing <game>..."
+	prepStatus  string       // the "Preparing <game>..." status currently shown, if any
+	status      string       // what this PC is doing, shown on its lobby page
+	gameName    string       // game running on this PC, if any
+	activeGame  *gameSession // running game process(es) on this PC, if any
 
 	kickedPages    map[string]string // token of a removed lobby page -> message it shows
 	locating       map[string]bool   // games whose files are being copied from the player's own install
@@ -201,6 +202,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", a.handleState)
 	mux.HandleFunc("POST /api/chat", a.handleChat)
 	mux.HandleFunc("POST /api/start", a.handleStart)
+	mux.HandleFunc("POST /api/stop", a.handleStop)
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
@@ -1029,17 +1031,35 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		a.starting = false
 		a.mu.Unlock()
 	}()
+	locals := a.snapshotLocals(s.name)
+	split := !g.Browser() && len(locals) > 1 && supportsSplitScreen(g)
+	var sess *gameSession
+	var splitHint string
+	var startErr error
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
-	} else if err := g.HostMap(s.name, gameMap, a.gameEnded); err != nil {
+	} else if split {
+		sess, splitHint, startErr = g.LaunchSplit(locals, true, "127.0.0.1", g.tfcPort(), gameMap, a.gameEnded)
+	} else {
+		sess, startErr = g.HostMapSession(s.name, gameMap, a.gameEnded)
+	}
+	if startErr != nil {
 		a.mu.Lock()
 		if a.prepStatus != "" && a.status == a.prepStatus {
 			a.status = a.prevStatus
 		}
 		a.prepStatus = ""
 		a.mu.Unlock()
-		apiError(w, err.Error())
+		apiError(w, startErr.Error())
 		return
+	}
+	if sess != nil {
+		a.mu.Lock()
+		a.activeGame = sess
+		a.mu.Unlock()
+	}
+	if splitHint != "" {
+		a.addChat("* " + splitHint)
 	}
 	a.mu.Lock()
 	a.prepStatus = ""
@@ -1344,12 +1364,33 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 			a.gameEnded(nil)
 			return
 		}
-		if err := g.JoinPort(a.lobby.Name(), hostIP, hostPort, a.gameEnded); err != nil {
-			a.addChat("* Could not start " + g.Name + ": " + err.Error())
+		locals := a.snapshotLocals(a.lobby.Name())
+		var sess *gameSession
+		var splitHint string
+		var joinErr error
+		if len(locals) > 1 && supportsSplitScreen(g) {
+			sess, splitHint, joinErr = g.LaunchSplit(locals, false, hostIP, hostPort, gameMap, a.gameEnded)
+		} else {
+			sess, joinErr = g.JoinPortSession(a.lobby.Name(), hostIP, hostPort, a.gameEnded)
+		}
+		if joinErr != nil {
+			a.addChat("* Could not start " + g.Name + ": " + joinErr.Error())
 			a.gameEnded(nil)
 			return
 		}
-		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
+		if sess != nil {
+			a.mu.Lock()
+			a.activeGame = sess
+			a.mu.Unlock()
+		}
+		if splitHint != "" {
+			a.addChat("* " + splitHint)
+		}
+		if len(locals) > 1 && supportsSplitScreen(g) {
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s (%d-player split screen) on %s's server (%s).", label, len(locals), hostName, hostIP))
+		} else {
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
+		}
 	}()
 	return ""
 }
@@ -1361,9 +1402,44 @@ func (a *App) setInGame(game, status string) {
 	a.lobby.sendHello()
 }
 
+func (a *App) snapshotLocals(fallbackName string) []localPlayer {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.locals) == 0 {
+		return []localPlayer{{Name: fallbackName, Dev: "kbm", Pad: -1}}
+	}
+	out := make([]localPlayer, len(a.locals))
+	copy(out, a.locals)
+	return out
+}
+
+// handleStop closes any running local game windows (including all tiled
+// split-screen instances) or ends an Overcharge match hosted here.
+func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	a.mu.Lock()
+	inGame := a.inGame
+	sess := a.activeGame
+	a.mu.Unlock()
+	if !inGame {
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	if a.arena.Running() {
+		a.endBrowserGame("Stopped from the lobby.")
+	}
+	if sess != nil {
+		sess.killAll()
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
 func (a *App) gameEnded(error) {
 	a.mu.Lock()
-	a.inGame, a.gameName, a.status = false, "", "Back in the lobby."
+	a.inGame, a.gameName, a.activeGame, a.status = false, "", nil, "Back in the lobby."
 	a.mu.Unlock()
 	a.lobby.SetHosting("")
 }

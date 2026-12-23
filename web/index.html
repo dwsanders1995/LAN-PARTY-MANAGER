@@ -76,7 +76,10 @@
     <a class="btn primary" href="/download/client.exe">Download the launcher</a>
   </section>
 
-  <p id="status" class="status" role="status"></p>
+  <div id="status-bar" class="status-bar" hidden>
+    <p id="status" class="status" role="status"></p>
+    <button id="stop-btn" type="button" class="small subtle" hidden>Stop game</button>
+  </div>
 
   <section id="play-banner" class="card lobby-download" hidden>
     <div>
@@ -100,7 +103,10 @@
           <button type="button" class="small subtle" id="local-cancel">Cancel</button>
         </div>
       </form>
-      <button id="local-kbm" type="button" class="small subtle" hidden>Add keyboard &amp; mouse player</button>
+      <div class="local-actions">
+        <button id="local-pad" type="button" class="small subtle" hidden>Add controller player</button>
+        <button id="local-kbm" type="button" class="small subtle" hidden>Add keyboard &amp; mouse player</button>
+      </div>
     </div>
   </section>
 

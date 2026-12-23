@@ -114,11 +114,18 @@ body.col-resizing iframe { pointer-events: none; }
   background: #132238; border-color: #24446e;
 }
 .lobby-download strong { color: var(--accent-2); display: block; margin-bottom: 2px; }
-.status {
-  grid-area: status; margin: 0; padding: 10px 14px; border-radius: 10px;
+.status-bar {
+  grid-area: status; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border-radius: 10px;
   background: #132238; border: 1px solid #24446e; color: var(--accent-2);
 }
-.status:empty { display: none; }
+.status-bar[hidden] { display: none; }
+.status { margin: 0; }
+.local-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.local-dev-select {
+  font-size: 0.78rem; padding: 2px 6px; border-radius: 6px;
+  background: var(--panel-2); color: var(--text); border: 1px solid #24446e;
+}
 .side { grid-area: players; display: grid; gap: 14px; align-content: start; min-height: 0; }
 .players { overflow: auto; }
 .chat { grid-area: chat; display: flex; flex-direction: column; min-height: 0; }

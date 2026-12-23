@@ -361,28 +361,42 @@ func (g *Game) Host(name string, done func(error)) error {
 // and calls done when the player quits the game. The game's saved HostArgs
 // are not changed.
 func (g *Game) HostMap(name, m string, done func(error)) error {
+	_, err := g.HostMapSession(name, m, done)
+	return err
+}
+
+// HostMapSession is HostMap returning the tracked gameSession so the lobby can
+// stop the running process cleanly.
+func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, error) {
+	sess := newGameSession()
 	if g.isTFC() {
 		client, err := tfcHostCommand(g, name, m)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := client.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", xashExeName, err)
+			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
-		go func() { done(client.Wait()) }()
-		return nil
+		sess.add(client)
+		go func() {
+			err := client.Wait()
+			sess.killAll()
+			done(err)
+		}()
+		return sess, nil
 	}
 	if g.isQuake3() {
 		if err := PrepareQuake3(g.dir()); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
 		server = g.command(g.ServerExe, g.ServerArgs)
 		if err := server.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", g.ServerExe, err)
+			return nil, fmt.Errorf("starting %s: %w", g.ServerExe, err)
 		}
+		sess.add(server)
 		time.Sleep(1500 * time.Millisecond) // let the server open its port
 	}
 	exe := g.clientExe()
@@ -395,17 +409,19 @@ func (g *Game) HostMap(name, m string, done func(error)) error {
 		if server != nil {
 			server.Process.Kill()
 		}
-		return fmt.Errorf("starting %s: %w", exe, err)
+		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
+	sess.add(client)
 	go func() {
 		err := client.Wait()
 		if server != nil { // the host quit, so the match is over
 			server.Process.Kill()
 			server.Wait()
 		}
+		sess.killAll()
 		done(err)
 	}()
-	return nil
+	return sess, nil
 }
 
 // Join starts the game and connects to the host.
@@ -416,27 +432,45 @@ func (g *Game) Join(name, host string, done func(error)) error {
 // JoinPort starts the game and connects to the host on the given port when
 // supported (currently Team Fortress Classic; 0 falls back to the game default).
 func (g *Game) JoinPort(name, host string, port int, done func(error)) error {
+	_, err := g.JoinPortSession(name, host, port, done)
+	return err
+}
+
+// JoinPortSession is JoinPort returning the tracked gameSession so the lobby
+// can stop the running process cleanly.
+func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*gameSession, error) {
+	sess := newGameSession()
 	if g.isQuake3() {
 		if err := PrepareQuake3(g.dir()); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if g.isTFC() {
 		client, err := tfcJoinCommand(g, name, host, port)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := client.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", xashExeName, err)
+			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
-		go func() { done(client.Wait()) }()
-		return nil
+		sess.add(client)
+		go func() {
+			err := client.Wait()
+			sess.killAll()
+			done(err)
+		}()
+		return sess, nil
 	}
 	exe := g.clientExe()
 	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {
-		return fmt.Errorf("starting %s: %w", exe, err)
+		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
-	go func() { done(client.Wait()) }()
-	return nil
+	sess.add(client)
+	go func() {
+		err := client.Wait()
+		sess.killAll()
+		done(err)
+	}()
+	return sess, nil
 }

@@ -242,7 +242,10 @@ function render() {
   $("me-line").textContent = native
     ? `You are ${s.me.name}` + (!isHost && s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}` + (s.host && s.host.name ? `, in ${s.host.name}'s lobby` : "");
-  $("status").textContent = native ? (s.inGame || s.starting ? s.status : "") : "";
+  const statusMsg = native && (s.inGame || s.starting) ? (s.status || "") : "";
+  $("status").textContent = statusMsg;
+  $("status-bar").hidden = !statusMsg;
+  $("stop-btn").hidden = !(native && s.inGame);
   $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
   // a browser game is running: anyone can open it, and a launcher player
   // whose game window closed can go back in
@@ -250,7 +253,7 @@ function render() {
   playBanner.hidden = !s.play || (native && s.inGame);
   if (s.play) $("play-link").href = s.play;
 
-  if (changed("players", playersKey(s.players), native, s.inGame, selectedGame, s.me.canKick)) {
+  if (changed("players", playersKey(s.players), s.locals, connectedPads().map((g) => g.index), native, s.inGame, selectedGame, s.me.canKick)) {
     renderPlayers(s.players, native, s.inGame);
   }
   noteUptimes(s.players);
@@ -295,7 +298,11 @@ function renderPlayers(players, native, inGame) {
     const playing = /^(Playing|Hosting)/.test(p.status);
     const name = el("b", {}, p.name);
     if (p.role === "host") name.append(el("span", { class: "role-tag" }, "Host"));
-    if (p.dev === "pad") name.append(el("span", { class: "dev-tag", title: "Plays with a controller" }, "Controller"));
+    if (p.dev === "pad") {
+      const lp = p.local && state && state.locals ? state.locals[p.slot] : null;
+      const padLabel = lp && typeof lp.pad === "number" && lp.pad >= 0 ? `Controller ${lp.pad + 1}` : "Controller";
+      name.append(el("span", { class: "dev-tag", title: lp && lp.padId ? lp.padId : "Plays with a controller" }, padLabel));
+    }
     if (p.you) name.append(el("span", { class: "you-tag" }, "(you)"));
     let statusText = p.where ? `${p.status} · ${p.where}` : p.status;
     if (p.hostMap && !statusText.includes(p.hostMap)) {
@@ -307,6 +314,42 @@ function renderPlayers(players, native, inGame) {
         el("span", { class: "conn-timer", title: "Time connected to the lobby" }, "Connected " + fmtDuration(p.up || 0)),
         el("span", {}, statusText)),
       playerBadge(p));
+    if (p.local && typeof p.slot === "number" && !inGame && state && state.locals) {
+      const pads = connectedPads();
+      const lp = state.locals[p.slot];
+      if (lp && (pads.length > 0 || lp.dev === "pad")) {
+        const takenByOther = (dev, padIdx) => state.locals.some((other, idx) =>
+          idx !== p.slot && ((dev === "kbm" && other.dev === "kbm") || (dev === "pad" && other.dev === "pad" && other.pad === padIdx))
+        );
+        const sel = el("select", {
+          class: "local-dev-select",
+          title: `Input device for ${p.name}`,
+          onchange: (e) => {
+            const val = e.target.value;
+            if (val === "kbm") {
+              act("/api/locals", { action: "device", slot: p.slot, dev: "kbm", pad: -1, padId: "" });
+            } else {
+              const idx = Number(val.slice(4));
+              const padObj = pads.find((g) => g.index === idx);
+              act("/api/locals", { action: "device", slot: p.slot, dev: "pad", pad: idx, padId: padObj ? padObj.id : (lp.padId || "") });
+            }
+          },
+        });
+        if (!takenByOther("kbm", -1) || lp.dev === "kbm") {
+          sel.append(el("option", { value: "kbm", selected: lp.dev !== "pad" }, "KB & Mouse"));
+        }
+        const padIndices = new Set(pads.map((g) => g.index));
+        if (lp.dev === "pad" && lp.pad >= 0) padIndices.add(lp.pad);
+        for (const idx of [...padIndices].sort((a, b) => a - b)) {
+          const isCur = lp.dev === "pad" && lp.pad === idx;
+          if (!isCur && takenByOther("pad", idx)) continue;
+          const padObj = pads.find((g) => g.index === idx);
+          const kind = padObj ? padName(padObj.id).replace(" controller", "") : "Pad";
+          sel.append(el("option", { value: "pad:" + idx, selected: isCur }, `Pad ${idx + 1} (${kind})`));
+        }
+        li.append(sel);
+      }
+    }
     if (p.local && p.slot > 0 && !inGame) {
       li.append(el("button", {
         class: "small subtle", textContent: "Remove",
@@ -356,7 +399,7 @@ function selectGame(id) {
   localStorage.setItem("lobbyGame", id);
   if (!state) return;
   const native = state.me.native;
-  if (changed("players", playersKey(state.players), native, state.inGame, selectedGame, state.me.canKick)) {
+  if (changed("players", playersKey(state.players), state.locals, connectedPads().map((g) => g.index), native, state.inGame, selectedGame, state.me.canKick)) {
     renderPlayers(state.players, native, state.inGame);
     noteUptimes(state.players);
   }
@@ -785,12 +828,14 @@ function renderLocals(s, native) {
   const full = locals.length >= max;
   const hasKbm = locals.some((l) => l.dev === "kbm");
   const pads = connectedPads();
+  const freePad = pads.find((g) => !locals.some((l) => l.dev === "pad" && l.pad === g.index));
   let hint;
   if (s.inGame) hint = "Players on this PC: " + locals.length + " of " + max + ".";
-  else if (full) hint = `This PC has ${max} players, the most it can have.`;
-  else if (pads.length) hint = `${locals.length} of ${max} players on this PC. To add a player, press Start (Menu or Options) on a controller.`;
-  else hint = `${locals.length} of ${max} players on this PC. Connect an Xbox or PlayStation controller and press Start to add a player.`;
+  else if (full) hint = `This PC has ${max} players, the most it can have (split screen ready for Quake III, TFC, and Overcharge).`;
+  else if (pads.length) hint = `${locals.length} of ${max} players on this PC (split screen works in Quake III, TFC, and Overcharge). Press Start on a controller or click Add controller player.`;
+  else hint = `${locals.length} of ${max} players on this PC. Connect up to 4 Xbox or PlayStation controllers for split screen in Quake III, TFC, or Overcharge.`;
   $("local-hint").textContent = hint;
+  $("local-pad").hidden = full || !freePad || !!joinPending || s.inGame;
   $("local-kbm").hidden = full || hasKbm || !!joinPending || s.inGame;
   if (joinPending && (full || s.inGame)) cancelJoin();
 }
@@ -802,6 +847,7 @@ function startJoin(dev, pad, padId) {
   joinPending = { dev, pad, padId };
   const form = $("local-join");
   form.hidden = false;
+  $("local-pad").hidden = true;
   $("local-kbm").hidden = true;
   const n = locals.length + 1;
   $("local-join-label").textContent = dev === "pad"
@@ -821,6 +867,12 @@ function cancelJoin() {
   if (state) renderLocals(state, state.me.native);
 }
 
+$("stop-btn").addEventListener("click", () => act("/api/stop", {}));
+$("local-pad").addEventListener("click", () => {
+  const locals = (state && state.locals) || [];
+  const free = connectedPads().find((g) => !locals.some((l) => l.dev === "pad" && l.pad === g.index));
+  if (free) startJoin("pad", free.index, free.id);
+});
 $("local-kbm").addEventListener("click", () => startJoin("kbm", -1, ""));
 $("local-cancel").addEventListener("click", cancelJoin);
 $("local-join").addEventListener("submit", async (e) => {
@@ -865,8 +917,20 @@ function updatePadBadge() {
     : `${pads.length} controllers connected`;
   badge.title = pads.map((p) => `${p.index + 1}: ${p.id}`).join("\n");
 }
-window.addEventListener("gamepadconnected", () => { updatePadBadge(); if (state) renderLocals(state, state.me.native); });
-window.addEventListener("gamepaddisconnected", () => { updatePadBadge(); if (state) renderLocals(state, state.me.native); });
+window.addEventListener("gamepadconnected", () => {
+  updatePadBadge();
+  if (state) {
+    renderLocals(state, state.me.native);
+    renderPlayers(state.players, state.me.native, state.inGame);
+  }
+});
+window.addEventListener("gamepaddisconnected", () => {
+  updatePadBadge();
+  if (state) {
+    renderLocals(state, state.me.native);
+    renderPlayers(state.players, state.me.native, state.inGame);
+  }
+});
 
 function focusables() {
   return [...document.querySelectorAll("button, input, select, a[href], [role=button], [tabindex='0']")]
