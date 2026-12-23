@@ -1038,6 +1038,12 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 	// Team Fortress Classic: once Half-Life.zip has been extracted, the
 	// extracted install is what gets synced, not the zip as well.
 	skipTFCZip := locateTFCRoot(rootAbs) != ""
+	// Quake III Arena: once quake3.zip has been extracted, sync the extracted
+	// game only, not the zip as well.
+	skipQuake3Zips := quake3Installed(rootAbs)
+	// Halo: once Halo.zip has been extracted, sync the extracted game only,
+	// not the zip as well.
+	skipHaloZips := haloInstalled(rootAbs)
 
 	err = filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -1081,6 +1087,12 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			return nil // local Xash3D install record
 		}
 		if skipTFCZip && strings.EqualFold(name, tfcDefaultZipName) && filepath.Dir(path) == rootAbs {
+			return nil // already extracted: don't send the archive a second time
+		}
+		if skipQuake3Zips && isQuake3Archive(path) {
+			return nil // already extracted: don't send the archive a second time
+		}
+		if skipHaloZips && isHaloArchive(path) {
 			return nil // already extracted: don't send the archive a second time
 		}
 		info, err := d.Info()
@@ -1173,7 +1185,9 @@ func isSkippedSyncName(name string) bool {
 		strings.HasSuffix(lower, ".cfg") ||
 		strings.HasSuffix(lower, ".log") ||
 		strings.HasPrefix(lower, "q3config") ||
-		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) {
+		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) ||
+		// Halo init files the launcher writes on the host for each match.
+		lower == haloInitFile || lower == haloHostInitFile {
 		return true
 	}
 	return false

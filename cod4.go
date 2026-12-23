@@ -93,13 +93,9 @@ func scanCOD4Maps(root string) []string {
 // escapeGlob keeps [ in a folder name from being read as a pattern.
 func escapeGlob(p string) string { return strings.ReplaceAll(p, "[", "[[]") }
 
-// gameMode is a mode the host can pick in the lobby.
-type gameMode struct {
-	ID   string `json:"id"` // what the game calls it (g_gametype)
-	Name string `json:"name"`
-}
-
-var cod4Modes = []gameMode{
+// cod4Modes are the gametypes the host can pick, named as the game knows them
+// (g_gametype), the default first.
+var cod4Modes = []haloGametype{
 	{"dm", "Free for All"},
 	{"war", "Team Deathmatch"},
 	{"dom", "Domination"},
@@ -107,29 +103,17 @@ var cod4Modes = []gameMode{
 	{"koth", "Headquarters"},
 }
 
-// Modes lists the modes the host can pick for this game, the default first.
-func (g *Game) Modes() []gameMode {
-	if g.isCOD4() {
-		return cod4Modes
-	}
-	return nil
-}
-
-// resolveMode checks the mode the host picked. Empty means the default.
-func (g *Game) resolveMode(choice string) (gameMode, error) {
-	modes := g.Modes()
-	if len(modes) == 0 {
-		return gameMode{}, nil
-	}
+// resolveCOD4Mode checks the gametype the host picked. Empty means the default.
+func resolveCOD4Mode(choice string) (string, error) {
 	if choice == "" {
-		return modes[0], nil
+		return cod4Modes[0].ID, nil
 	}
-	for _, m := range modes {
+	for _, m := range cod4Modes {
 		if m.ID == choice {
-			return m, nil
+			return m.ID, nil
 		}
 	}
-	return gameMode{}, errors.New("Unknown game mode.")
+	return "", mapError("Unknown Call of Duty 4 game mode.")
 }
 
 // setDvar returns args with "+set key value", replacing an earlier value. New
@@ -145,18 +129,50 @@ func setDvar(args []string, key, value string) []string {
 	return append([]string{"+set", key, value}, out...)
 }
 
-// cod4Display is the settings for a window of the given size. The launcher
-// removes the window's border once it opens.
-func cod4Display(t tile) [][2]string {
-	if t.W <= 0 || t.H <= 0 {
-		return nil
+// cod4Screen is how one copy of the game is shown.
+type cod4Screen struct {
+	rect ScreenRect
+	mode string // displayModeBorderless, displayModeWindowed or displayModeFullscreen
+	// monitor is the full screen monitor, counted from 1 (0: automatic)
+	monitor int
+}
+
+// cod4Screens places everyone on this PC by its display settings. One player
+// gets the chosen monitor and display mode; split screen is always borderless.
+func cod4Screens(locals []localPlayer, d Display, ms []Monitor) []cod4Screen {
+	if len(locals) > 1 {
+		out := make([]cod4Screen, len(locals))
+		for i, r := range splitRectsByMonitor(splitMonitorIDs(locals, d, ms), ms) {
+			out[i] = cod4Screen{rect: r, mode: displayModeBorderless}
+		}
+		return out
+	}
+	m := findMonitor(ms, d.Monitor)
+	s := cod4Screen{rect: m.rect(), mode: d.Mode}
+	switch d.Mode {
+	case displayModeWindowed: // centered, leaving room for the title bar
+		w, h := min(d.Width, m.Width*9/10), min(d.Height, m.Height*9/10)
+		s.rect = ScreenRect{X: m.X + (m.Width-w)/2, Y: m.Y + (m.Height-h)/2, W: w, H: h}
+	case displayModeFullscreen:
+		s.monitor = m.Index
+	}
+	return []cod4Screen{s}
+}
+
+// settings is what the game needs to be told. The launcher removes a
+// borderless window's border once it opens.
+func (s cod4Screen) settings() [][2]string {
+	size := fmt.Sprintf("%dx%d", s.rect.W, s.rect.H)
+	if s.mode == displayModeFullscreen {
+		return [][2]string{{"r_fullscreen", "1"}, {"r_mode", size}, {"r_customMode", ""}, {"r_monitor", strconv.Itoa(s.monitor)}}
 	}
 	return [][2]string{
 		{"r_fullscreen", "0"},
 		{"r_mode", "1280x720"},
-		{"r_customMode", fmt.Sprintf("%dx%d", t.W, t.H)}, // used instead of r_mode
-		{"vid_xpos", strconv.Itoa(t.X)},
-		{"vid_ypos", strconv.Itoa(t.Y)},
+		{"r_customMode", size}, // used instead of r_mode
+		{"r_monitor", "0"},
+		{"vid_xpos", strconv.Itoa(s.rect.X)},
+		{"vid_ypos", strconv.Itoa(s.rect.Y)},
 	}
 }
 
@@ -233,7 +249,7 @@ func cod4HardwareSaved(root, name string) bool {
 // prepareCOD4 gets a seat's profile and settings ready and returns the
 // arguments to start the game with. root is the installed game, which holds
 // the profiles, and dir the copy the seat runs, which may be root itself.
-func prepareCOD4(root, dir string, seat cod4Seat, args []string, t tile) ([]string, error) {
+func prepareCOD4(root, dir string, seat cod4Seat, args []string, screen cod4Screen) ([]string, error) {
 	if err := os.Remove(filepath.Join(dir, cod4Marker)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("clearing Call of Duty 4's safe mode question: %w", err)
 	}
@@ -249,20 +265,26 @@ func prepareCOD4(root, dir string, seat cod4Seat, args []string, t tile) ([]stri
 		// with no hardware details saved, it asks about new hardware instead.
 		settings = append(settings, [2]string{"com_recommendedSet", "0"})
 	}
-	display := cod4Display(t)
+	display := screen.settings()
 	if err := setCOD4ProfileSettings(root, seat.Name, append(settings, display...)); err != nil {
 		return nil, fmt.Errorf("saving the Call of Duty 4 settings: %w", err)
 	}
 	for _, d := range display {
-		args = setDvar(args, d[0], d[1])
+		if d[1] != "" { // an empty value is only cleared in the profile
+			args = setDvar(args, d[0], d[1])
+		}
 	}
 	return args, nil
 }
 
-// matchLabel is the map and, for games with modes, the mode: "mp_crash, Domination".
-func matchLabel(gameMap string, mode gameMode) string {
-	if mode.Name == "" {
-		return gameMap
+// matchLabel is the map and, for Call of Duty 4, the mode: "mp_crash, Domination".
+func (g *Game) matchLabel(gameMap, gametype string) string {
+	if g.isCOD4() {
+		for _, m := range cod4Modes {
+			if m.ID == gametype {
+				return gameMap + ", " + m.Name
+			}
+		}
 	}
-	return gameMap + ", " + mode.Name
+	return gameMap
 }

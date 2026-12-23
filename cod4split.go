@@ -37,33 +37,15 @@ type cod4Seat struct {
 
 // seatWindow is where one seat's game window goes.
 type seatWindow struct {
-	seat cod4Seat
-	tile tile
-	pid  int
-}
-
-type tile struct{ X, Y, W, H int }
-
-// splitTiles divides a w by h screen between n players: all of it for one, top
-// and bottom halves for two, quarters for three or four.
-func splitTiles(n, w, h int) []tile {
-	switch {
-	case n <= 1:
-		return []tile{{0, 0, w, h}}
-	case n == 2:
-		return []tile{{0, 0, w, h / 2}, {0, h / 2, w, h - h/2}}
-	}
-	quarters := []tile{{0, 0, w / 2, h / 2}, {w / 2, 0, w - w/2, h / 2}, {0, h / 2, w / 2, h - h/2}, {w / 2, h / 2, w - w/2, h - h/2}}
-	return quarters[:min(n, 4)]
+	seat   cod4Seat
+	screen cod4Screen
+	pid    int
 }
 
 // cod4Seats matches this PC's lobby players to the controllers Windows sees.
 // The lobby numbers controllers the way the browser does, which is usually the
 // same number; any that differ get the remaining controllers in order.
-func cod4Seats(name string, locals []localPlayer, connected []int) ([]cod4Seat, error) {
-	if len(locals) == 0 {
-		return []cod4Seat{{name, noPad}}, nil
-	}
+func cod4Seats(locals []localPlayer, connected []int) ([]cod4Seat, error) {
 	free := map[int]bool{}
 	for _, slot := range connected {
 		free[slot] = true
@@ -308,7 +290,7 @@ func isCOD4SplitDir(path string) bool {
 }
 
 // hostCOD4 hosts a match on map m in the given mode for everyone on this PC.
-func (g *Game) hostCOD4(seats []cod4Seat, m, mode string, done func(error)) error {
+func (g *Game) hostCOD4(locals []localPlayer, m, mode string, done func(error)) (*gameSession, error) {
 	args := g.HostArgs
 	if m != "" && g.SupportsMaps() {
 		args = hostArgsForMap(args, m)
@@ -316,18 +298,27 @@ func (g *Game) hostCOD4(seats []cod4Seat, m, mode string, done func(error)) erro
 	if mode != "" {
 		args = setDvar(args, "g_gametype", mode)
 	}
-	return g.startCOD4(seats, args, "127.0.0.1", true, done)
+	return g.startCOD4(locals, args, "127.0.0.1", true, done)
 }
 
-// startCOD4 starts one copy of the game for each seat, with args, and calls
-// done when they have all closed. When this PC hosts, the first seat is the
-// server: the others start once it is running and close with it.
-func (g *Game) startCOD4(seats []cod4Seat, args []string, host string, hosting bool, done func(error)) error {
-	if len(seats) == 0 {
-		return errors.New("nobody is playing on this PC")
+// joinCOD4 connects everyone on this PC to a host.
+func (g *Game) joinCOD4(locals []localPlayer, host string, done func(error)) (*gameSession, error) {
+	return g.startCOD4(locals, g.JoinArgs, host, false, done)
+}
+
+// startCOD4 starts one copy of the game for each player on this PC, the first
+// with args, and calls done when they have all closed. When this PC hosts, the
+// first copy is the server: the others start once it is running and close with
+// it.
+func (g *Game) startCOD4(locals []localPlayer, args []string, host string, hosting bool, done func(error)) (*gameSession, error) {
+	if len(locals) == 0 {
+		return nil, errors.New("nobody is playing on this PC")
 	}
-	width, height := desktopResolution()
-	tiles := splitTiles(len(seats), width, height)
+	seats, err := cod4Seats(locals, connectedPads())
+	if err != nil {
+		return nil, err
+	}
+	screens := cod4Screens(locals, currentDisplay(), listMonitors())
 	root := g.cod4Root()
 	exe := filepath.Join(root, filepath.Base(normPath(g.clientExe())))
 	cmds := make([]*exec.Cmd, len(seats))
@@ -335,38 +326,40 @@ func (g *Game) startCOD4(seats []cod4Seat, args []string, host string, hosting b
 	for i, seat := range seats {
 		dir, seatArgs := root, args
 		if err := prepareCOD4Profile(root, seat.Name); err != nil {
-			return err
+			return nil, err
 		}
 		if i > 0 {
 			var err error
 			if dir, err = prepareCOD4Copy(root, seat.Name, i+1); err != nil {
-				return fmt.Errorf("setting up split screen for %s: %w", seat.Name, err)
+				return nil, fmt.Errorf("setting up split screen for %s: %w", seat.Name, err)
 			}
 			seatArgs = setDvar(g.JoinArgs, "net_port", strconv.Itoa(cod4Port+i))
 		}
-		seatArgs, err := prepareCOD4(root, dir, seat, seatArgs, tiles[i])
+		seatArgs, err := prepareCOD4(root, dir, seat, seatArgs, screens[i])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		cmd := exec.Command(filepath.Join(dir, filepath.Base(exe)), g.expandFor(seatArgs, seat.Name, host)...)
 		cmd.Dir = dir
 		// Windows must not stretch the window on a scaled display
 		cmd.Env = append(os.Environ(), "__COMPAT_LAYER=HighDpiAware")
-		cmds[i], windows[i] = cmd, &seatWindow{seat: seat, tile: tiles[i]}
+		cmds[i], windows[i] = cmd, &seatWindow{seat: seat, screen: screens[i]}
 	}
 	// the last profile prepared was selected; the installed game is seat 1's
 	if err := prepareCOD4Profile(root, seats[0].Name); err != nil {
-		return err
+		return nil, err
 	}
 	if err := cmds[0].Start(); err != nil {
-		return fmt.Errorf("starting %s: %w", cod4Exe, err)
+		return nil, fmt.Errorf("starting %s: %w", cod4Exe, err)
 	}
 	windows[0].pid = cmds[0].Process.Pid
-	go runCOD4(cmds, windows, host, hosting, done)
-	return nil
+	sess := newGameSession()
+	sess.add(cmds[0])
+	go runCOD4(sess, cmds, windows, host, hosting, done)
+	return sess, nil
 }
 
-func runCOD4(cmds []*exec.Cmd, windows []*seatWindow, host string, hosting bool, done func(error)) {
+func runCOD4(sess *gameSession, cmds []*exec.Cmd, windows []*seatWindow, host string, hosting bool, done func(error)) {
 	server := net.JoinHostPort(host, strconv.Itoa(cod4Port))
 	stop := make(chan struct{})
 	ready := make(chan *seatWindow, len(windows))
@@ -383,12 +376,16 @@ func runCOD4(cmds []*exec.Cmd, windows []*seatWindow, host string, hosting bool,
 	}
 	var others sync.WaitGroup
 	for i := 1; i < len(cmds); i++ {
-		if hosting && isClosed(firstDone) {
+		if sess.isStopped() || hosting && isClosed(firstDone) {
 			break
 		}
 		if err := cmds[i].Start(); err != nil {
 			log.Printf("starting Call of Duty 4 for %s: %v", windows[i].seat.Name, err)
 			continue
+		}
+		if !sess.add(cmds[i]) { // stopped just now, which closed it
+			cmds[i].Wait()
+			break
 		}
 		windows[i].pid = cmds[i].Process.Pid
 		ready <- windows[i]
@@ -417,6 +414,7 @@ func runCOD4(cmds []*exec.Cmd, windows []*seatWindow, host string, hosting bool,
 	others.Wait()
 	close(stop)
 	<-managed
+	sess.killAll()
 	done(first)
 }
 

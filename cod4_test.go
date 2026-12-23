@@ -87,23 +87,26 @@ func TestCOD4Modes(t *testing.T) {
 	cfg := defaultConfig()
 	g := cfg.game("cod4")
 	for _, id := range []string{"dm", "war", "dom", "sd", "koth"} {
-		m, err := g.resolveMode(id)
+		m, err := g.resolveGametype(id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		args := strings.Join(setDvar(hostArgsForMap(g.HostArgs, "mp_bog"), "g_gametype", m.ID), " ")
+		args := strings.Join(setDvar(hostArgsForMap(g.HostArgs, "mp_bog"), "g_gametype", m), " ")
 		if strings.Count(args, "g_gametype") != 1 || !strings.Contains(args, "+set g_gametype "+id+" ") || !strings.HasSuffix(args, "+map mp_bog") {
 			t.Errorf("%s args = %s", id, args)
 		}
 	}
-	if m, err := g.resolveMode(""); err != nil || m.ID != "dm" {
+	if m, err := g.resolveGametype(""); err != nil || m != "dm" {
 		t.Errorf("default mode = %v, %v", m, err)
 	}
-	if _, err := g.resolveMode("dm;quit"); err == nil {
+	if _, err := g.resolveGametype("dm;quit"); err == nil {
 		t.Error("bad mode accepted")
 	}
-	if m, err := cfg.game("quake3").resolveMode("x"); err != nil || m.ID != "" {
-		t.Errorf("quake3 mode = %v, %v", m, err)
+	if m, err := cfg.game("halo").resolveGametype(""); err != nil || m != haloDefaultGametype {
+		t.Errorf("halo gametype = %v, %v", m, err)
+	}
+	if got := g.matchLabel("mp_crash", "dom"); got != "mp_crash, Domination" {
+		t.Errorf("label = %q", got)
 	}
 }
 
@@ -136,7 +139,7 @@ func TestPrepareCOD4(t *testing.T) {
 		if i == 0 {
 			writeTestFile(t, marker, "pid!")
 		}
-		got, err := prepareCOD4(g.Dir, g.Dir, cod4Seat{"Dalton", noPad}, g.JoinArgs, tile{0, 720, 2560, 720})
+		got, err := prepareCOD4(g.Dir, g.Dir, cod4Seat{"Dalton", noPad}, g.JoinArgs, cod4Screen{rect: ScreenRect{0, 720, 2560, 720}, mode: displayModeBorderless})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +179,7 @@ func TestCOD4HardwareQuestion(t *testing.T) {
 		if err := prepareCOD4Profile(g.Dir, "Dalton"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := prepareCOD4(g.Dir, g.Dir, cod4Seat{"Dalton", noPad}, g.JoinArgs, tile{0, 0, 2560, 1440}); err != nil {
+		if _, err := prepareCOD4(g.Dir, g.Dir, cod4Seat{"Dalton", noPad}, g.JoinArgs, cod4Screen{rect: ScreenRect{0, 0, 2560, 1440}, mode: displayModeBorderless}); err != nil {
 			t.Fatal(err)
 		}
 		b, _ := os.ReadFile(path)

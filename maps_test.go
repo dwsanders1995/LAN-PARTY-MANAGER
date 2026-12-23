@@ -123,7 +123,7 @@ func TestMapListsWithoutFiles(t *testing.T) {
 			t.Errorf("%s: Maps() = %v default %q, want %s first", id, maps, g.defaultMap(), def)
 		}
 	}
-	for _, id := range []string{"overcharge", "diablo2", "halo", "burnout3"} {
+	for _, id := range []string{"overcharge", "diablo2", "burnout3"} {
 		if g := cfg.game(id); g != nil && g.SupportsMaps() {
 			t.Errorf("%s should not have a map picker", id)
 		}
@@ -205,7 +205,7 @@ func TestStateExposesHostMaps(t *testing.T) {
 		id := g["id"].(string)
 		maps, has := g["maps"].([]any)
 		switch id {
-		case "tfc", "quake3", "cod2", "cod4":
+		case "tfc", "quake3", "cod2", "cod4", "halo":
 			if !has || len(maps) == 0 || g["defaultMap"] == nil {
 				t.Errorf("%s: state missing maps/defaultMap: %v", id, g)
 			}
@@ -216,7 +216,7 @@ func TestStateExposesHostMaps(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 4 {
+	if len(seen) != 5 {
 		t.Errorf("map games in state: %v", seen)
 	}
 }

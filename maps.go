@@ -14,7 +14,9 @@ import (
 
 // Host map picker: the host chooses which map the listen server starts on
 // for games launched with +map <name> (Team Fortress Classic, Quake III
-// Arena, Call of Duty 2 and Call of Duty 4).
+// Arena, Call of Duty 2 and Call of Duty 4), and for Halo (started on its
+// host's own Halo through lpm_host_init.txt, or on its dedicated server when
+// haloceded.exe or haloded.exe is in the Halo folder).
 
 // stockMaps are the maps offered when a game's own map files aren't scanned
 // (or can't be). The first entry is the game's usual default.
@@ -57,6 +59,9 @@ func (g *Game) SupportsMaps() bool {
 	if g == nil || g.Browser() {
 		return false
 	}
+	if g.isHalo() {
+		return true
+	}
 	if _, ok := stockMaps[strings.ToLower(g.ID)]; !ok {
 		return false
 	}
@@ -67,6 +72,9 @@ func (g *Game) SupportsMaps() bool {
 // its host arguments, or the usual stock default.
 func (g *Game) defaultMap() string {
 	id := strings.ToLower(g.ID)
+	if g.isHalo() {
+		return haloStockMaps[0]
+	}
 	if i := mapArgIndex(g.HostArgs); i >= 0 && validMapName(g.HostArgs[i]) {
 		return g.HostArgs[i]
 	}
@@ -85,6 +93,18 @@ func (g *Game) defaultMap() string {
 // choice means the default; an unsafe name is an error.
 func (g *Game) resolveMap(choice string) (string, error) {
 	choice = strings.TrimSpace(choice)
+	if g.isHalo() {
+		if strings.HasSuffix(strings.ToLower(choice), ".map") {
+			choice = choice[:len(choice)-4]
+		}
+		if choice == "" {
+			return g.defaultMap(), nil
+		}
+		if !validHaloMapName(choice) {
+			return "", errBadHaloMap
+		}
+		return choice, nil
+	}
 	if strings.HasSuffix(strings.ToLower(choice), ".bsp") {
 		choice = choice[:len(choice)-4]
 	}
@@ -98,6 +118,8 @@ func (g *Game) resolveMap(choice string) (string, error) {
 }
 
 var errBadMap = mapError("Map names can only use letters, numbers, _ and -.")
+
+var errBadHaloMap = mapError("Halo map names can only use letters, numbers, spaces, _ and -.")
 
 type mapError string
 
@@ -130,7 +152,11 @@ func (g *Game) Maps() []string {
 	add := func(name string) {
 		name = strings.TrimSpace(name)
 		key := strings.ToLower(name)
-		if !validMapName(name) || seen[key] {
+		valid := validMapName(name)
+		if id == "halo" {
+			valid = validHaloMapName(name)
+		}
+		if !valid || seen[key] {
 			return
 		}
 		seen[key] = true
@@ -138,6 +164,14 @@ func (g *Game) Maps() []string {
 	}
 	def := g.defaultMap()
 	add(def)
+	if id == "halo" {
+		for _, m := range scanHaloMaps(g.haloRoot()) {
+			add(m)
+		}
+		for _, m := range haloStockMaps {
+			add(m)
+		}
+	}
 	if id == "tfc" {
 		for _, m := range scanTFCMaps(g.dir()) {
 			add(m)

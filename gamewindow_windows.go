@@ -18,42 +18,23 @@ import (
 
 var (
 	gwUser32             = windows.NewLazySystemDLL("user32.dll")
-	procEnumDisplay      = gwUser32.NewProc("EnumDisplaySettingsW")
 	procFindWindowEx     = gwUser32.NewProc("FindWindowExW")
 	procSetForeground    = gwUser32.NewProc("SetForegroundWindow")
 	procGetForeground    = gwUser32.NewProc("GetForegroundWindow")
 	procShowWindow       = gwUser32.NewProc("ShowWindow")
 	procIsIconic         = gwUser32.NewProc("IsIconic")
-	procIsWindowVisible  = gwUser32.NewProc("IsWindowVisible")
 	procKeybdEvent       = gwUser32.NewProc("keybd_event")
-	procGetWindowLong    = gwUser32.NewProc("GetWindowLongW")
-	procSetWindowLong    = gwUser32.NewProc("SetWindowLongW")
 	procGetWindowRect    = gwUser32.NewProc("GetWindowRect")
-	procSetWindowPos     = gwUser32.NewProc("SetWindowPos")
 	procPostMessage      = gwUser32.NewProc("PostMessageW")
 	procMapVirtualKey    = gwUser32.NewProc("MapVirtualKeyW")
 	procThreadDPIContext = gwUser32.NewProc("SetThreadDpiAwarenessContext")
 	procXInputGetState   = windows.NewLazySystemDLL("xinput1_4.dll").NewProc("XInputGetState")
 	procTimeBeginPeriod  = windows.NewLazySystemDLL("winmm.dll").NewProc("timeBeginPeriod")
 	procTimeEndPeriod    = windows.NewLazySystemDLL("winmm.dll").NewProc("timeEndPeriod")
-	enumRegistrySettings = uintptr(0xFFFFFFFE)
 )
 
 // joinPeriod is how long game windows are brought forward to finish joining.
 const joinPeriod = 2 * time.Minute
-
-// desktopResolution is the main monitor's resolution as set in Windows. It
-// is read from the saved setting, so a full screen game that has changed the
-// screen for now doesn't affect it. It returns 0, 0 when unknown.
-func desktopResolution() (width, height int) {
-	var mode [220]byte // DEVMODEW
-	binary.LittleEndian.PutUint16(mode[68:], uint16(len(mode)))
-	ok, _, _ := procEnumDisplay.Call(0, enumRegistrySettings, uintptr(unsafe.Pointer(&mode[0])))
-	if ok == 0 {
-		return 0, 0
-	}
-	return int(binary.LittleEndian.Uint32(mode[172:])), int(binary.LittleEndian.Uint32(mode[176:]))
-}
 
 // managedWindow is one player's game window while it is open.
 type managedWindow struct {
@@ -66,8 +47,7 @@ type managedWindow struct {
 	bridge  *padBridge
 }
 
-// manageGameWindows keeps every player's game window borderless and in its
-// place, sends each controller to its own window, and brings windows forward
+// manageGameWindows keeps every player's borderless game window in its place, sends each controller to its own window, and brings windows forward
 // while they join: Call of Duty 4 never finishes joining a match until its
 // window has been in front. It returns once stop is closed.
 func manageGameWindows(ready <-chan *seatWindow, seats int, server string, stop <-chan struct{}) {
@@ -107,8 +87,8 @@ func manageGameWindows(ready <-chan *seatWindow, seats int, server string, stop 
 					w.bridge = startPadBridge(w.seat.Pad, hwnd)
 				}
 			}
-			if hwnd != 0 {
-				makeBorderless(hwnd, w.tile)
+			if hwnd != 0 && w.screen.mode == displayModeBorderless {
+				makeBorderless(hwnd, w.screen.rect)
 			}
 		}
 		if len(wins) == 0 {
@@ -211,19 +191,20 @@ func findGameWindow(pid int) uintptr {
 	}
 }
 
-// makeBorderless removes the window's title bar and frame and puts it on t.
-func makeBorderless(hwnd uintptr, t tile) {
+// makeBorderless keeps the window without a frame and on t. The game puts both
+// back when it changes its display settings, so this is called again and again.
+func makeBorderless(hwnd uintptr, t ScreenRect) {
 	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 || t.W <= 0 || t.H <= 0 {
 		return
 	}
-	const gwlStyle, frame, noZOrderFrameChangedAsync = ^uintptr(15), 0x00CF0000, 0x4 | 0x10 | 0x20 | 0x4000
-	style, _, _ := procGetWindowLong.Call(hwnd, gwlStyle)
+	const frame, noZOrderFrameChangedAsync = 0x00CF0000, 0x4 | 0x10 | 0x20 | 0x4000
+	style, _, _ := procGetWindowLongW.Call(hwnd, gwlStyle)
 	var r struct{ L, T, R, B int32 }
 	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	if style&frame == 0 && int(r.L) == t.X && int(r.T) == t.Y && int(r.R-r.L) == t.W && int(r.B-r.T) == t.H {
 		return
 	}
-	procSetWindowLong.Call(hwnd, gwlStyle, style&^uintptr(frame))
+	procSetWindowLongW.Call(hwnd, gwlStyle, style&^uintptr(frame))
 	procSetWindowPos.Call(hwnd, 0, uintptr(t.X), uintptr(t.Y), uintptr(t.W), uintptr(t.H), noZOrderFrameChangedAsync)
 }
 

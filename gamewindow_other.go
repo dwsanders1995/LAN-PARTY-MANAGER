@@ -4,8 +4,6 @@ package main
 
 import "os"
 
-func desktopResolution() (width, height int) { return 0, 0 }
-
 func connectedPads() []int { return nil }
 
 func manageGameWindows(ready <-chan *seatWindow, seats int, server string, stop <-chan struct{}) {

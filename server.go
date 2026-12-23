@@ -59,10 +59,12 @@ type App struct {
 	chatSeq     int
 	chatCleared int // chatSeq when the chat was last cleared
 	inGame      bool
-	starting    bool   // Start was pressed and the game is being launched
-	prevStatus  string // status before "Preparing Team Fortress Classic..."
-	status      string // what this PC is doing, shown on its lobby page
-	gameName    string // game running on this PC, if any
+	starting    bool         // Start was pressed and the game is being launched
+	prevStatus  string       // status before "Preparing <game>..."
+	prepStatus  string       // the "Preparing <game>..." status currently shown, if any
+	status      string       // what this PC is doing, shown on its lobby page
+	gameName    string       // game running on this PC, if any
+	activeGame  *gameSession // running game process(es) on this PC, if any
 
 	kickedPages    map[string]string // token of a removed lobby page -> message it shows
 	locating       map[string]bool   // games whose files are being copied from the player's own install
@@ -200,6 +202,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", a.handleState)
 	mux.HandleFunc("POST /api/chat", a.handleChat)
 	mux.HandleFunc("POST /api/start", a.handleStart)
+	mux.HandleFunc("POST /api/stop", a.handleStop)
 	mux.HandleFunc("POST /api/joingame", a.handleJoinGame)
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
@@ -211,6 +214,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/games/manifest", a.handleGamesManifest)
 	mux.HandleFunc("GET /api/games/file", a.handleGamesFile)
 	mux.HandleFunc("POST /api/locals", a.handleLocals)
+	mux.HandleFunc("POST /api/display", a.handleDisplay)
 	mux.HandleFunc("POST /api/scan", a.handleScan)
 	mux.HandleFunc("POST /api/score", a.handleScore)
 	mux.HandleFunc("GET /api/music/search", a.handleMusicSearch)
@@ -545,6 +549,91 @@ func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// handleDisplay saves this PC's global display settings (monitor, mode,
+// resolution, refresh rate, split-screen layout) in launcher.json. Each PC
+// has its own monitor, so hosts and clients alike can change it. Games use
+// the resolution and refresh rate through {width}, {height}, {refresh} and {fps}.
+// Fields left out keep their saved values.
+func (a *App) handleDisplay(w http.ResponseWriter, r *http.Request) {
+	if a.nativeSession(w, r) == nil {
+		return
+	}
+	var req struct {
+		Width       *int    `json:"width"`
+		Height      *int    `json:"height"`
+		Refresh     *int    `json:"refresh"`
+		FPS         *int    `json:"fps"`
+		Monitor     *string `json:"monitor"`
+		Mode        *string `json:"mode"`
+		SplitLayout *string `json:"splitLayout"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if req.Refresh == nil {
+		req.Refresh = req.FPS
+	}
+	a.mu.Lock()
+	d := a.cfg.display()
+	a.mu.Unlock()
+	if req.Width != nil {
+		d.Width = *req.Width
+	}
+	if req.Height != nil {
+		d.Height = *req.Height
+	}
+	if req.Refresh != nil {
+		d.Refresh = *req.Refresh
+	}
+	if (req.Width != nil && d.Width == 0) || (req.Height != nil && d.Height == 0) || (req.Refresh != nil && d.Refresh == 0) {
+		apiError(w, "Send the resolution width, height and refresh rate.")
+		return
+	}
+	if err := d.validate(); err != nil {
+		apiError(w, err.Error())
+		return
+	}
+	if req.Monitor != nil {
+		m := strings.TrimSpace(*req.Monitor)
+		if len(m) > 64 {
+			apiError(w, "Unknown monitor.")
+			return
+		}
+		d.Monitor = m
+	}
+	if req.Mode != nil {
+		m := strings.ToLower(strings.TrimSpace(*req.Mode))
+		if !validDisplayMode(m) {
+			apiError(w, "Display mode must be borderless, windowed or fullscreen.")
+			return
+		}
+		d.Mode = m
+	}
+	if req.SplitLayout != nil {
+		l := strings.ToLower(strings.TrimSpace(*req.SplitLayout))
+		if l != "" && l != splitLayoutPerMonitor && l != splitLayoutSingle {
+			apiError(w, "Split-screen layout must be per-monitor or single.")
+			return
+		}
+		d.SplitLayout = l
+	}
+	d = d.effective()
+	a.mu.Lock()
+	a.cfg.DisplayWidth, a.cfg.DisplayHeight, a.cfg.DisplayRefresh = d.Width, d.Height, d.Refresh
+	a.cfg.DisplayMonitor, a.cfg.DisplayMode, a.cfg.SplitLayout = d.Monitor, d.Mode, d.SplitLayout
+	cfg := a.cfg
+	a.mu.Unlock()
+	if a.saveCfg != nil {
+		if err := a.saveCfg(cfg); err != nil {
+			apiError(w, "Could not save the display settings: "+err.Error())
+			return
+		}
+	}
+	setDisplay(d)
+	writeJSON(w, map[string]any{"ok": true, "display": d})
+}
+
 // handleKick lets the host (the player at a launcher PC that did not join
 // another lobby by address) remove someone from the lobby.
 func (a *App) handleKick(w http.ResponseWriter, r *http.Request) {
@@ -661,23 +750,25 @@ type playerView struct {
 }
 
 type gameView struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Installed     bool           `json:"installed"`
-	Sync          GameSyncStatus `json:"sync"`
-	PeerAvailable bool           `json:"peerAvailable"`
-	SetupHelp     string         `json:"setupHelp,omitempty"`
-	CanLocate     bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
-	Locating      bool           `json:"locating,omitempty"`  // copying from the player's own install
-	Folder        string         `json:"folder,omitempty"`    // folder the game runs from on this PC
-	CustomFolder  bool           `json:"customFolder,omitempty"`
-	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
-	Maps          []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
-	DefaultMap    string         `json:"defaultMap,omitempty"`
-	Modes         []gameMode     `json:"modes,omitempty"` // modes the host can pick, the default first
-	Found         bool           `json:"found"`         // the game's program is in its folder on this PC
-	Exe           string         `json:"exe,omitempty"` // the program found, relative to its folder
-	FolderName    string         `json:"folderName,omitempty"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Installed        bool           `json:"installed"`
+	Sync             GameSyncStatus `json:"sync"`
+	PeerAvailable    bool           `json:"peerAvailable"`
+	SetupHelp        string         `json:"setupHelp,omitempty"`
+	CanLocate        bool           `json:"canLocate,omitempty"` // the player can pick their own install folder
+	Locating         bool           `json:"locating,omitempty"`  // copying from the player's own install
+	Folder           string         `json:"folder,omitempty"`    // folder the game runs from on this PC
+	CustomFolder     bool           `json:"customFolder,omitempty"`
+	Browser          bool           `json:"browser,omitempty"` // built in, plays in a browser
+	Maps             []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
+	DefaultMap       string         `json:"defaultMap,omitempty"`
+	Gametypes        []haloGametype `json:"gametypes,omitempty"` // gametypes the host can pick (Halo, Call of Duty 4)
+	DefaultGametype  string         `json:"defaultGametype,omitempty"`
+	DedicatedMissing bool           `json:"dedicatedMissing,omitempty"` // Halo: no haloceded.exe/haloded.exe, so the host's own Halo hosts the match
+	Found            bool           `json:"found"`                      // the game's program is in its folder on this PC
+	Exe              string         `json:"exe,omitempty"`              // the program found, relative to its folder
+	FolderName       string         `json:"folderName,omitempty"`
 }
 
 func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
@@ -767,7 +858,15 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		if isHost && s.native && g.SupportsMaps() {
 			gv.Maps = g.Maps()
 			gv.DefaultMap = g.defaultMap()
-			gv.Modes = g.Modes()
+			if g.isHalo() {
+				gv.Gametypes = haloGametypes()
+				gv.DefaultGametype = haloDefaultGametype
+				gv.DedicatedMissing = haloInstalled(g.dir()) && g.haloDedicatedExe() == ""
+			}
+			if g.isCOD4() {
+				gv.Gametypes = cod4Modes
+				gv.DefaultGametype = cod4Modes[0].ID
+			}
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
@@ -874,6 +973,13 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	if canHost {
 		state["overchargeMode"] = a.arena.Rules().Mode
 	}
+	if s.native {
+		a.mu.Lock()
+		d := a.cfg.display()
+		a.mu.Unlock()
+		state["display"] = d
+		state["monitors"] = listMonitors()
+	}
 	state["board"] = a.boardRows(peers)
 	state["music"] = a.hostMusic(peers)
 	if canHost {
@@ -951,6 +1057,22 @@ func (a *App) gameRunning(id string) bool {
 	return a.inGame && a.gameName == g.Name
 }
 
+// preparingStatus is the status shown while a game is being prepared before
+// it starts (extracting Half-Life.zip or quake3.zip), or "" when there is
+// nothing slow to prepare.
+func (a *App) preparingStatus(g *Game) string {
+	if g.isTFC() {
+		return "Preparing Team Fortress Classic..."
+	}
+	if g.isQuake3() && quake3NeedsPrepare(g.dir()) {
+		return "Preparing Quake III Arena..."
+	}
+	if g.isHalo() && haloNeedsPrepare(g.dir()) {
+		return "Preparing " + g.Name + "..."
+	}
+	return ""
+}
+
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
 	if s == nil {
@@ -962,9 +1084,9 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Game string
-		Map  string
-		Mode string
+		Game     string
+		Map      string
+		Gametype string
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSONReadError(w, err)
@@ -976,6 +1098,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gameMap := ""
+	gametype := ""
 	if g.SupportsMaps() {
 		var err error
 		if gameMap, err = g.resolveMap(req.Map); err != nil {
@@ -983,10 +1106,12 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	mode, err := g.resolveMode(req.Mode)
-	if err != nil {
-		apiError(w, err.Error())
-		return
+	if g.isHalo() || g.isCOD4() {
+		var err error
+		if gametype, err = g.resolveGametype(req.Gametype); err != nil {
+			apiError(w, err.Error())
+			return
+		}
 	}
 	if msg := a.missingMessage(g, true); msg != "" {
 		apiError(w, msg)
@@ -999,10 +1124,10 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	starting := a.starting
 	if !busy && !syncing && !starting {
 		a.starting = true
-		if g.isTFC() {
-			// Preparing can take a while (extracting Half-Life.zip), so say so.
+		if prep := a.preparingStatus(g); prep != "" {
+			// Preparing can take a while (extracting Half-Life.zip or quake3.zip), so say so.
 			a.prevStatus = a.status
-			a.status = "Preparing Team Fortress Classic..."
+			a.status, a.prepStatus = prep, prep
 		}
 	}
 	a.mu.Unlock()
@@ -1023,22 +1148,44 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		a.starting = false
 		a.mu.Unlock()
 	}()
+	locals := a.snapshotLocals(s.name)
+	split := !g.Browser() && len(locals) > 1 && supportsSplitScreen(g)
+	var sess *gameSession
+	var splitHint string
+	var startErr error
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
-	} else if err := a.hostGame(g, s.name, gameMap, mode.ID); err != nil {
-		if g.isTFC() {
-			a.mu.Lock()
-			if a.status == "Preparing Team Fortress Classic..." {
-				a.status = a.prevStatus
-			}
-			a.mu.Unlock()
+	} else if g.isCOD4() {
+		sess, startErr = g.hostCOD4(locals, gameMap, gametype, a.gameEnded)
+	} else if split {
+		sess, splitHint, startErr = g.LaunchSplit(locals, true, "127.0.0.1", g.tfcPort(), gameMap, a.gameEnded)
+	} else {
+		sess, startErr = g.HostMatchSession(s.name, gameMap, gametype, a.gameEnded)
+	}
+	if startErr != nil {
+		a.mu.Lock()
+		if a.prepStatus != "" && a.status == a.prepStatus {
+			a.status = a.prevStatus
 		}
-		apiError(w, err.Error())
+		a.prepStatus = ""
+		a.mu.Unlock()
+		apiError(w, startErr.Error())
 		return
 	}
+	if sess != nil {
+		a.mu.Lock()
+		a.activeGame = sess
+		a.mu.Unlock()
+	}
+	if splitHint != "" {
+		a.addChat("* " + splitHint)
+	}
+	a.mu.Lock()
+	a.prepStatus = ""
+	a.mu.Unlock()
 	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
 	if gameMap != "" && !g.isTFC() {
-		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, matchLabel(gameMap, mode))
+		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, g.matchLabel(gameMap, gametype))
 	}
 	if g.isTFC() {
 		a.sync.InvalidateGameHashes(g)
@@ -1056,7 +1203,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	hostSession := a.lobby.SetHostingDetails(g.ID, hostPort, gameMap)
 	a.lobby.LaunchDetails(g.ID, hostPort, gameMap, hostSession)
 	if gameMap != "" {
-		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, matchLabel(gameMap, mode)))
+		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, g.matchLabel(gameMap, gametype)))
 	} else {
 		a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
 	}
@@ -1237,6 +1384,7 @@ func (a *App) hostBrowserGame(name string) {
 	gen := a.arenaGen
 	a.mu.Unlock()
 	window := openGame(a.gameURLWithLocals("127.0.0.1", a.cfg.ArenaPort, name))
+	placeBrowserGameWindow(window)
 	// still is whether this match is the one this window belongs to
 	still := func() bool {
 		a.mu.Lock()
@@ -1306,6 +1454,20 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 		if delay > 0 {
 			time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
 		}
+		if g.isQuake3() && quake3NeedsPrepare(g.dir()) {
+			a.mu.Lock()
+			if a.inGame && a.gameName == g.Name {
+				a.status = "Preparing Quake III Arena..."
+			}
+			a.mu.Unlock()
+		}
+		if g.isHalo() && haloNeedsPrepare(g.dir()) {
+			a.mu.Lock()
+			if a.inGame && a.gameName == g.Name {
+				a.status = "Preparing " + g.Name + "..."
+			}
+			a.mu.Unlock()
+		}
 		if g.Browser() {
 			port := hostPort
 			if port <= 0 {
@@ -1317,6 +1479,7 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 				target = a.unreachableURL(hostIP, port, target)
 			}
 			window := openGame(target)
+			placeBrowserGameWindow(window)
 			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", label, hostName, hostIP))
 			opened := time.Now()
 			if window != nil {
@@ -1329,44 +1492,37 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 			a.gameEnded(nil)
 			return
 		}
-		if err := a.joinNative(g, hostIP, hostPort); err != nil {
-			a.addChat("* Could not start " + g.Name + ": " + err.Error())
+		locals := a.snapshotLocals(a.lobby.Name())
+		var sess *gameSession
+		var splitHint string
+		var joinErr error
+		if g.isCOD4() {
+			sess, joinErr = g.joinCOD4(locals, hostIP, a.gameEnded)
+		} else if len(locals) > 1 && supportsSplitScreen(g) {
+			sess, splitHint, joinErr = g.LaunchSplit(locals, false, hostIP, hostPort, gameMap, a.gameEnded)
+		} else {
+			sess, joinErr = g.JoinPortSession(a.lobby.Name(), hostIP, hostPort, a.gameEnded)
+		}
+		if joinErr != nil {
+			a.addChat("* Could not start " + g.Name + ": " + joinErr.Error())
 			a.gameEnded(nil)
 			return
 		}
-		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
+		if sess != nil {
+			a.mu.Lock()
+			a.activeGame = sess
+			a.mu.Unlock()
+		}
+		if splitHint != "" {
+			a.addChat("* " + splitHint)
+		}
+		if len(locals) > 1 && supportsSplitScreen(g) {
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s (%d-player split screen) on %s's server (%s).", label, len(locals), hostName, hostIP))
+		} else {
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
+		}
 	}()
 	return ""
-}
-
-// cod4Seats is everyone on this PC and the controller each one plays with.
-func (a *App) cod4Seats(name string) ([]cod4Seat, error) {
-	a.mu.Lock()
-	locals := append([]localPlayer(nil), a.locals...)
-	a.mu.Unlock()
-	return cod4Seats(name, locals, connectedPads())
-}
-
-func (a *App) hostGame(g *Game, name, gameMap, mode string) error {
-	if !g.isCOD4() {
-		return g.HostMap(name, gameMap, mode, a.gameEnded)
-	}
-	seats, err := a.cod4Seats(name)
-	if err != nil {
-		return err
-	}
-	return g.hostCOD4(seats, gameMap, mode, a.gameEnded)
-}
-
-func (a *App) joinNative(g *Game, hostIP string, hostPort int) error {
-	if !g.isCOD4() {
-		return g.JoinPort(a.lobby.Name(), hostIP, hostPort, a.gameEnded)
-	}
-	seats, err := a.cod4Seats(a.lobby.Name())
-	if err != nil {
-		return err
-	}
-	return g.startCOD4(seats, g.JoinArgs, hostIP, false, a.gameEnded)
 }
 
 func (a *App) setInGame(game, status string) {
@@ -1376,9 +1532,44 @@ func (a *App) setInGame(game, status string) {
 	a.lobby.sendHello()
 }
 
+func (a *App) snapshotLocals(fallbackName string) []localPlayer {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.locals) == 0 {
+		return []localPlayer{{Name: fallbackName, Dev: "kbm", Pad: -1}}
+	}
+	out := make([]localPlayer, len(a.locals))
+	copy(out, a.locals)
+	return out
+}
+
+// handleStop closes any running local game windows (including all tiled
+// split-screen instances) or ends an Overcharge match hosted here.
+func (a *App) handleStop(w http.ResponseWriter, r *http.Request) {
+	s := a.nativeSession(w, r)
+	if s == nil {
+		return
+	}
+	a.mu.Lock()
+	inGame := a.inGame
+	sess := a.activeGame
+	a.mu.Unlock()
+	if !inGame {
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	if a.arena.Running() {
+		a.endBrowserGame("Stopped from the lobby.")
+	}
+	if sess != nil {
+		sess.killAll()
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
 func (a *App) gameEnded(error) {
 	a.mu.Lock()
-	a.inGame, a.gameName, a.status = false, "", "Back in the lobby."
+	a.inGame, a.gameName, a.activeGame, a.status = false, "", nil, "Back in the lobby."
 	a.mu.Unlock()
 	a.lobby.SetHosting("")
 }

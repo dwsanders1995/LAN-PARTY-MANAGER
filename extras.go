@@ -21,11 +21,12 @@ const maxLocalPlayers = 4
 // person who entered the lobby; the others joined from their controller (or
 // the keyboard) in the lobby. Each is tied to the device they joined with.
 type localPlayer struct {
-	Name   string `json:"name"`
-	Dev    string `json:"dev"`             // "kbm" (keyboard and mouse) or "pad" (controller)
-	Pad    int    `json:"pad"`             // gamepad index, for "pad"
-	PadID  string `json:"padId,omitempty"` // gamepad id string, for "pad"
-	joined time.Time
+	Name    string `json:"name"`
+	Dev     string `json:"dev"`               // "kbm" (keyboard and mouse) or "pad" (controller)
+	Pad     int    `json:"pad"`               // gamepad index, for "pad"
+	PadID   string `json:"padId,omitempty"`   // gamepad id string, for "pad"
+	Monitor string `json:"monitor,omitempty"` // split-screen monitor for this player (device id; empty = automatic)
+	joined  time.Time
 }
 
 // handleLocals adds, removes or re-binds a local player on this PC.
@@ -35,12 +36,13 @@ func (a *App) handleLocals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action string
-		Slot   int
-		Name   string
-		Dev    string
-		Pad    int
-		PadID  string
+		Action  string
+		Slot    int
+		Name    string
+		Dev     string
+		Pad     int
+		PadID   string
+		Monitor *string
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSONReadError(w, err)
@@ -97,6 +99,15 @@ func (a *App) handleLocals(w http.ResponseWriter, r *http.Request) {
 			gone := a.locals[req.Slot].Name
 			a.locals = append(a.locals[:req.Slot], a.locals[req.Slot+1:]...)
 			defer a.announce("* " + gone + " left the lobby")
+		}
+	case "monitor":
+		// Choose which monitor this local player uses in split screen.
+		if req.Slot < 0 || req.Slot >= len(a.locals) {
+			msg = "Unknown player."
+		} else if req.Monitor == nil || len(*req.Monitor) > 64 {
+			msg = "Unknown monitor."
+		} else {
+			a.locals[req.Slot].Monitor = strings.TrimSpace(*req.Monitor)
 		}
 	case "device":
 		if req.Slot < 0 || req.Slot >= len(a.locals) {

@@ -83,7 +83,19 @@ type Config struct {
 	// SetupGuideURL is shown to players joining from outside the host's
 	// network. Empty hides the link.
 	SetupGuideURL string `json:"setupGuideURL"`
-	Games         []Game `json:"games"`
+	// Display: this PC's global resolution and refresh rate, used by game
+	// arguments through {width}, {height}, {refresh} and {fps}. Unset or
+	// out-of-range values mean 1920x1080 at 60 Hz.
+	DisplayWidth   int `json:"display_width,omitempty"`
+	DisplayHeight  int `json:"display_height,omitempty"`
+	DisplayRefresh int `json:"display_refresh,omitempty"`
+	// DisplayMonitor is the monitor games open on (device id; empty = primary).
+	DisplayMonitor string `json:"display_monitor,omitempty"`
+	// DisplayMode is borderless (default), windowed or fullscreen.
+	DisplayMode string `json:"display_mode,omitempty"`
+	// SplitLayout is per-monitor or single for split screen on this PC.
+	SplitLayout string `json:"split_layout,omitempty"`
+	Games       []Game `json:"games"`
 }
 
 // defaultSetupGuide is the host's folder of setup readme files.
@@ -126,7 +138,12 @@ func defaultConfig() Config {
 			{
 				ID: "halo", Name: "Halo: Combat Evolved", Dir: gameDir("HALO"), FindAnyExe: true,
 				ClientExe: "haloce.exe", AltClientExes: []string{"halo.exe"},
-				SetupHelp: "Put your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. Everyone's game opens; the host creates a LAN game and the others join it.",
+				// -vidmode takes this PC's global resolution and refresh rate.
+				HostArgs: append([]string(nil), haloVidModeArgs...),
+				// Everyone who joins connects straight to the host's game on UDP 2302.
+				JoinArgs:  append(append([]string(nil), haloVidModeArgs...), haloConnectJoinArgs...),
+				JoinDelay: 5,
+				SetupHelp: "Put Halo.zip (unpacked automatically the first time it starts or is joined) or your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. The host picks the map and gametype in the launcher, and the host's Halo starts that match automatically. Everyone who joins connects to the host's game automatically (-connect <host>:2302). If Halo's dedicated server (haloceded.exe for Custom Edition, or haloded.exe) is also in the GAMES\\HALO folder, the launcher runs the match on it instead, with the host joining it too.",
 			},
 			{
 				ID: "nfsu2", Name: "Need for Speed: Underground 2", Dir: gameDir("NFSU2"), FindAnyExe: true,
@@ -179,7 +196,7 @@ func quake3Game() Game {
 				`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
 				`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
 			Program: []string{"quake3.exe"}},
-		SetupHelp: "Put Quake III in the GAMES\\QUAKE_3 folder (ioquake3.x86_64.exe or quake3.exe, and baseq3\\pak0.pk3), or choose the folder where it is installed.",
+		SetupHelp: "Put Quake III in the GAMES\\QUAKE_3 folder: quake3.zip (unpacked automatically the first time it starts), or the game files (ioquake3.x86_64.exe or quake3.exe, and baseq3\\pak0.pk3), or choose the folder where it is installed.",
 	}
 }
 
@@ -252,6 +269,19 @@ func mergeGames(loaded []Game) []Game {
 		}
 		if g.Name == "" {
 			g.Name = def.Name
+		}
+		if def.isHalo() {
+			// Older launcher.json files have no -vidmode for Halo: add this
+			// PC's display settings unless the player set their own -vidmode.
+			g.HostArgs = withHaloVidModeDefault(g.HostArgs)
+			g.JoinArgs = withHaloVidModeDefault(g.JoinArgs)
+			// Older launcher.json files don't connect joiners to the host.
+			g.JoinArgs = withHaloConnectDefault(g.JoinArgs)
+			// Older launcher.json files start joiners right away; wait for the
+			// host's Halo to finish loading the map first.
+			if g.JoinDelay == 0 {
+				g.JoinDelay = def.JoinDelay
+			}
 		}
 		if def.isTFC() {
 			if g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe") {
@@ -374,6 +404,7 @@ func loadConfigFrom(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		cfg := defaultConfig()
+		cfg.applyDisplay()
 		return cfg, saveConfigTo(path, cfg)
 	}
 	if err != nil {
@@ -394,6 +425,7 @@ func loadConfigFrom(path string) (Config, error) {
 	if cfg.ArenaPort == 0 {
 		cfg.ArenaPort = 27970
 	}
+	cfg.applyDisplay()
 	return cfg, nil
 }
 

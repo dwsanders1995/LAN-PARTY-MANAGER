@@ -9,7 +9,8 @@ Supported default games:
 - **Overcharge: Arena Shooter**, an original arena shooter with five game modes built into the launcher. It runs in a browser window, so there is nothing to install or sync. See [Overcharge](#overcharge).
 - **Quake III Arena** (ioquake3 or your own quake3.exe), **Call of Duty 2** and **Call of Duty 4**: the host's game starts a server and everyone's game connects to it.
 - **Team Fortress Classic**: the host's game starts a server on 2fort and everyone's own copy connects to it.
-- **Diablo II**, **Golf With Your Friends**, **Halo: Combat Evolved**, **Need for Speed: Underground 2**: everyone's game opens; the host creates a LAN game in it and the others join from the game's LAN list.
+- **Diablo II**, **Golf With Your Friends**, **Need for Speed: Underground 2**: everyone's game opens; the host creates a LAN game in it and the others join from the game's LAN list.
+- **Halo: Combat Evolved**: everyone who joins connects to the host's game automatically (`-connect <host>:2302`). The host picks the map and gametype in the launcher, and the host's own Halo starts that match automatically (`-console -exec lpm_host_init.txt` with `sv_map`). If Halo's dedicated server (`haloceded.exe` or `haloded.exe`) is in the Halo folder, the launcher runs the match on it instead, and the host's own Halo joins it.
 - **Burnout 3: Takedown** and **Twisted Metal: Black**, played through an emulator (such as PCSX2) kept in their GAMES folder with your own disc image. The launcher opens the emulator with the disc image it finds there.
 
 ## Release layout
@@ -32,7 +33,7 @@ A launcher in a folder named `LAUNCHER` uses the `GAMES` folder beside it; other
 - **Panels you can arrange:** drag the gaps between the columns to make them wider or narrower, drag a panel's bottom-right corner to make it taller or shorter, and press **–** to minimize a panel to its title bar (press **+** or the bar to bring it back). The layout is remembered on each PC; **Default view** at the top puts everything back. The games are a list in the middle column, and the host's **Start ... for everyone** button stays pinned at the top center of the window.
 - **Connection timers:** each player shows how long they've been in the lobby.
 - **Controllers:** Xbox and PlayStation controllers work in the launcher's menus (d-pad or left stick to move, A/Cross to press, B/Circle to back out), with a *Controller connected* badge.
-- **Up to 4 players per PC:** any mix of keyboard and mouse and controllers (for example keyboard and mouse plus three controllers). Each extra player presses **Start** (Menu/Options) on their controller in the lobby and types a name, which ties that name to that controller. Overcharge then plays in split screen, one view per player, each driven by that player's device.
+- **Up to 4 players per PC:** any mix of keyboard and mouse and controllers (for example keyboard and mouse plus three controllers). Each extra player presses **Start** (Menu/Options) on their controller in the lobby and types a name, which ties that name to that controller. Overcharge then plays in split screen, one view per player, each driven by that player's device. Call of Duty 4 does too, with one borderless window per player; its controllers must be Xbox-type ones. On its class screen, press Up and then A.
 
 Game engines and commercial game data are **not** bundled in this repository. Point the Host at your own game folders (or copy them into `games\` next to the launcher exe), and Clients mirror them automatically.
 
@@ -41,11 +42,12 @@ Game engines and commercial game data are **not** bundled in this repository. Po
 - **Operating system:** Windows 10 or 11 (64-bit) with Microsoft Edge or Google Chrome installed for the launcher window. *(Mac, Linux, and phones can join the lobby chat in any browser, but games launch on Windows PCs only.)*
 - **Host PC:**
   - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
-    - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Quake III Arena:** `quake3.zip` (unpacked into the folder automatically the first time the game starts or is joined; the zip itself is kept), or `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Halo: Combat Evolved:** `Halo.zip` (unpacked into `GAMES\HALO` automatically the first time the game starts or is joined; the zip itself is kept), or your Halo PC / Halo Custom Edition install with `halo.exe` or `haloce.exe`. Each PC can pick its **Monitor**, **Display mode** (Borderless, Windowed or Fullscreen), **Resolution** and **Refresh rate** in the lobby (saved on that PC); with several monitors, split-screen players can each get their own monitor; the launcher starts Halo with `-vidmode <width>,<height>,<refresh>`, and any game's arguments can use `{width}`, `{height}`, `{refresh}` or `{fps}`. Halo ignores `-vidmode` when it is also started windowed, so Borderless and Fullscreen run Halo fullscreen (on the chosen monitor with `-adapter`); only Windowed adds `-window`. Joiners get `-connect <host>:2302` and `-cport` defaults to 2303. The host picks the Halo map and gametype in the launcher: the launcher writes `lpm_host_init.txt` (`sv_map <map> "<gametype>"`) next to Halo's program and starts the host's Halo with `-console -exec lpm_host_init.txt`, which loads straight into that match on UDP 2302. If Halo's dedicated server (`haloceded.exe` for Custom Edition, `haloded.exe` for Halo PC) is also in `GAMES\HALO`, the launcher writes `lpm_init.txt` (server name, `sv_public 0`, `sv_maxplayers 16`, the chosen map and gametype) and runs the match on the dedicated server on UDP 2302 instead.
     - **Team Fortress Classic:** `Half-Life.zip` or a Half-Life install with `hl.exe` and `tfc/` (Steam-free Xash3D FWGS is bundled and prepared automatically).
     - **Call of Duty 2 / Call of Duty 4:** `CoD2MP_s.exe` / `iw3mp.exe` and game files.
   - Allow the launcher (`LANParty-<version>.exe`) and each game through Windows Firewall (**Private networks**).
-  - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**TCP 27970** for Overcharge, **UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
+  - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**TCP 27970** for Overcharge, **UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament, **UDP 2302** for Halo) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
 - **Client PCs:**
   - No game files or folder setup required—just the launcher exe and enough free disk space in its folder for the Host's synced games.
   - Allow the launcher and each synced game through Windows Firewall (**Private networks**).
@@ -128,7 +130,7 @@ Remote game-file sync uses the same TCP port as the lobby page, so forward TCP 2
 
 `launcher.json` is created next to the .exe on first run. On the Host you can customize game folders (`dir`), start maps, max players, ports, or add new games (any game that accepts a connect-to-IP command line). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP; `{urlname}` replaces spaces with `_` for Unreal URLs.
 
-Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (Overcharge), UDP 28999 (lobby), UDP 27015 (Team Fortress Classic), UDP 27960 (Quake III), UDP 28960 (Call of Duty 2 / 4).
+Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (Overcharge), UDP 28999 (lobby), UDP 27015 (Team Fortress Classic), UDP 27960 (Quake III), UDP 28960 (Call of Duty 2 / 4), UDP 2302 (Halo).
 
 ## Build
 
