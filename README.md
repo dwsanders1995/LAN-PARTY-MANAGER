@@ -41,7 +41,7 @@ Game engines and commercial game data are **not** bundled in this repository. Po
 - **Operating system:** Windows 10 or 11 (64-bit) with Microsoft Edge or Google Chrome installed for the launcher window. *(Mac, Linux, and phones can join the lobby chat in any browser, but games launch on Windows PCs only.)*
 - **Host PC:**
   - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
-    - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Quake III Arena:** `quake3.zip` (unpacked into the folder automatically the first time the game starts or is joined; the zip itself is kept), or `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
     - **Team Fortress Classic:** `Half-Life.zip` or a Half-Life install with `hl.exe` and `tfc/` (Steam-free Xash3D FWGS is bundled and prepared automatically).
     - **Call of Duty 2 / Call of Duty 4:** `CoD2MP_s.exe` / `iw3mp.exe` and game files.
   - Allow the launcher (`LANParty-<version>.exe`) and each game through Windows Firewall (**Private networks**).

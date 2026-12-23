@@ -128,6 +128,43 @@ func detectGame(g *Game) detection {
 		detectMu.Unlock()
 		return d
 	}
+	if g.isQuake3() {
+		key := "quake3|" + strings.ToLower(dir)
+		detectMu.Lock()
+		d, ok := detectCache[key]
+		detectMu.Unlock()
+		if ok && time.Since(d.at) < detectTTL {
+			return d
+		}
+		// the named programs at their usual place are cheap to check every time
+		exact := ""
+		for _, exe := range g.exeNames() {
+			if info, err := os.Stat(filepath.Join(dir, normPath(exe))); err == nil && info.Mode().IsRegular() {
+				exact = exe
+				break
+			}
+		}
+		if exact != "" {
+			return detection{exe: exact, at: time.Now()}
+		}
+		d = scanGameDir(dir, g.exeNames(), g.FindAnyExe, g.RomExts)
+		if d.exe == "" {
+			// Not extracted yet: a Quake III zip counts as the game being there.
+			if z := findQuake3Zip(dir); z != "" {
+				if rel, err := filepath.Rel(dir, z); err == nil {
+					d.exe = rel
+				}
+			}
+		}
+		d.at = time.Now()
+		detectMu.Lock()
+		detectCache[key] = d
+		if lastScan.IsZero() || d.at.After(lastScan) {
+			lastScan = d.at
+		}
+		detectMu.Unlock()
+		return d
+	}
 	// the named programs at their usual place are cheap to check every time
 	exact := ""
 	for _, exe := range g.exeNames() {
@@ -250,6 +287,10 @@ func (g *Game) MissingFiles(hosting bool) []string {
 		return nil
 	}
 	var missing []string
+	if g.isQuake3() && !quake3Installed(g.dir()) && findQuake3Zip(g.dir()) != "" {
+		// quake3.zip is extracted into the folder on the first start or join.
+		return nil
+	}
 	check := func(exe string) {
 		if exe == "" {
 			return
@@ -320,23 +361,42 @@ func (g *Game) Host(name string, done func(error)) error {
 // and calls done when the player quits the game. The game's saved HostArgs
 // are not changed.
 func (g *Game) HostMap(name, m string, done func(error)) error {
+	_, err := g.HostMapSession(name, m, done)
+	return err
+}
+
+// HostMapSession is HostMap returning the tracked gameSession so the lobby can
+// stop the running process cleanly.
+func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, error) {
+	sess := newGameSession()
 	if g.isTFC() {
 		client, err := tfcHostCommand(g, name, m)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := client.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", xashExeName, err)
+			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
-		go func() { done(client.Wait()) }()
-		return nil
+		sess.add(client)
+		go func() {
+			err := client.Wait()
+			sess.killAll()
+			done(err)
+		}()
+		return sess, nil
+	}
+	if g.isQuake3() {
+		if err := PrepareQuake3(g.dir()); err != nil {
+			return nil, err
+		}
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
 		server = g.command(g.ServerExe, g.ServerArgs)
 		if err := server.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", g.ServerExe, err)
+			return nil, fmt.Errorf("starting %s: %w", g.ServerExe, err)
 		}
+		sess.add(server)
 		time.Sleep(1500 * time.Millisecond) // let the server open its port
 	}
 	exe := g.clientExe()
@@ -349,17 +409,19 @@ func (g *Game) HostMap(name, m string, done func(error)) error {
 		if server != nil {
 			server.Process.Kill()
 		}
-		return fmt.Errorf("starting %s: %w", exe, err)
+		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
+	sess.add(client)
 	go func() {
 		err := client.Wait()
 		if server != nil { // the host quit, so the match is over
 			server.Process.Kill()
 			server.Wait()
 		}
+		sess.killAll()
 		done(err)
 	}()
-	return nil
+	return sess, nil
 }
 
 // Join starts the game and connects to the host.
@@ -370,22 +432,45 @@ func (g *Game) Join(name, host string, done func(error)) error {
 // JoinPort starts the game and connects to the host on the given port when
 // supported (currently Team Fortress Classic; 0 falls back to the game default).
 func (g *Game) JoinPort(name, host string, port int, done func(error)) error {
+	_, err := g.JoinPortSession(name, host, port, done)
+	return err
+}
+
+// JoinPortSession is JoinPort returning the tracked gameSession so the lobby
+// can stop the running process cleanly.
+func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*gameSession, error) {
+	sess := newGameSession()
+	if g.isQuake3() {
+		if err := PrepareQuake3(g.dir()); err != nil {
+			return nil, err
+		}
+	}
 	if g.isTFC() {
 		client, err := tfcJoinCommand(g, name, host, port)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := client.Start(); err != nil {
-			return fmt.Errorf("starting %s: %w", xashExeName, err)
+			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
-		go func() { done(client.Wait()) }()
-		return nil
+		sess.add(client)
+		go func() {
+			err := client.Wait()
+			sess.killAll()
+			done(err)
+		}()
+		return sess, nil
 	}
 	exe := g.clientExe()
 	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
 	if err := client.Start(); err != nil {
-		return fmt.Errorf("starting %s: %w", exe, err)
+		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
-	go func() { done(client.Wait()) }()
-	return nil
+	sess.add(client)
+	go func() {
+		err := client.Wait()
+		sess.killAll()
+		done(err)
+	}()
+	return sess, nil
 }

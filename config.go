@@ -179,7 +179,7 @@ func quake3Game() Game {
 				`baseq3\pak0.pk3`, `baseq3\pak1.pk3`, `baseq3\pak2.pk3`, `baseq3\pak3.pk3`, `baseq3\pak4.pk3`,
 				`baseq3\pak5.pk3`, `baseq3\pak6.pk3`, `baseq3\pak7.pk3`, `baseq3\pak8.pk3`},
 			Program: []string{"quake3.exe"}},
-		SetupHelp: "Put Quake III in the GAMES\\QUAKE_3 folder (ioquake3.x86_64.exe or quake3.exe, and baseq3\\pak0.pk3), or choose the folder where it is installed.",
+		SetupHelp: "Put Quake III in the GAMES\\QUAKE_3 folder: quake3.zip (unpacked automatically the first time it starts), or the game files (ioquake3.x86_64.exe or quake3.exe, and baseq3\\pak0.pk3), or choose the folder where it is installed.",
 	}
 }
 
