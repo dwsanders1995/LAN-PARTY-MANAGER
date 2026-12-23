@@ -139,9 +139,11 @@ func defaultConfig() Config {
 				ID: "halo", Name: "Halo: Combat Evolved", Dir: gameDir("HALO"), FindAnyExe: true,
 				ClientExe: "haloce.exe", AltClientExes: []string{"halo.exe"},
 				// -vidmode takes this PC's global resolution and refresh rate.
-				HostArgs:  append([]string(nil), haloVidModeArgs...),
-				JoinArgs:  append([]string(nil), haloVidModeArgs...),
-				SetupHelp: "Put Halo.zip (unpacked automatically the first time it starts or is joined) or your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. Everyone's game opens; the host creates a LAN game and the others join it.",
+				HostArgs: append([]string(nil), haloVidModeArgs...),
+				// Everyone who joins connects straight to the host's game on UDP 2302.
+				JoinArgs:  append(append([]string(nil), haloVidModeArgs...), haloConnectJoinArgs...),
+				JoinDelay: 5,
+				SetupHelp: "Put Halo.zip (unpacked automatically the first time it starts or is joined) or your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. Everyone who joins connects to the host's game automatically (-connect <host>:2302). If Halo's dedicated server (haloceded.exe for Custom Edition, or haloded.exe) is also in the GAMES\\HALO folder, the host picks the map and gametype in the launcher and the dedicated server starts that match automatically, with the host joining it too. Without it, the host creates a LAN game from Halo's menu and the others still connect automatically.",
 			},
 			{
 				ID: "nfsu2", Name: "Need for Speed: Underground 2", Dir: gameDir("NFSU2"), FindAnyExe: true,
@@ -273,6 +275,8 @@ func mergeGames(loaded []Game) []Game {
 			// PC's display settings unless the player set their own -vidmode.
 			g.HostArgs = withHaloVidModeDefault(g.HostArgs)
 			g.JoinArgs = withHaloVidModeDefault(g.JoinArgs)
+			// Older launcher.json files don't connect joiners to the host.
+			g.JoinArgs = withHaloConnectDefault(g.JoinArgs)
 		}
 		if def.isTFC() {
 			if g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe") {

@@ -6,19 +6,24 @@ let lastChat = 0;
 let chatCleared = -1; // -1: take the server's value without wiping
 let selectedGame = localStorage.getItem("lobbyGame") || "";
 
-/* Host map picker (TFC, Quake III, CoD 2, CoD 4) */
+/* Host map picker (TFC, Quake III, CoD 2, CoD 4, Halo) */
 const MAP_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // CUSTOM_MAP marks the "Custom..." choice. Map names can't contain ":", so it
 // can never collide with a real map.
 const CUSTOM_MAP = "__custom__:";
 const mapChoice = {};  // game id -> chosen map (or CUSTOM_MAP while typing a custom one)
 const mapCustom = {};  // game id -> text typed in the custom map box
+const HALO_MAP_RE = /^[A-Za-z0-9_\- ]{1,64}$/;
+function mapAllowed(g, t) {
+  if (g && g.id === "halo") return HALO_MAP_RE.test(t) && t.trim() === t && !t.includes("  ");
+  return MAP_RE.test(t) && !t.includes("..");
+}
 function loadMapChoice(g) {
   if (mapChoice[g.id] !== undefined) return;
   let saved = "";
   try { saved = localStorage.getItem("lobbyMap:" + g.id) || ""; } catch (_) { /* no storage */ }
   const listedAs = (g.maps || []).find((m) => m.toLowerCase() === saved.toLowerCase());
-  if (saved && MAP_RE.test(saved) && !saved.includes("..")) {
+  if (saved && mapAllowed(g, saved)) {
     if (listedAs) mapChoice[g.id] = listedAs;
     else { mapChoice[g.id] = CUSTOM_MAP; mapCustom[g.id] = saved; }
   } else {
@@ -26,10 +31,11 @@ function loadMapChoice(g) {
   }
 }
 function customMapText(g) {
-  return (mapCustom[g.id] || "").trim().replace(/\.bsp$/i, "");
+  const t = (mapCustom[g.id] || "").trim();
+  return g && g.id === "halo" ? t.replace(/\.map$/i, "") : t.replace(/\.bsp$/i, "");
 }
-function validMapText(t) {
-  return MAP_RE.test(t) && !t.includes("..");
+function validMapText(t, g) {
+  return g ? mapAllowed(g, t) : MAP_RE.test(t) && !t.includes("..");
 }
 // chosenMap is the map to start g on, "" for the game's default, or null when
 // the custom map name typed isn't valid.
@@ -40,7 +46,7 @@ function chosenMap(g) {
   if (c === CUSTOM_MAP) {
     const t = customMapText(g);
     if (!t) return g.defaultMap || "";
-    return validMapText(t) ? t : null;
+    return validMapText(t, g) ? t : null;
   }
   return c || "";
 }
@@ -154,11 +160,13 @@ function renderDisplaySettings(force) {
   }
 
   const mons = monitorsList();
+  const primaryMon = mons.find((m) => m.primary);
   const monSel = mons.length ? el("select", { class: "display-select display-monitor", "aria-label": "Monitor", disabled: busy,
     title: "Which monitor games open on",
     onchange: (e) => saveDisplay({ monitor: e.target.value }),
   },
-    el("option", { value: "", selected: !d.monitor }, "Primary monitor"),
+    el("option", { value: "", selected: !d.monitor || (primaryMon && d.monitor.toLowerCase() === String(primaryMon.id).toLowerCase()) },
+      primaryMon ? monitorLabel(primaryMon) : "Primary monitor"),
     ...mons.filter((m) => !m.primary).map((m) => el("option", { value: m.id, selected: d.monitor.toLowerCase() === String(m.id).toLowerCase() }, monitorLabel(m)))) : null;
   const chosen = mons.find((m) => d.monitor ? String(m.id).toLowerCase() === d.monitor.toLowerCase() : m.primary);
   const nativeBtn = chosen && (chosen.width !== d.width || chosen.height !== d.height || chosen.refresh !== d.refresh)
@@ -179,7 +187,7 @@ function renderDisplaySettings(force) {
     el("option", { value: "per-monitor", selected: d.splitLayout !== "single" }, "One monitor per player"),
     el("option", { value: "single", selected: d.splitLayout === "single" }, "Split on one monitor")) : null;
 
-  box.replaceChildren(
+  box.replaceChildren(...[
     monSel ? el("span", { class: "display-label" }, "Monitor") : null, monSel,
     el("span", { class: "display-label" }, "Display mode"), modeSel,
     el("span", { class: "display-label" }, "Resolution"), resSel,
@@ -188,7 +196,9 @@ function renderDisplaySettings(force) {
     refCustom ? customR : null, refCustom ? el("span", { class: "display-x" }, "Hz") : null, refCustom ? applyRef : null,
     nativeBtn,
     splitSel ? el("span", { class: "display-label" }, "Split screen") : null, splitSel,
-    displayError ? el("span", { class: "display-error", role: "alert" }, displayError) : null);
+    displayError ? el("span", { class: "display-error", role: "alert" }, displayError) : null,
+  // Optional controls are null when hidden; replaceChildren would turn them into the text "null".
+  ].filter(Boolean));
 }
 
 let state = null;
@@ -710,7 +720,8 @@ function renderGames(games, native, inGame, starting) {
     el("b", {}, g.name),
     el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
     g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null,
-    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null));
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null,
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.gametypes) && g.gametypes.length ? renderGametypePicker(g, busy) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
@@ -742,12 +753,12 @@ function renderMapPicker(g, inGame) {
     oninput: (e) => {
       mapCustom[g.id] = e.target.value;
       const t = customMapText(g);
-      e.target.classList.toggle("bad", t !== "" && !validMapText(t));
+      e.target.classList.toggle("bad", t !== "" && !validMapText(t, g));
       rememberMap(g);
     },
   });
   const t0 = customMapText(g);
-  if (t0 !== "" && !validMapText(t0)) input.classList.add("bad");
+  if (t0 !== "" && !validMapText(t0, g)) input.classList.add("bad");
   const select = el("select", {
     class: "map-select", "aria-label": g.name + " map", disabled: inGame,
     onchange: (e) => {
@@ -761,7 +772,36 @@ function renderMapPicker(g, inGame) {
     el("option", { value: CUSTOM_MAP, selected: custom }, "Custom..."));
   return el("div", { class: "modes map-picker", onclick: stop, onkeydown: stop },
     el("span", { class: "modes-label" }, "Map"), select, input,
-    custom ? el("span", { class: "map-hint" }, "Letters, numbers, _ and - only") : null);
+    custom ? el("span", { class: "map-hint" }, g.id === "halo" ? "Letters, numbers, spaces, _ and - only" : "Letters, numbers, _ and - only") : null);
+}
+
+// The host's Halo gametype picker, shown under the map picker.
+const gametypeChoice = {}; // game id -> chosen gametype
+function chosenGametype(g) {
+  if (!g || !Array.isArray(g.gametypes) || !g.gametypes.length) return "";
+  if (gametypeChoice[g.id] === undefined) {
+    let saved = "";
+    try { saved = localStorage.getItem("lobbyGametype:" + g.id) || ""; } catch (_) { /* no storage */ }
+    const found = g.gametypes.find((t) => t.id.toLowerCase() === saved.toLowerCase());
+    gametypeChoice[g.id] = found ? found.id : (g.defaultGametype || g.gametypes[0].id);
+  }
+  return gametypeChoice[g.id];
+}
+function renderGametypePicker(g, inGame) {
+  const current = chosenGametype(g);
+  const stop = (e) => e.stopPropagation();
+  const select = el("select", {
+    class: "map-select", "aria-label": g.name + " gametype", disabled: inGame,
+    onchange: (e) => {
+      gametypeChoice[g.id] = e.target.value;
+      try { localStorage.setItem("lobbyGametype:" + g.id, e.target.value); } catch (_) { /* no storage */ }
+    },
+  }, ...g.gametypes.map((t) => el("option", { value: t.id, selected: t.id === current },
+    t.id === g.defaultGametype ? t.name + " (default)" : t.name)));
+  return el("div", { class: "modes map-picker gametype-picker", onclick: stop, onkeydown: stop },
+    el("span", { class: "modes-label" }, "Gametype"), select,
+    g.dedicatedMissing ? el("span", { class: "map-hint" },
+      "Add haloceded.exe (Halo Custom Edition dedicated server) to the Halo folder to start this map and gametype automatically. Without it, create the LAN game in Halo; joiners still connect to you automatically.") : null);
 }
 
 // Overcharge's game modes: the host picks one before (or during) a match.
@@ -798,6 +838,8 @@ $("start-btn").addEventListener("click", () => {
     return;
   }
   if (m) body.map = m;
+  const gt = chosenGametype(g);
+  if (gt) body.gametype = gt;
   act("/api/start", body);
 });
 $("scan-btn").addEventListener("click", async () => {

@@ -78,15 +78,19 @@ func TestDisplayModeArgInjection(t *testing.T) {
 	cod2 := gameByID(t, "cod2")
 	cod4 := gameByID(t, "cod4")
 
-	for _, mode := range []string{"borderless", "windowed"} {
+	// Halo ignores -vidmode together with -window: only windowed mode adds -window.
+	for _, mode := range []string{"borderless", "fullscreen"} {
 		withDisplay(t, Display{Mode: mode})
 		got := halo.applyDisplayArgs(halo.expandFor(halo.HostArgs, "Bob", "127.0.0.1"))
-		if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60", "-window"}) {
-			t.Errorf("%s: halo args = %v", mode, got)
+		if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60"}) {
+			t.Errorf("%s: halo args = %v, want -vidmode only", mode, got)
 		}
-		if again := withHaloWindow(got); len(again) != len(got) {
-			t.Errorf("%s: -window duplicated: %v", mode, again)
+		if _, _, ok := halo.placementFor(); ok {
+			t.Errorf("%s: fullscreen Halo should not be moved or un-decorated", mode)
 		}
+	}
+	for _, mode := range []string{"borderless", "windowed"} {
+		withDisplay(t, Display{Mode: mode})
 		for _, g := range []*Game{cod2, cod4} {
 			got := g.applyDisplayArgs(g.expandFor(g.JoinArgs, "Bob", "10.0.0.1"))
 			if strings.Count(strings.Join(got, " "), "r_fullscreen") != 1 || !strings.HasSuffix(strings.Join(got, " "), "+set r_fullscreen 0") {
@@ -99,10 +103,44 @@ func TestDisplayModeArgInjection(t *testing.T) {
 		}
 	}
 
-	withDisplay(t, Display{Mode: "fullscreen"})
-	if got := halo.applyDisplayArgs([]string{"-vidmode", "1920,1080,60"}); hasArg(got, "-window") {
-		t.Errorf("fullscreen halo got -window: %v", got)
+	withDisplay(t, Display{Mode: "windowed"})
+	got := halo.applyDisplayArgs(halo.expandFor(halo.HostArgs, "Bob", "127.0.0.1"))
+	if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60", "-window"}) {
+		t.Errorf("windowed: halo args = %v", got)
 	}
+	if again := withHaloWindow(got); len(again) != len(got) {
+		t.Errorf("windowed: -window duplicated: %v", again)
+	}
+	if hasAdapter(got) {
+		t.Errorf("windowed: halo got -adapter: %v", got)
+	}
+
+	// A chosen non-primary monitor: -adapter with Direct3D's 0-based number.
+	for _, tc := range []struct {
+		mode, monitor, want string
+	}{
+		{"borderless", `\\.\DISPLAY2`, "1"},
+		{"fullscreen", `\\.\DISPLAY3`, "2"},
+		{"borderless", `\\.\DISPLAY1`, "0"}, // primary picked explicitly
+	} {
+		withDisplay(t, Display{Mode: tc.mode, Monitor: tc.monitor})
+		got := halo.applyDisplayArgs([]string{"-vidmode", "1920,1080,60"})
+		if !reflect.DeepEqual(got, []string{"-vidmode", "1920,1080,60", "-adapter", tc.want}) {
+			t.Errorf("%s on %s: halo args = %v, want -adapter %s", tc.mode, tc.monitor, got, tc.want)
+		}
+	}
+	withDisplay(t, Display{Mode: "borderless", Monitor: `\\.\DISPLAY2`})
+	if got := halo.applyDisplayArgs([]string{"-adapter", "0"}); !reflect.DeepEqual(got, []string{"-adapter", "0"}) {
+		t.Errorf("custom -adapter changed: %v", got)
+	}
+	withDisplay(t, Display{Mode: "windowed", Monitor: `\\.\DISPLAY2`})
+	if got := halo.applyDisplayArgs([]string{"-vidmode", "1920,1080,60"}); hasAdapter(got) || !hasArg(got, "-window") {
+		t.Errorf("windowed halo on second monitor = %v", got)
+	}
+	if _, borderless, ok := halo.placementFor(); !ok || borderless {
+		t.Errorf("windowed halo should be moved but keep its borders: %v %v", ok, borderless)
+	}
+	withDisplay(t, Display{Mode: "fullscreen"})
 	if got := cod2.applyDisplayArgs(cod2.HostArgs); strings.Contains(strings.Join(got, " "), "r_fullscreen") {
 		t.Errorf("fullscreen cod2 changed: %v", got)
 	}
@@ -110,11 +148,11 @@ func TestDisplayModeArgInjection(t *testing.T) {
 		t.Error("fullscreen halo should not be placed")
 	}
 
-	// Borderless Halo on the left monitor: placed on its bounds without borders.
+	// Borderless CoD 2 on the left monitor: placed on its bounds without borders.
 	withDisplay(t, Display{Mode: "borderless", Monitor: `\\.\DISPLAY2`})
-	rect, borderless, ok := halo.placementFor()
+	rect, borderless, ok := cod2.placementFor()
 	if !ok || !borderless || rect != (ScreenRect{X: -1920, Y: 0, W: 1920, H: 1080}) {
-		t.Errorf("halo placement = %+v %v %v", rect, borderless, ok)
+		t.Errorf("cod2 placement = %+v %v %v", rect, borderless, ok)
 	}
 	withDisplay(t, Display{Mode: "windowed", Monitor: `\\.\DISPLAY2`})
 	if _, borderless, ok := cod4.placementFor(); !ok || borderless {

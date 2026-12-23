@@ -399,6 +399,11 @@ func (g *Game) HostMap(name, m string, done func(error)) error {
 // HostMapSession is HostMap returning the tracked gameSession so the lobby can
 // stop the running process cleanly.
 func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, error) {
+	return g.HostMatchSession(name, m, "", done)
+}
+
+// HostMatchSession is HostMapSession with the gametype the host picked (Halo).
+func (g *Game) HostMatchSession(name, m, gametype string, done func(error)) (*gameSession, error) {
 	sess := newGameSession()
 	if g.isTFC() {
 		client, err := tfcHostCommand(g, name, m)
@@ -426,6 +431,15 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 		if err := PrepareHalo(g.dir()); err != nil {
 			return nil, err
 		}
+		if ded := g.haloDedicatedExe(); ded != "" {
+			if m == "" {
+				m = g.defaultMap()
+			}
+			if gametype == "" {
+				gametype = haloDefaultGametype
+			}
+			return g.hostHaloDedicated(sess, ded, name, m, gametype, done)
+		}
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
@@ -438,7 +452,7 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 	}
 	exe := g.clientExe()
 	hostArgs := g.HostArgs
-	if m != "" && g.SupportsMaps() {
+	if m != "" && g.SupportsMaps() && !g.isHalo() { // Halo's map goes to its dedicated server's init file
 		hostArgs = hostArgsForMap(g.HostArgs, m)
 	}
 	client := g.command(exe, g.applyDisplayArgs(g.expandFor(hostArgs, name, "127.0.0.1")))
