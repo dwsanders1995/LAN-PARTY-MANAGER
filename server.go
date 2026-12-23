@@ -1070,6 +1070,9 @@ func (a *App) preparingStatus(g *Game) string {
 	if g.isHalo() && haloNeedsPrepare(g.dir()) {
 		return "Preparing " + g.Name + "..."
 	}
+	if g.isCOD4() && cod4NeedsPrepare(g.dir()) {
+		return "Preparing Call of Duty 4..."
+	}
 	return ""
 }
 
@@ -1465,6 +1468,13 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 			a.mu.Lock()
 			if a.inGame && a.gameName == g.Name {
 				a.status = "Preparing " + g.Name + "..."
+			}
+			a.mu.Unlock()
+		}
+		if g.isCOD4() && cod4NeedsPrepare(g.dir()) {
+			a.mu.Lock()
+			if a.inGame && a.gameName == g.Name {
+				a.status = "Preparing Call of Duty 4..."
 			}
 			a.mu.Unlock()
 		}

@@ -15,7 +15,7 @@ import (
 // Host map picker: the host chooses which map the listen server starts on
 // for games launched with +map <name> (Team Fortress Classic, Quake III
 // Arena, Call of Duty 2 and Call of Duty 4), and for Halo (started on its
-// host's own Halo through lpm_host_init.txt, or on its dedicated server when
+// host's own Halo through its init.txt, or on its dedicated server when
 // haloceded.exe or haloded.exe is in the Halo folder).
 
 // stockMaps are the maps offered when a game's own map files aren't scanned

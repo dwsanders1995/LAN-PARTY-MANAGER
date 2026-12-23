@@ -1044,6 +1044,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 	// Halo: once Halo.zip has been extracted, sync the extracted game only,
 	// not the zip as well.
 	skipHaloZips := haloInstalled(rootAbs)
+	// Call of Duty 4: once COD_4.zip has been extracted, sync the extracted
+	// game only, not the zip as well.
+	skipCOD4Zips := cod4Installed(rootAbs)
 
 	err = filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -1094,6 +1097,12 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 		}
 		if skipHaloZips && isHaloArchive(path) {
 			return nil // already extracted: don't send the archive a second time
+		}
+		if skipCOD4Zips && isCoD4Archive(path) {
+			return nil // already extracted: don't send the archive a second time
+		}
+		if strings.EqualFold(name, haloClientInitFile) && haloInitManaged(path) {
+			return nil // the launcher's temporary Halo init.txt, only while hosting
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -1187,7 +1196,7 @@ func isSkippedSyncName(name string) bool {
 		strings.HasPrefix(lower, "q3config") ||
 		(strings.HasPrefix(lower, "put_") && strings.HasSuffix(lower, "_here.txt")) ||
 		// Halo init files the launcher writes on the host for each match.
-		lower == haloInitFile || lower == haloHostInitFile {
+		lower == haloInitFile || lower == haloHostInitFile || lower == haloClientInitBackup {
 		return true
 	}
 	return false

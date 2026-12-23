@@ -128,7 +128,7 @@ func defaultConfig() Config {
 					"+set", "g_gametype", "dm", "+map", "mp_crash"},
 				JoinArgs:  []string{"+set", "name", "{name}", "+connect", "{host}"},
 				JoinDelay: 15,
-				SetupHelp: "Put your Call of Duty 4 install (with iw3mp.exe) in the GAMES\\COD_4 folder.",
+				SetupHelp: "Put COD_4.zip (unpacked automatically the first time the game starts or is joined; the zip itself is kept) or your Call of Duty 4 install (with iw3mp.exe) in the GAMES\\COD_4 folder.",
 			},
 			{
 				ID: "diablo2", Name: "Diablo II", Dir: gameDir("DIABLO_2"), FindAnyExe: true,
