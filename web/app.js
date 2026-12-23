@@ -242,7 +242,7 @@ function render() {
   $("me-line").textContent = native
     ? `You are ${s.me.name}` + (!isHost && s.linked ? `, linked to the lobby at ${s.linked}` : "")
     : `You are ${s.me.name}` + (s.host && s.host.name ? `, in ${s.host.name}'s lobby` : "");
-  $("status").textContent = native ? (s.inGame ? s.status : "") : "";
+  $("status").textContent = native ? (s.inGame || s.starting ? s.status : "") : "";
   $("games-heading").textContent = isHost && native ? "Pick a game" : "Games";
   // a browser game is running: anyone can open it, and a launcher player
   // whose game window closed can go back in
@@ -267,8 +267,8 @@ function render() {
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (!mapTyping() && changed("games", s.games, native, s.inGame, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
-    renderGames(s.games, native, s.inGame);
+  if (!mapTyping() && changed("games", s.games, native, s.inGame, s.starting, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
+    renderGames(s.games, native, s.inGame, s.starting);
   }
 
   $("share-line").textContent = isHost && s.urls && s.urls.length
@@ -297,11 +297,15 @@ function renderPlayers(players, native, inGame) {
     if (p.role === "host") name.append(el("span", { class: "role-tag" }, "Host"));
     if (p.dev === "pad") name.append(el("span", { class: "dev-tag", title: "Plays with a controller" }, "Controller"));
     if (p.you) name.append(el("span", { class: "you-tag" }, "(you)"));
+    let statusText = p.where ? `${p.status} · ${p.where}` : p.status;
+    if (p.hostMap && !statusText.includes(p.hostMap)) {
+      statusText += ` · ${p.hostMap}`;
+    }
     const li = el("li", {},
-      el("span", { class: "dot" + (playing ? " playing" : ""), title: p.status }),
+      el("span", { class: "dot" + (playing ? " playing" : ""), title: statusText }),
       el("div", { class: "who" }, name,
         el("span", { class: "conn-timer", title: "Time connected to the lobby" }, "Connected " + fmtDuration(p.up || 0)),
-        el("span", {}, p.where ? `${p.status} · ${p.where}` : p.status)),
+        el("span", {}, statusText)),
       playerBadge(p));
     if (p.local && p.slot > 0 && !inGame) {
       li.append(el("button", {
@@ -312,9 +316,10 @@ function renderPlayers(players, native, inGame) {
     }
     if (p.hostId && native) {
       const game = state.games.find((g) => g.id === p.hostGame);
+      const mapSuffix = p.hostMap ? ` (${p.hostMap})` : "";
       li.append(el("button", {
         class: "small", disabled: inGame, textContent: "Join",
-        title: `Join ${p.name}'s ${game ? game.name : "game"}`,
+        title: `Join ${p.name}'s ${game ? game.name : "game"}${mapSuffix}`,
         onclick: () => act("/api/joingame", { hostId: p.hostId }),
       }));
     }
@@ -358,8 +363,8 @@ function selectGame(id) {
   if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
     renderBoard(state);
   }
-  if (!mapTyping() && changed("games", state.games, native, state.inGame, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
-    renderGames(state.games, native, state.inGame);
+  if (!mapTyping() && changed("games", state.games, native, state.inGame, state.starting, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
+    renderGames(state.games, native, state.inGame, state.starting);
   }
 }
 
@@ -484,7 +489,8 @@ function mapTyping() {
   return !!(a && a.classList && a.classList.contains("map-custom"));
 }
 
-function renderGames(games, native, inGame) {
+function renderGames(games, native, inGame, starting) {
+  const busy = !!(inGame || starting);
   if (!games.some((g) => g.id === selectedGame)) selectedGame = games.length ? games[0].id : "";
   const cards = games.map((g) => el("div", {
     class: "game",
@@ -502,18 +508,19 @@ function renderGames(games, native, inGame) {
     el("b", {}, g.name),
     el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
     g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null,
-    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, inGame) : null));
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
   const canHost = !!(state && state.me.canHost);
   btn.hidden = !canHost;
-  btn.disabled = !native || !canHost || inGame || !selectedGame;
+  btn.disabled = !native || !canHost || busy || !selectedGame;
   const picked = games.find((g) => g.id === selectedGame);
   btn.textContent = picked ? `Start ${picked.name} for everyone` : "Start for everyone";
   btn.title = btn.textContent;
   $("start-note").textContent = !native
     ? "Games start from PCs running the launcher. Download the launcher above to play."
+    : starting ? (state && state.status ? state.status : "Starting the game...")
     : inGame ? "A game is running on this PC."
     : !canHost ? "Waiting for the host to start a game. When they press Start for everyone, your game opens and joins theirs."
     : "You host the game. Everyone in the lobby joins you.";

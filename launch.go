@@ -364,8 +364,14 @@ func (g *Game) HostMap(name, m string, done func(error)) error {
 
 // Join starts the game and connects to the host.
 func (g *Game) Join(name, host string, done func(error)) error {
+	return g.JoinPort(name, host, 0, done)
+}
+
+// JoinPort starts the game and connects to the host on the given port when
+// supported (currently Team Fortress Classic; 0 falls back to the game default).
+func (g *Game) JoinPort(name, host string, port int, done func(error)) error {
 	if g.isTFC() {
-		client, err := tfcJoinCommand(g, name, host)
+		client, err := tfcJoinCommand(g, name, host, port)
 		if err != nil {
 			return err
 		}

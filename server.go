@@ -64,8 +64,9 @@ type App struct {
 	status      string // what this PC is doing, shown on its lobby page
 	gameName    string // game running on this PC, if any
 
-	kickedPages map[string]string // token of a removed lobby page -> message it shows
-	locating    map[string]bool   // games whose files are being copied from the player's own install
+	kickedPages    map[string]string // token of a removed lobby page -> message it shows
+	locating       map[string]bool   // games whose files are being copied from the player's own install
+	joinedSessions map[string]bool   // host launch sessions this client has already joined
 
 	locals      []localPlayer // people playing on this PC; the first entered the lobby
 	board       []BoardRow    // scoreboard, kept by the host
@@ -87,15 +88,16 @@ func NewApp(cfg Config, lobby *Lobby, port int) *App {
 func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 	r = normalizeRole(r)
 	a := &App{
-		role:        r,
-		cfg:         cfg,
-		lobby:       lobby,
-		port:        port,
-		sessions:    map[string]*session{},
-		status:      "Waiting in the lobby.",
-		saveCfg:     saveConfig,
-		kickedPages: map[string]string{},
-		locating:    map[string]bool{},
+		role:           r,
+		cfg:            cfg,
+		lobby:          lobby,
+		port:           port,
+		sessions:       map[string]*session{},
+		status:         "Waiting in the lobby.",
+		saveCfg:        saveConfig,
+		kickedPages:    map[string]string{},
+		locating:       map[string]bool{},
+		joinedSessions: map[string]bool{},
 	}
 	a.sync = NewSyncManagerWithRole(cfg.Games, r, a.onSyncUpdate)
 	a.sync.gameRunning = a.gameRunning
@@ -142,7 +144,10 @@ func NewAppWithRole(cfg Config, lobby *Lobby, port int, r string) *App {
 	lobby.LocalSyncInfo = func() (int, []string, string) {
 		return a.port, a.sync.ReadyGameIDs(), a.sync.SyncingGameID()
 	}
-	lobby.OnChange = a.sync.Notify
+	lobby.OnChange = func() {
+		a.sync.Notify()
+		a.maybeAutoJoinLate()
+	}
 	lobby.OnChat = func(line string) { a.addChat(line) }
 	lobby.OnLaunch = a.onLaunch
 	lobby.OnKicked = a.onKicked
@@ -179,6 +184,9 @@ func (a *App) onSyncUpdate(gameID string, finishedReady bool, sourcePeer string)
 		}
 	}
 	a.lobby.sendHello()
+	if finishedReady {
+		a.maybeAutoJoinLate()
+	}
 }
 
 func (a *App) Handler() http.Handler {
@@ -642,6 +650,7 @@ type playerView struct {
 	You        bool     `json:"you"`
 	HostID     string   `json:"hostId,omitempty"` // set on the PC player of a launcher that is hosting
 	HostGame   string   `json:"hostGame,omitempty"`
+	HostMap    string   `json:"hostMap,omitempty"`
 	ReadyGames []string `json:"readyGames,omitempty"`
 	Syncing    string   `json:"syncing,omitempty"`
 	KickKey    string   `json:"kickKey,omitempty"` // what /api/kick needs to remove this player
@@ -732,7 +741,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 				v.Syncing = peer.Syncing
 			}
 			if i == 0 && !p.Web && peer.Hosting != "" {
-				v.HostID, v.HostGame = peer.ID, peer.Hosting
+				v.HostID, v.HostGame, v.HostMap = peer.ID, peer.Hosting, peer.HostMap
 			}
 			players = append(players, v)
 		}
@@ -846,6 +855,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		"chatCleared": a.chatCleared,
 		"games":       games,
 		"inGame":      a.inGame,
+		"starting":    a.starting,
 		"status":      a.status,
 		"linked":      a.cfg.LobbyAddress,
 		"urls":        urls,
@@ -1031,9 +1041,17 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 		status = fmt.Sprintf("Hosting %s (%s on port %d). Everyone in the lobby is joining you.", g.Name, label, g.tfcPort())
 	}
 	a.setInGame(g.Name, status)
-	a.lobby.SetHosting(g.ID)
-	a.lobby.Launch(g.ID)
-	a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
+	hostPort := 0
+	if g.isTFC() {
+		hostPort = g.tfcPort()
+	}
+	hostSession := a.lobby.SetHostingDetails(g.ID, hostPort, gameMap)
+	a.lobby.LaunchDetails(g.ID, hostPort, gameMap, hostSession)
+	if gameMap != "" {
+		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, gameMap))
+	} else {
+		a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
+	}
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -1060,14 +1078,87 @@ func (a *App) handleJoinGame(w http.ResponseWriter, r *http.Request) {
 			apiError(w, msg)
 			return
 		}
-		if err := a.joinGame(g, p.Name, p.IP, a.cfg.ArenaPort, 0); err != "" {
+		port := a.cfg.ArenaPort
+		if !g.Browser() {
+			port = p.HostPort
+		}
+		sessKey := hostSessionKey(p.ID, g.ID, p.HostMap, p.HostSession)
+		if err := a.joinGame(g, p.Name, p.IP, port, p.HostMap, 0); err != "" {
 			apiError(w, err)
 			return
 		}
+		a.markJoinedSession(sessKey)
 		writeJSON(w, map[string]any{"ok": true})
 		return
 	}
 	apiError(w, "That game has ended.")
+}
+
+func hostSessionKey(peerID, gameID, gameMap, hostSession string) string {
+	if hostSession != "" {
+		return peerID + "|" + hostSession
+	}
+	return peerID + "|" + gameID + "|" + gameMap
+}
+
+func (a *App) markJoinedSession(key string) {
+	if key == "" {
+		return
+	}
+	a.mu.Lock()
+	if len(a.joinedSessions) > 64 {
+		a.joinedSessions = map[string]bool{}
+	}
+	a.joinedSessions[key] = true
+	a.mu.Unlock()
+}
+
+// maybeAutoJoinLate automatically joins a host's active game once this client
+// has a native player in the lobby and the game's files are ready, at most
+// once per host launch session.
+func (a *App) maybeAutoJoinLate() {
+	if a.isHost() || !a.hasNativePlayer() {
+		return
+	}
+	a.mu.Lock()
+	busy := a.inGame || a.starting
+	a.mu.Unlock()
+	if busy {
+		return
+	}
+	for _, p := range a.lobby.Peers() {
+		if !p.IsHost() || p.Hosting == "" {
+			continue
+		}
+		g := a.cfg.game(p.Hosting)
+		if g == nil {
+			continue
+		}
+		sessKey := hostSessionKey(p.ID, g.ID, p.HostMap, p.HostSession)
+		a.mu.Lock()
+		already := a.joinedSessions[sessKey]
+		a.mu.Unlock()
+		if already {
+			continue
+		}
+		if a.sync.SyncingGameID() == g.ID || a.missingMessage(g, false) != "" {
+			continue
+		}
+		a.markJoinedSession(sessKey)
+		port := a.cfg.ArenaPort
+		if !g.Browser() {
+			port = p.HostPort
+		}
+		label := g.Name
+		if p.HostMap != "" {
+			label = fmt.Sprintf("%s (%s)", g.Name, p.HostMap)
+		}
+		a.addChat(fmt.Sprintf("* Joining %s's %s in progress", p.Name, label))
+		if err := a.joinGame(g, p.Name, p.IP, port, p.HostMap, 0); err != "" {
+			a.addChat("* " + err)
+		}
+		return
+	}
 }
 
 // onLaunch runs when another launcher starts a game for everyone.
@@ -1078,12 +1169,16 @@ func (a *App) onLaunch(p Packet, hostIP string) {
 		return
 	}
 	a.mu.Lock()
-	busy := a.inGame
+	busy := a.inGame || a.starting
 	a.mu.Unlock()
 	if busy {
 		return
 	}
-	a.addChat(fmt.Sprintf("* %s started %s for everyone", p.Name, g.Name))
+	if p.GameMap != "" {
+		a.addChat(fmt.Sprintf("* %s started %s (%s) for everyone", p.Name, g.Name, p.GameMap))
+	} else {
+		a.addChat(fmt.Sprintf("* %s started %s for everyone", p.Name, g.Name))
+	}
 	if !a.hasNativePlayer() {
 		return
 	}
@@ -1091,9 +1186,16 @@ func (a *App) onLaunch(p Packet, hostIP string) {
 		a.addChat("* " + msg)
 		return
 	}
-	if err := a.joinGame(g, p.Name, hostIP, a.cfg.ArenaPort, g.JoinDelay); err != "" {
-		a.addChat("* " + err)
+	port := a.cfg.ArenaPort
+	if !g.Browser() {
+		port = p.GamePort
 	}
+	sessKey := hostSessionKey(p.From, g.ID, p.GameMap, p.HostSession)
+	if err := a.joinGame(g, p.Name, hostIP, port, p.GameMap, g.JoinDelay); err != "" {
+		a.addChat("* " + err)
+		return
+	}
+	a.markJoinedSession(sessKey)
 }
 
 // ServeArena serves Overcharge on its own port (cfg.ArenaPort), apart from
@@ -1172,9 +1274,13 @@ func (a *App) endBrowserGame(msg string) {
 	a.gameEnded(nil)
 }
 
-func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) string {
+func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap string, delay int) string {
 	if a.sync.SyncingGameID() == g.ID {
 		return g.Name + " is syncing right now. Join when the sync is done."
+	}
+	label := g.Name
+	if gameMap != "" {
+		label = fmt.Sprintf("%s (%s)", g.Name, gameMap)
 	}
 	a.mu.Lock()
 	if a.inGame || a.starting {
@@ -1182,18 +1288,28 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) st
 		return "You're already in a game. Quit it, then use Join next to the host's name."
 	}
 	a.inGame, a.gameName = true, g.Name
-	a.status = fmt.Sprintf("Joining %s's %s in %d seconds...", hostName, g.Name, delay)
+	if delay > 0 {
+		a.status = fmt.Sprintf("Joining %s's %s in %d seconds...", hostName, label, delay)
+	} else {
+		a.status = fmt.Sprintf("Joining %s's %s...", hostName, label)
+	}
 	a.mu.Unlock()
 	go func() {
-		time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
+		if delay > 0 {
+			time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
+		}
 		if g.Browser() {
-			target := a.gameURLWithLocals(hostIP, hostPort, a.lobby.Name())
-			if !reachCheck(hostIP, hostPort, 8*time.Second) {
-				a.addChat(fmt.Sprintf("* Can't reach %s's game on port %d. The host needs to allow it through the firewall (or forward TCP %d for players outside the network).", hostName, hostPort, hostPort))
-				target = a.unreachableURL(hostIP, hostPort, target)
+			port := hostPort
+			if port <= 0 {
+				port = a.cfg.ArenaPort
+			}
+			target := a.gameURLWithLocals(hostIP, port, a.lobby.Name())
+			if !reachCheck(hostIP, port, 8*time.Second) {
+				a.addChat(fmt.Sprintf("* Can't reach %s's game on port %d. The host needs to allow it through the firewall (or forward TCP %d for players outside the network).", hostName, port, port))
+				target = a.unreachableURL(hostIP, port, target)
 			}
 			window := openGame(target)
-			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", g.Name, hostName, hostIP))
+			a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's PC (%s).", label, hostName, hostIP))
 			opened := time.Now()
 			if window != nil {
 				window.Wait()
@@ -1205,12 +1321,12 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort, delay int) st
 			a.gameEnded(nil)
 			return
 		}
-		if err := g.Join(a.lobby.Name(), hostIP, a.gameEnded); err != nil {
+		if err := g.JoinPort(a.lobby.Name(), hostIP, hostPort, a.gameEnded); err != nil {
 			a.addChat("* Could not start " + g.Name + ": " + err.Error())
 			a.gameEnded(nil)
 			return
 		}
-		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", g.Name, hostName, hostIP))
+		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
 	}()
 	return ""
 }

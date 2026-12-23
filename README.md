@@ -42,7 +42,8 @@ Game engines and commercial game data are **not** bundled in this repository. Po
 - **Host PC:**
   - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
     - **Quake III Arena:** `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
-    - **Unreal Tournament:** `System\UnrealTournament.exe` (OldUnreal 469 patch recommended), `Maps\DM-Deck16][.unr`, and `Textures\UTtech1.utx`.
+    - **Team Fortress Classic:** `Half-Life.zip` or a Half-Life install with `hl.exe` and `tfc/` (Steam-free Xash3D FWGS is bundled and prepared automatically).
+    - **Call of Duty 2 / Call of Duty 4:** `CoD2MP_s.exe` / `iw3mp.exe` and game files.
   - Allow the launcher (`LANParty-<version>.exe`) and each game through Windows Firewall (**Private networks**).
   - **For remote / internet play:** Forward **UDP 28999** (lobby), **TCP 28080** (lobby page, Client download, and remote game-file sync), and the game ports (**TCP 27970** for Overcharge, **UDP 27960** for Quake III, **UDP 7777–7778** for Unreal Tournament) on your router to the Host PC's LAN IP. *(Note: while TCP 28080 is forwarded publicly, anyone with your IP can reach the lobby page and download files.)*
 - **Client PCs:**
@@ -115,8 +116,9 @@ Remote players run the launcher and pick **Join a party**. On the name screen th
 
 The Host forwards these ports on their router to the Host PC's LAN IP:
 - UDP 28999: lobby (required)
+- UDP 27015: Team Fortress Classic (required for Team Fortress Classic)
 - UDP 27960: Quake III Arena (required for Quake III)
-- UDP 7777-7778: Unreal Tournament (required for Unreal Tournament)
+- UDP 28960: Call of Duty 2 / Call of Duty 4 (required for CoD 2 / CoD 4)
 - TCP 27970: Overcharge (required for Overcharge)
 - TCP 28080: lobby page, Client download, and game-file sync (required for remote Clients to sync game files from the Host; also used by browser players outside your network)
 
@@ -126,7 +128,7 @@ Remote game-file sync uses the same TCP port as the lobby page, so forward TCP 2
 
 `launcher.json` is created next to the .exe on first run. On the Host you can customize game folders (`dir`), start maps, max players, ports, or add new games (any game that accepts a connect-to-IP command line). `{name}` and `{host}` in arguments are replaced with the player's name and the host's IP; `{urlname}` replaces spaces with `_` for Unreal URLs.
 
-Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (Overcharge), UDP 28999 (lobby), UDP 27960 (Quake III), UDP 7777-7778 (Unreal Tournament).
+Ports used: TCP 28080 (lobby page, Client download, LAN game sync), TCP 27970 (Overcharge), UDP 28999 (lobby), UDP 27015 (Team Fortress Classic), UDP 27960 (Quake III), UDP 28960 (Call of Duty 2 / 4).
 
 ## Build
 
