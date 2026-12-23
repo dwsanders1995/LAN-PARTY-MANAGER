@@ -201,14 +201,15 @@ func TestHaloHostLaunchDedicatedOrClient(t *testing.T) {
 		t.Error("session should be stopped after the host client exits")
 	}
 
-	// Without the dedicated server: the client starts normally.
+	// Without the dedicated server: the host's own client auto-hosts the
+	// chosen map and gametype through lpm_host_init.txt.
 	dir2 := t.TempDir()
 	log2 := filepath.Join(t.TempDir(), "log")
 	stub(dir2, "haloce.exe", log2)
 	rescanGames()
 	g2 := &Game{ID: "halo", Dir: dir2, ClientExe: "haloce.exe", HostArgs: hostArgs}
 	done2 := make(chan error, 1)
-	if _, err := g2.HostMatchSession("Bob", "sidewinder", "ctf", func(e error) { done2 <- e }); err != nil {
+	if _, err := g2.HostMatchSession("Bob", "sidewinder", "team slayer", func(e error) { done2 <- e }); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -217,10 +218,122 @@ func TestHaloHostLaunchDedicatedOrClient(t *testing.T) {
 		t.Fatal("host client did not finish")
 	}
 	out, _ = os.ReadFile(log2)
-	if s := strings.TrimSpace(string(out)); !strings.HasSuffix(s, "haloce.exe -vidmode 1920,1080,60") {
+	if s := strings.TrimSpace(string(out)); !strings.HasSuffix(s, "haloce.exe -vidmode 1920,1080,60 -console -exec lpm_host_init.txt") {
 		t.Errorf("client-only host launch = %q", s)
 	}
+	if strings.Contains(string(out), "-connect") {
+		t.Errorf("client-only host should not connect anywhere:\n%s", out)
+	}
+	init2, err := os.ReadFile(filepath.Join(dir2, haloHostInitFile))
+	if err != nil {
+		t.Fatalf("lpm_host_init.txt not written: %v", err)
+	}
+	if got := string(init2); !strings.Contains(got, "sv_map sidewinder \"team slayer\"") {
+		t.Errorf("lpm_host_init.txt = %q", got)
+	}
+	for _, bad := range []string{"sv_public", "sv_name", "sv_mapcycle", "sv_maxplayers"} {
+		if strings.Contains(string(init2), bad) {
+			t.Errorf("lpm_host_init.txt has dedicated-only command %s: %q", bad, init2)
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir2, haloInitFile)); err == nil {
-		t.Error("no init file should be written without the dedicated server")
+		t.Error("the dedicated server's init file should not be written without the dedicated server")
+	}
+
+	// Empty map and gametype default to bloodgulch and slayer.
+	dir3 := t.TempDir()
+	log3 := filepath.Join(t.TempDir(), "log")
+	stub(dir3, "haloce.exe", log3)
+	rescanGames()
+	g3 := &Game{ID: "halo", Dir: dir3, ClientExe: "haloce.exe", HostArgs: hostArgs}
+	done3 := make(chan error, 1)
+	if _, err := g3.HostMatchSession("Bob", "", "", func(e error) { done3 <- e }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done3:
+	case <-time.After(10 * time.Second):
+		t.Fatal("host client did not finish")
+	}
+	init3, err := os.ReadFile(filepath.Join(dir3, haloHostInitFile))
+	if err != nil || !strings.Contains(string(init3), "sv_map bloodgulch slayer") {
+		t.Errorf("default lpm_host_init.txt = %q, %v", init3, err)
+	}
+}
+
+func TestHaloClientHostArgsKeepsExistingConsoleAndExec(t *testing.T) {
+	if got := haloClientHostArgs([]string{"-vidmode", "1,2,3"}); !reflect.DeepEqual(got, []string{"-vidmode", "1,2,3", "-console", "-exec", "lpm_host_init.txt"}) {
+		t.Errorf("haloClientHostArgs = %v", got)
+	}
+	in := []string{"-console", "-exec", "mine.txt"}
+	if got := haloClientHostArgs(in); !reflect.DeepEqual(got, in) {
+		t.Errorf("haloClientHostArgs duplicated flags: %v", got)
+	}
+	if got := haloClientHostInitText("", ""); !strings.Contains(got, "sv_map bloodgulch slayer") {
+		t.Errorf("defaults = %q", got)
+	}
+}
+
+func TestHaloClientHostInitWrittenNextToNestedExe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell-script stand-ins")
+	}
+	withDisplay(t, Display{Mode: "borderless"})
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "Halo CE")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(filepath.Join(nested, "haloce.exe"), []byte("#!/bin/sh\npwd >> "+log+"\necho \"$0 $*\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rescanGames()
+	g := &Game{ID: "halo", Dir: dir, ClientExe: "haloce.exe", FindAnyExe: true, HostArgs: []string{"-vidmode", "{width},{height},{refresh}"}}
+	done := make(chan error, 1)
+	if _, err := g.HostMatchSession("Bob", "ratrace", "ctf", func(e error) { done <- e }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("host client did not finish")
+	}
+	out, _ := os.ReadFile(log)
+	if !strings.Contains(string(out), "-console -exec lpm_host_init.txt") {
+		t.Fatalf("nested host launch = %q", out)
+	}
+	cwd := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+	if _, err := os.Stat(filepath.Join(cwd, haloHostInitFile)); err != nil {
+		t.Errorf("lpm_host_init.txt not in Halo's working directory %q: %v", cwd, err)
+	}
+}
+
+func TestMergeGamesMigratesHaloJoinDelay(t *testing.T) {
+	find := func(games []Game) *Game {
+		for i := range games {
+			if games[i].ID == "halo" {
+				return &games[i]
+			}
+		}
+		t.Fatal("halo missing after merge")
+		return nil
+	}
+	if got := find(mergeGames([]Game{{ID: "halo", JoinDelay: 0}})).JoinDelay; got != 5 {
+		t.Errorf("Halo JoinDelay 0 merged to %d, want 5", got)
+	}
+	if got := find(mergeGames([]Game{{ID: "halo", JoinDelay: 9}})).JoinDelay; got != 9 {
+		t.Errorf("custom Halo JoinDelay changed to %d", got)
+	}
+}
+
+func TestHaloInitFilesExcludedFromSync(t *testing.T) {
+	for _, n := range []string{"lpm_init.txt", "lpm_host_init.txt", "LPM_HOST_INIT.TXT"} {
+		if !isSkippedSyncName(n) || !isSkippedSyncPath("Halo CE/"+n) {
+			t.Errorf("%s should be excluded from sync", n)
+		}
+	}
+	if isSkippedSyncName("init.txt") {
+		t.Error("the player's own init.txt should still sync")
 	}
 }

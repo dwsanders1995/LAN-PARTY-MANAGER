@@ -143,7 +143,7 @@ func defaultConfig() Config {
 				// Everyone who joins connects straight to the host's game on UDP 2302.
 				JoinArgs:  append(append([]string(nil), haloVidModeArgs...), haloConnectJoinArgs...),
 				JoinDelay: 5,
-				SetupHelp: "Put Halo.zip (unpacked automatically the first time it starts or is joined) or your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. Everyone who joins connects to the host's game automatically (-connect <host>:2302). If Halo's dedicated server (haloceded.exe for Custom Edition, or haloded.exe) is also in the GAMES\\HALO folder, the host picks the map and gametype in the launcher and the dedicated server starts that match automatically, with the host joining it too. Without it, the host creates a LAN game from Halo's menu and the others still connect automatically.",
+				SetupHelp: "Put Halo.zip (unpacked automatically the first time it starts or is joined) or your Halo PC or Halo Custom Edition install (with halo.exe or haloce.exe) in the GAMES\\HALO folder. The host picks the map and gametype in the launcher, and the host's Halo starts that match automatically. Everyone who joins connects to the host's game automatically (-connect <host>:2302). If Halo's dedicated server (haloceded.exe for Custom Edition, or haloded.exe) is also in the GAMES\\HALO folder, the launcher runs the match on it instead, with the host joining it too.",
 			},
 			{
 				ID: "nfsu2", Name: "Need for Speed: Underground 2", Dir: gameDir("NFSU2"), FindAnyExe: true,
@@ -277,6 +277,11 @@ func mergeGames(loaded []Game) []Game {
 			g.JoinArgs = withHaloVidModeDefault(g.JoinArgs)
 			// Older launcher.json files don't connect joiners to the host.
 			g.JoinArgs = withHaloConnectDefault(g.JoinArgs)
+			// Older launcher.json files start joiners right away; wait for the
+			// host's Halo to finish loading the map first.
+			if g.JoinDelay == 0 {
+				g.JoinDelay = def.JoinDelay
+			}
 		}
 		if def.isTFC() {
 			if g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe") {
