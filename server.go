@@ -60,7 +60,8 @@ type App struct {
 	chatCleared int // chatSeq when the chat was last cleared
 	inGame      bool
 	starting    bool   // Start was pressed and the game is being launched
-	prevStatus  string // status before "Preparing Team Fortress Classic..."
+	prevStatus  string // status before "Preparing <game>..."
+	prepStatus  string // the "Preparing <game>..." status currently shown, if any
 	status      string // what this PC is doing, shown on its lobby page
 	gameName    string // game running on this PC, if any
 
@@ -949,6 +950,19 @@ func (a *App) gameRunning(id string) bool {
 	return a.inGame && a.gameName == g.Name
 }
 
+// preparingStatus is the status shown while a game is being prepared before
+// it starts (extracting Half-Life.zip or quake3.zip), or "" when there is
+// nothing slow to prepare.
+func (a *App) preparingStatus(g *Game) string {
+	if g.isTFC() {
+		return "Preparing Team Fortress Classic..."
+	}
+	if g.isQuake3() && quake3NeedsPrepare(g.dir()) {
+		return "Preparing Quake III Arena..."
+	}
+	return ""
+}
+
 func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	s := a.nativeSession(w, r)
 	if s == nil {
@@ -991,10 +1005,10 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	starting := a.starting
 	if !busy && !syncing && !starting {
 		a.starting = true
-		if g.isTFC() {
-			// Preparing can take a while (extracting Half-Life.zip), so say so.
+		if prep := a.preparingStatus(g); prep != "" {
+			// Preparing can take a while (extracting Half-Life.zip or quake3.zip), so say so.
 			a.prevStatus = a.status
-			a.status = "Preparing Team Fortress Classic..."
+			a.status, a.prepStatus = prep, prep
 		}
 	}
 	a.mu.Unlock()
@@ -1018,16 +1032,18 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
 	} else if err := g.HostMap(s.name, gameMap, a.gameEnded); err != nil {
-		if g.isTFC() {
-			a.mu.Lock()
-			if a.status == "Preparing Team Fortress Classic..." {
-				a.status = a.prevStatus
-			}
-			a.mu.Unlock()
+		a.mu.Lock()
+		if a.prepStatus != "" && a.status == a.prepStatus {
+			a.status = a.prevStatus
 		}
+		a.prepStatus = ""
+		a.mu.Unlock()
 		apiError(w, err.Error())
 		return
 	}
+	a.mu.Lock()
+	a.prepStatus = ""
+	a.mu.Unlock()
 	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
 	if gameMap != "" && !g.isTFC() {
 		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, gameMap)
@@ -1297,6 +1313,13 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 	go func() {
 		if delay > 0 {
 			time.Sleep(time.Duration(delay) * time.Second) // give the host's server time to load
+		}
+		if g.isQuake3() && quake3NeedsPrepare(g.dir()) {
+			a.mu.Lock()
+			if a.inGame && a.gameName == g.Name {
+				a.status = "Preparing Quake III Arena..."
+			}
+			a.mu.Unlock()
 		}
 		if g.Browser() {
 			port := hostPort
