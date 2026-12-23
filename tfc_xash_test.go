@@ -207,16 +207,16 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 		t.Fatalf("hostCmd.Path = %q, want %s", hostCmd.Path, xashExeName)
 	}
 	wantHostArgs := []string{
-		"-game", "tfc", "-ref", "gl",
+		"-game", "tfc", "-ref", "gl", "-fullscreen",
 		"+name", "Brodyquit", "+hostname", "Brodyquit",
-		"+maxplayers", "16", "+sv_lan", "1", "+port", "27015",
+		"+maxplayers", "16", "+sv_lan", "0", "+port", "27015",
 		"+map", "2fort",
 	}
 	if !reflect.DeepEqual(hostCmd.Args[1:], wantHostArgs) {
 		t.Fatalf("host args = %v\nwant      = %v", hostCmd.Args[1:], wantHostArgs)
 	}
 
-	joinCmd, err := tfcJoinCommand(g, "Dalton", "192.168.1.42")
+	joinCmd, err := tfcJoinCommand(g, "Dalton", "192.168.1.42", 0)
 	if err != nil {
 		t.Fatalf("tfcJoinCommand failed: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 		t.Fatalf("joinCmd.Path = %q, want %s", joinCmd.Path, xashExeName)
 	}
 	wantJoinArgs := []string{
-		"-game", "tfc", "-ref", "gl",
+		"-game", "tfc", "-ref", "gl", "-fullscreen",
 		"+name", "Dalton", "+connect", "192.168.1.42:27015",
 	}
 	if !reflect.DeepEqual(joinCmd.Args[1:], wantJoinArgs) {
@@ -235,7 +235,7 @@ func TestTFCHostAndJoinCommands(t *testing.T) {
 	}
 
 	// Host string that already includes a port should not produce host:27015:27015.
-	joinCmd2, err := tfcJoinCommand(g, "Dalton", "192.168.1.42:27015")
+	joinCmd2, err := tfcJoinCommand(g, "Dalton", "192.168.1.42:27015", 0)
 	if err != nil {
 		t.Fatalf("tfcJoinCommand with port failed: %v", err)
 	}

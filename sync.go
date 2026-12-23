@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +23,11 @@ import (
 )
 
 const maxAutoRetries = 4
+
+const diskSpaceSafetyMargin int64 = 64 << 20 // 64 MiB headroom
+
+// freeSpaceFn returns free bytes on the volume containing dir; tests may override it.
+var freeSpaceFn = freeDiskSpace
 
 var backoffDurations = []time.Duration{
 	30 * time.Second,
@@ -295,9 +301,36 @@ func HasReadyHost(peers []Peer, gameID string) bool {
 	return findReadyHost(peers, gameID) != nil
 }
 
+func parseValidIP(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil || !a.IsValid() || a.IsUnspecified() {
+		return netip.Addr{}, false
+	}
+	return a.Unmap(), true
+}
+
+// compareIP orders valid non-unspecified IP addresses numerically (so 10.0.0.2
+// sorts before 10.0.0.10) and always ranks invalid or unspecified (0.0.0.0/::)
+// addresses last.
+func compareIP(a, b string) int {
+	ipA, okA := parseValidIP(a)
+	ipB, okB := parseValidIP(b)
+	switch {
+	case okA && okB:
+		return ipA.Compare(ipB)
+	case okA != okB:
+		if okA {
+			return -1
+		}
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
+}
+
 func peerLess(a, b *Peer) bool {
-	if a.IP != b.IP {
-		return a.IP < b.IP
+	if c := compareIP(a.IP, b.IP); c != 0 {
+		return c < 0
 	}
 	return a.ID < b.ID
 }
@@ -324,7 +357,8 @@ func findReadyHost(peers []Peer, gameID string) *Peer {
 	var best *Peer
 	for i := range peers {
 		p := &peers[i]
-		if p.IsHost() && p.WebPort > 0 && p.IP != "" && p.HasReadyGame(gameID) {
+		_, validIP := parseValidIP(p.IP)
+		if p.IsHost() && p.WebPort > 0 && validIP && p.HasReadyGame(gameID) {
 			if best == nil || peerLess(p, best) {
 				best = p
 			}
@@ -349,11 +383,7 @@ func (sm *SyncManager) autoSync(peers []Peer) {
 	now := time.Now()
 	for i := range sm.games {
 		g := sm.games[i]
-		installed := len(g.MissingFiles(false)) == 0
-		// Team Fortress Classic: an installed copy can still be missing maps
-		// or updates the host has, so keep checking the host's manifest
-		// fingerprint (unchanged files are never downloaded again).
-		if installed && !strings.EqualFold(g.ID, "tfc") {
+		if g.Browser() {
 			continue
 		}
 		if sm.isRunning(g) {
@@ -549,10 +579,14 @@ func (sm *SyncManager) localMatches(g Game, files []GameManifestFile) bool {
 }
 
 func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel string, verify bool) error {
-	fail := func(err error) error {
+	failWith := func(err error, exhaust bool) error {
 		sm.mu.Lock()
 		sm.active[g.ID] = false
-		sm.failures[g.ID]++
+		if exhaust {
+			sm.failures[g.ID] = maxAutoRetries
+		} else {
+			sm.failures[g.ID]++
+		}
 		n := sm.failures[g.ID]
 		idx := n - 1
 		if idx >= len(backoffDurations) {
@@ -575,6 +609,7 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 		}
 		return err
 	}
+	fail := func(err error) error { return failWith(err, false) }
 
 	if sm.isRunning(g) {
 		return fail(errors.New(runningSyncMessage(g)))
@@ -621,8 +656,8 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	sm.mu.Lock()
 	prevFP := sm.syncedFP[g.ID]
 	sm.mu.Unlock()
-	if prevFP == "" && installed && strings.EqualFold(g.ID, "tfc") && sm.localMatches(g, syncFiles) {
-		// First fingerprint check of a TFC copy that was already installed:
+	if prevFP == "" && installed && sm.localMatches(g, syncFiles) {
+		// First fingerprint check of a copy that was already installed:
 		// it matches the host, so remember that instead of re-checking files.
 		prevFP = fp
 		sm.mu.Lock()
@@ -645,6 +680,33 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 			}
 			sm.mu.Unlock()
 			return nil
+		}
+	}
+
+	// Check available disk space before starting downloads so a full drive
+	// surfaces a clear error immediately instead of burning retries.
+	var remainingBytes int64
+	for _, f := range syncFiles {
+		dst, err := resolveDestFile(g.dir(), f.Path)
+		if err != nil {
+			return fail(fmt.Errorf("unsafe path %q: %w", f.Path, err))
+		}
+		if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() && info.Size() == f.Size {
+			continue
+		}
+		need := f.Size
+		if pinfo, perr := os.Lstat(dst + ".part"); perr == nil && pinfo.Mode().IsRegular() && pinfo.Size() > 0 && pinfo.Size() < f.Size {
+			need -= pinfo.Size()
+		}
+		remainingBytes += need
+	}
+	if remainingBytes > 0 && freeSpaceFn != nil {
+		if avail, err := freeSpaceFn(g.dir()); err == nil {
+			required := uint64(remainingBytes + diskSpaceSafetyMargin)
+			if avail < required {
+				return failWith(fmt.Errorf("Not enough disk space for %s (need %s, available %s)",
+					g.Name, formatSyncBytes(int64(required)), formatSyncBytes(int64(avail))), true)
+			}
 		}
 	}
 
@@ -763,41 +825,117 @@ func (sm *SyncManager) fetchManifest(baseURL string) (ManifestResponse, error) {
 	return out, nil
 }
 
+func formatSyncBytes(b int64) string {
+	const (
+		kiB = 1024
+		miB = 1024 * kiB
+		giB = 1024 * miB
+	)
+	switch {
+	case b >= giB:
+		return fmt.Sprintf("%.1f GB", float64(b)/float64(giB))
+	case b >= miB:
+		return fmt.Sprintf("%.1f MB", float64(b)/float64(miB))
+	case b >= kiB:
+		return fmt.Sprintf("%.1f KB", float64(b)/float64(kiB))
+	default:
+		return fmt.Sprintf("%d B", b)
+	}
+}
+
 func (sm *SyncManager) downloadAndVerify(baseURL, gameID string, f GameManifestFile, dst string, onBytes func(written int64)) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
+	tmp := dst + ".part"
+	var existingSize int64
+	if info, err := os.Lstat(tmp); err == nil && info.Mode().IsRegular() {
+		switch {
+		case info.Size() == f.Size:
+			if sum, herr := sm.hashFile(tmp, info, true); herr == nil && strings.EqualFold(sum, f.SHA256) {
+				return sm.finalizeDownloadedFile(tmp, dst, sum)
+			}
+			os.Remove(tmp)
+		case info.Size() > f.Size:
+			os.Remove(tmp)
+		case info.Size() > 0:
+			existingSize = info.Size()
+		}
+	}
+
 	u := fmt.Sprintf("%s/api/games/file?game=%s&path=%s",
 		strings.TrimRight(baseURL, "/"),
 		url.QueryEscape(gameID),
 		url.QueryEscape(f.Path))
-	resp, err := sm.httpClient.Get(u)
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	if existingSize > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existingSize))
+	}
+	resp, err := sm.httpClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		os.Remove(tmp)
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+
+	var out *os.File
+	h := sha256.New()
+	var written int64
+
+	switch {
+	case existingSize > 0 && resp.StatusCode == http.StatusPartialContent:
+		if cr := resp.Header.Get("Content-Range"); cr != "" {
+			wantPrefix := fmt.Sprintf("bytes %d-", existingSize)
+			if !strings.HasPrefix(cr, wantPrefix) {
+				os.Remove(tmp)
+				return fmt.Errorf("unexpected Content-Range %q (want %s...)", cr, wantPrefix)
+			}
+		}
+		existing, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		n, cerr := io.Copy(h, existing)
+		existing.Close()
+		if cerr != nil || n != existingSize {
+			os.Remove(tmp)
+			return fmt.Errorf("reading partial file: %w", cerr)
+		}
+		out, err = os.OpenFile(tmp, os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		written = existingSize
+		if onBytes != nil {
+			onBytes(written)
+		}
+	case resp.StatusCode == http.StatusOK:
+		out, err = os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
 	// No total timeout: large files over the internet can take many minutes.
 	// Instead abort only if the transfer stalls (no bytes received) for too long.
 	body := newStallReader(resp.Body, stallTimeout)
 	defer body.Stop()
 
-	tmp := dst + ".part"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	var written int64
 	buf := make([]byte, 64*1024)
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				os.Remove(tmp)
 				return werr
 			}
 			h.Write(buf[:n])
@@ -815,14 +953,17 @@ func (sm *SyncManager) downloadAndVerify(baseURL, gameID string, f GameManifestF
 			break
 		}
 		if rerr != nil {
+			// Keep tmp so the next attempt resumes from written bytes.
 			out.Close()
-			os.Remove(tmp)
 			return rerr
 		}
 	}
 	if err := out.Close(); err != nil {
-		os.Remove(tmp)
 		return err
+	}
+	if written < f.Size {
+		// Keep tmp so the next attempt resumes from written bytes.
+		return fmt.Errorf("incomplete download: got %d, want %d", written, f.Size)
 	}
 	if written != f.Size {
 		os.Remove(tmp)
@@ -833,7 +974,10 @@ func (sm *SyncManager) downloadAndVerify(baseURL, gameID string, f GameManifestF
 		os.Remove(tmp)
 		return fmt.Errorf("SHA-256 mismatch for %s", f.Path)
 	}
+	return sm.finalizeDownloadedFile(tmp, dst, gotHash)
+}
 
+func (sm *SyncManager) finalizeDownloadedFile(tmp, dst, gotHash string) error {
 	// On Windows os.Rename fails if dst already exists, so remove any stale file first.
 	if err := os.Rename(tmp, dst); err != nil {
 		if rmErr := os.Remove(dst); rmErr == nil {

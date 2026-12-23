@@ -17,25 +17,28 @@ const magic = "LANLOBBY1"
 
 // Packet is the single message type broadcast between launchers on the LAN.
 type Packet struct {
-	Magic      string       `json:"m"`
-	Kind       string       `json:"k"` // "hello", "chat", "launch", "kick", "clearchat", "bye"
-	From       string       `json:"f"` // sender id
-	Name       string       `json:"n"`
-	Role       string       `json:"ro,omitempty"` // hello: "host" or "client"
-	Host       string       `json:"h,omitempty"`  // hello: id of the game this launcher is hosting, if any
-	WebPort    int          `json:"w,omitempty"`  // hello: TCP port serving the lobby page and game sync API
-	ReadyGames []string     `json:"r,omitempty"`  // hello: game IDs ready on this launcher
-	Syncing    string       `json:"s,omitempty"`  // hello: game ID currently syncing on this launcher, if any
-	Players    []PlayerInfo `json:"p,omitempty"`  // hello: everyone in the lobby through this launcher
-	Linked     bool         `json:"l,omitempty"`  // hello: this launcher joined another lobby by address, so it is not a host
-	Target     string       `json:"x,omitempty"`  // kick: id of the launcher whose player is removed
-	Player     string       `json:"y,omitempty"`  // kick: name of a browser player on Target; empty removes the PC's player
-	Text       string       `json:"t,omitempty"`  // chat text
-	Game       string       `json:"g,omitempty"`  // launch: game id
-	MsgID      string       `json:"i,omitempty"`  // chat, launch, kick, clearchat: id used to drop duplicates
-	Origin     string       `json:"a,omitempty"`  // set when relayed: the original sender's IP
-	Board      []BoardRow   `json:"sb,omitempty"` // hello from a host: the lobby scoreboard
-	Music      *MusicInfo   `json:"mu,omitempty"` // hello from a host: playlist, song playing and requests
+	Magic       string       `json:"m"`
+	Kind        string       `json:"k"` // "hello", "chat", "launch", "kick", "clearchat", "bye"
+	From        string       `json:"f"` // sender id
+	Name        string       `json:"n"`
+	Role        string       `json:"ro,omitempty"` // hello: "host" or "client"
+	Host        string       `json:"h,omitempty"`  // hello: id of the game this launcher is hosting, if any
+	WebPort     int          `json:"w,omitempty"`  // hello: TCP port serving the lobby page and game sync API
+	ReadyGames  []string     `json:"r,omitempty"`  // hello: game IDs ready on this launcher
+	Syncing     string       `json:"s,omitempty"`  // hello: game ID currently syncing on this launcher, if any
+	Players     []PlayerInfo `json:"p,omitempty"`  // hello: everyone in the lobby through this launcher
+	Linked      bool         `json:"l,omitempty"`  // hello: this launcher joined another lobby by address, so it is not a host
+	Target      string       `json:"x,omitempty"`  // kick: id of the launcher whose player is removed
+	Player      string       `json:"y,omitempty"`  // kick: name of a browser player on Target; empty removes the PC's player
+	Text        string       `json:"t,omitempty"`  // chat text
+	Game        string       `json:"g,omitempty"`  // launch: game id
+	GamePort    int          `json:"gp,omitempty"` // hello, launch: game server port (e.g. TFC +port)
+	GameMap     string       `json:"gm,omitempty"` // hello, launch: map name being hosted
+	HostSession string       `json:"hs,omitempty"` // hello, launch: unique id for this hosted match
+	MsgID       string       `json:"i,omitempty"`  // chat, launch, kick, clearchat: id used to drop duplicates
+	Origin      string       `json:"a,omitempty"`  // set when relayed: the original sender's IP
+	Board       []BoardRow   `json:"sb,omitempty"` // hello from a host: the lobby scoreboard
+	Music       *MusicInfo   `json:"mu,omitempty"` // hello from a host: playlist, song playing and requests
 }
 
 // BoardRow is one player on the lobby scoreboard: matches won, overall
@@ -58,19 +61,22 @@ type PlayerInfo struct {
 
 // Peer is another launcher on the LAN.
 type Peer struct {
-	ID         string
-	Name       string // name of the person at that PC
-	Role       string // "host" or "client"
-	IP         string
-	WebPort    int
-	Hosting    string
-	ReadyGames []string
-	Syncing    string
-	Players    []PlayerInfo
-	Linked     bool // joined this lobby by address from outside the LAN
-	Board      []BoardRow
-	Music      *MusicInfo
-	LastSeen   time.Time
+	ID          string
+	Name        string // name of the person at that PC
+	Role        string // "host" or "client"
+	IP          string
+	WebPort     int
+	Hosting     string
+	HostPort    int
+	HostMap     string
+	HostSession string
+	ReadyGames  []string
+	Syncing     string
+	Players     []PlayerInfo
+	Linked      bool // joined this lobby by address from outside the LAN
+	Board       []BoardRow
+	Music       *MusicInfo
+	LastSeen    time.Time
 }
 
 // IsHost reports whether this peer is an authoritative LAN host launcher.
@@ -99,13 +105,16 @@ type Lobby struct {
 	port int
 	conn *net.UDPConn
 
-	mu      sync.Mutex
-	name    string
-	hosting string
-	peers   map[string]*Peer
-	seen    map[string]time.Time
-	remote  *net.UDPAddr         // lobby address this player linked to, if any
-	links   map[string]time.Time // launchers outside the LAN that talk to us, by "ip:port"
+	mu          sync.Mutex
+	name        string
+	hosting     string
+	hostPort    int
+	hostMap     string
+	hostSession string
+	peers       map[string]*Peer
+	seen        map[string]time.Time
+	remote      *net.UDPAddr         // lobby address this player linked to, if any
+	links       map[string]time.Time // launchers outside the LAN that talk to us, by "ip:port"
 
 	LocalPlayers  func() []PlayerInfo                                       // who is in the lobby through this launcher
 	LocalSyncInfo func() (webPort int, readyGames []string, syncing string) // sync status advertised in hello packets
@@ -193,10 +202,27 @@ func (l *Lobby) SetRemote(address string) error {
 
 // SetHosting records which game this launcher is hosting ("" for none).
 func (l *Lobby) SetHosting(gameID string) {
+	l.SetHostingDetails(gameID, 0, "")
+}
+
+// SetHostingDetails records which game, server port, and map this launcher is
+// hosting ("" clears hosting state) and returns the new host session ID.
+func (l *Lobby) SetHostingDetails(gameID string, gamePort int, gameMap string) string {
 	l.mu.Lock()
 	l.hosting = gameID
+	if gameID == "" {
+		l.hostPort = 0
+		l.hostMap = ""
+		l.hostSession = ""
+	} else {
+		l.hostPort = gamePort
+		l.hostMap = gameMap
+		l.hostSession = newID()
+	}
+	sess := l.hostSession
 	l.mu.Unlock()
 	l.sendHello()
+	return sess
 }
 
 func (l *Lobby) SetName(name string) {
@@ -229,10 +255,7 @@ func (l *Lobby) Peers() []Peer {
 		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].IP != out[j].IP {
-			return out[i].IP < out[j].IP
-		}
-		return out[i].ID < out[j].ID
+		return peerLess(&out[i], &out[j])
 	})
 	return out
 }
@@ -249,11 +272,24 @@ func (l *Lobby) Chat(name, text string) {
 // Launch tells every launcher in the lobby to join the game this host started.
 // The order is repeated for a few seconds so nobody misses it.
 func (l *Lobby) Launch(gameID string) {
+	l.LaunchDetails(gameID, 0, "", "")
+}
+
+// LaunchDetails tells every launcher in the lobby to join the game this host
+// started, including its server port, map name, and host session ID.
+func (l *Lobby) LaunchDetails(gameID string, gamePort int, gameMap, hostSession string) {
 	id := newID()
 	l.markSeen(id)
 	go func() {
 		for i := 0; i < 6; i++ {
-			l.send(Packet{Kind: "launch", Game: gameID, MsgID: id})
+			l.send(Packet{
+				Kind:        "launch",
+				Game:        gameID,
+				GamePort:    gamePort,
+				GameMap:     gameMap,
+				HostSession: hostSession,
+				MsgID:       id,
+			})
 			time.Sleep(500 * time.Millisecond)
 		}
 	}()
@@ -293,7 +329,15 @@ func (l *Lobby) ClearChat() {
 
 func (l *Lobby) sendHello() {
 	l.mu.Lock()
-	p := Packet{Kind: "hello", Role: l.Role(), Host: l.hosting, Linked: l.remote != nil}
+	p := Packet{
+		Kind:        "hello",
+		Role:        l.Role(),
+		Host:        l.hosting,
+		GamePort:    l.hostPort,
+		GameMap:     l.hostMap,
+		HostSession: l.hostSession,
+		Linked:      l.remote != nil,
+	}
 	l.mu.Unlock()
 	if l.LocalPlayers != nil {
 		p.Players = l.LocalPlayers()
@@ -410,11 +454,16 @@ func sanitizePacket(p *Packet) {
 	}
 	p.Host = truncateRunes(strings.TrimSpace(p.Host), 64)
 	p.Game = truncateRunes(strings.TrimSpace(p.Game), 64)
+	p.GameMap = truncateRunes(strings.TrimSpace(p.GameMap), 64)
+	p.HostSession = truncateRunes(strings.TrimSpace(p.HostSession), 64)
 	p.Syncing = truncateRunes(strings.TrimSpace(p.Syncing), 64)
 	p.Target = truncateRunes(strings.TrimSpace(p.Target), 64)
 	p.Player = cleanName(p.Player)
 	if p.WebPort < 0 || p.WebPort > 65535 {
 		p.WebPort = 0
+	}
+	if p.GamePort < 0 || p.GamePort > 65535 {
+		p.GamePort = 0
 	}
 	if len(p.ReadyGames) > 64 {
 		p.ReadyGames = p.ReadyGames[:64]
@@ -487,7 +536,13 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 	sanitizePacket(&p)
 	ip := addr.IP.String()
 	if p.Origin != "" {
-		ip = p.Origin // relayed by a host: use the original sender's address
+		// Only trust relayed Origin addresses from a local/LAN peer or the
+		// remote host this launcher explicitly linked to.
+		if l.trustsOrigin(addr.IP) {
+			if parsed := net.ParseIP(strings.TrimSpace(p.Origin)); parsed != nil && !parsed.IsUnspecified() {
+				ip = parsed.String()
+			}
+		}
 	} else {
 		fromLink := !isLocalAddr(addr.IP)
 		if fromLink {
@@ -531,6 +586,18 @@ func (l *Lobby) handlePacket(raw []byte, addr *net.UDPAddr) {
 			peer.LastSeen = time.Now()
 			if p.Name == "" {
 				p.Name = peer.Name
+			}
+			if p.Game != "" {
+				peer.Hosting = p.Game
+			}
+			if p.GamePort > 0 {
+				peer.HostPort = p.GamePort
+			}
+			if p.GameMap != "" {
+				peer.HostMap = p.GameMap
+			}
+			if p.HostSession != "" {
+				peer.HostSession = p.HostSession
 			}
 		}
 		l.mu.Unlock()
@@ -586,6 +653,9 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 	changed := !ok || peer.Name != p.Name || peer.IP != ip ||
 		(p.Kind == "hello" && (peer.Role != p.Role ||
 			peer.Hosting != p.Host ||
+			peer.HostPort != p.GamePort ||
+			peer.HostMap != p.GameMap ||
+			peer.HostSession != p.HostSession ||
 			peer.Linked != p.Linked ||
 			peer.WebPort != p.WebPort ||
 			peer.Syncing != p.Syncing ||
@@ -595,6 +665,9 @@ func (l *Lobby) updatePeer(p Packet, ip string) {
 	if p.Kind == "hello" {
 		peer.Role = p.Role
 		peer.Hosting = p.Host
+		peer.HostPort = p.GamePort
+		peer.HostMap = p.GameMap
+		peer.HostSession = p.HostSession
 		peer.Linked = p.Linked
 		peer.WebPort = p.WebPort
 		peer.ReadyGames = p.ReadyGames
@@ -655,6 +728,18 @@ func (l *Lobby) changed() {
 	if l.OnChange != nil {
 		l.OnChange()
 	}
+}
+
+// trustsOrigin reports whether packets from senderIP are allowed to carry a
+// relayed Origin IP (local/LAN relays or the remote host we linked to).
+func (l *Lobby) trustsOrigin(senderIP net.IP) bool {
+	if isLocalAddr(senderIP) {
+		return true
+	}
+	l.mu.Lock()
+	remote := l.remote
+	l.mu.Unlock()
+	return remote != nil && remote.IP != nil && remote.IP.Equal(senderIP)
 }
 
 // isLocalAddr reports whether ip is this PC or on one of its networks.

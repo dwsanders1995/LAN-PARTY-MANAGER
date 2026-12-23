@@ -37,13 +37,13 @@ const (
 
 var (
 	defaultTFCHostArgs = []string{
-		"-game", "tfc", "-ref", "gl",
+		"-game", "tfc", "-ref", "gl", "-fullscreen",
 		"+name", "{name}", "+hostname", "{name}",
-		"+maxplayers", "16", "+sv_lan", "1", "+port", "27015",
+		"+maxplayers", "16", "+sv_lan", "0", "+port", "27015",
 		"+map", "2fort",
 	}
 	defaultTFCJoinArgs = []string{
-		"-game", "tfc", "-ref", "gl",
+		"-game", "tfc", "-ref", "gl", "-fullscreen",
 		"+name", "{name}", "+connect", "{host}:27015",
 	}
 )
@@ -571,7 +571,7 @@ func tfcHostCommand(g *Game, name, m string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-func tfcJoinCommand(g *Game, name, host string) (*exec.Cmd, error) {
+func tfcJoinCommand(g *Game, name, host string, port int) (*exec.Cmd, error) {
 	root, xashExe, err := PrepareTFC(g.dir())
 	if err != nil {
 		return nil, err
@@ -585,10 +585,32 @@ func tfcJoinCommand(g *Game, name, host string) (*exec.Cmd, error) {
 	if len(rawArgs) == 0 {
 		rawArgs = defaultTFCJoinArgs
 	}
-	args := g.expandFor(rawArgs, sanitizeTFCName(name), host)
+	if port <= 0 || port > 65535 {
+		port = g.tfcPort()
+	}
+	joinArgs := tfcJoinArgsForPort(rawArgs, port)
+	args := g.expandFor(joinArgs, sanitizeTFCName(name), host)
 	cmd := exec.Command(xashExe, args...)
 	cmd.Dir = root
 	return cmd, nil
+}
+
+// tfcJoinArgsForPort returns a copy of args with the +connect target's port
+// updated to port so clients connect to the host's configured TFC +port.
+func tfcJoinArgsForPort(args []string, port int) []string {
+	out := append([]string(nil), args...)
+	if port <= 0 || port > 65535 {
+		return out
+	}
+	for i := 0; i+1 < len(out); i++ {
+		if strings.EqualFold(out[i], "+connect") {
+			if strings.Contains(out[i+1], "{host}") {
+				out[i+1] = fmt.Sprintf("{host}:%d", port)
+			}
+			break
+		}
+	}
+	return out
 }
 
 // tfcPort is the port the TFC listen server uses: the +port in the game's

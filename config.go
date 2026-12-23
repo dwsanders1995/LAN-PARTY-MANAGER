@@ -253,12 +253,16 @@ func mergeGames(loaded []Game) []Game {
 		if g.Name == "" {
 			g.Name = def.Name
 		}
-		if def.isTFC() && (g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe")) {
-			g.ClientExe = def.ClientExe
-			g.AltClientExes = def.AltClientExes
-			g.FindAnyExe = def.FindAnyExe
-			g.HostArgs = append([]string(nil), def.HostArgs...)
-			g.JoinArgs = append([]string(nil), def.JoinArgs...)
+		if def.isTFC() {
+			if g.ClientExe == "" || strings.EqualFold(g.ClientExe, "hl.exe") {
+				g.ClientExe = def.ClientExe
+				g.AltClientExes = def.AltClientExes
+				g.FindAnyExe = def.FindAnyExe
+				g.HostArgs = append([]string(nil), def.HostArgs...)
+				g.JoinArgs = append([]string(nil), def.JoinArgs...)
+			} else {
+				migrateTFCArgs(g)
+			}
 		}
 		if len(g.AltClientExes) == 0 || strings.EqualFold(g.ClientExe, def.ClientExe) {
 			g.AltClientExes = def.AltClientExes
@@ -299,6 +303,45 @@ func mergeGames(loaded []Game) []Game {
 		out = append(out, g)
 	}
 	return out
+}
+
+// migrateTFCArgs upgrades saved Team Fortress Classic arguments from earlier
+// launcher versions: switches +sv_lan 1 to +sv_lan 0 so port-forwarded WAN
+// clients can connect, and adds -fullscreen unless the user explicitly chose
+// a display mode (-windowed, -borderless, or -fullscreen).
+func migrateTFCArgs(g *Game) {
+	if len(g.HostArgs) > 0 {
+		hostArgs := append([]string(nil), g.HostArgs...)
+		for i := 0; i+1 < len(hostArgs); i++ {
+			if strings.EqualFold(hostArgs[i], "+sv_lan") && strings.TrimSpace(hostArgs[i+1]) == "1" {
+				hostArgs[i+1] = "0"
+			}
+		}
+		g.HostArgs = ensureTFCFullscreenArg(hostArgs)
+	}
+	if len(g.JoinArgs) > 0 {
+		g.JoinArgs = ensureTFCFullscreenArg(append([]string(nil), g.JoinArgs...))
+	}
+}
+
+func ensureTFCFullscreenArg(args []string) []string {
+	for _, a := range args {
+		switch strings.ToLower(strings.TrimSpace(a)) {
+		case "-fullscreen", "-windowed", "-borderless":
+			return args
+		}
+	}
+	// Insert -fullscreen right after "-ref <driver>" when present, else prepend.
+	for i := 0; i+1 < len(args); i++ {
+		if strings.EqualFold(args[i], "-ref") {
+			out := make([]string, 0, len(args)+1)
+			out = append(out, args[:i+2]...)
+			out = append(out, "-fullscreen")
+			out = append(out, args[i+2:]...)
+			return out
+		}
+	}
+	return append([]string{"-fullscreen"}, args...)
 }
 
 // overchargeGame is Overcharge, the arena shooter built into the launcher
