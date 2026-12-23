@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -73,8 +74,8 @@ func sanitizeTFCName(n string) string {
 		return r
 	}, n)
 	n = strings.TrimSpace(n)
-	if len(n) > 31 {
-		n = n[:31]
+	if r := []rune(n); len(r) > 31 {
+		n = strings.TrimSpace(string(r[:31]))
 	}
 	if n == "" {
 		n = "Player"
@@ -588,4 +589,21 @@ func tfcJoinCommand(g *Game, name, host string) (*exec.Cmd, error) {
 	cmd := exec.Command(xashExe, args...)
 	cmd.Dir = root
 	return cmd, nil
+}
+
+// tfcPort is the port the TFC listen server uses: the +port in the game's
+// host arguments, or 27015.
+func (g *Game) tfcPort() int {
+	args := g.HostArgs
+	if len(args) == 0 {
+		args = defaultTFCHostArgs
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if strings.EqualFold(args[i], "+port") {
+			if n, err := strconv.Atoi(strings.TrimSpace(args[i+1])); err == nil && n > 0 && n < 65536 {
+				return n
+			}
+		}
+	}
+	return tfcDefaultPort
 }

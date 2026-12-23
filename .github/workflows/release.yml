@@ -27,6 +27,18 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check the code before building
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          for f in web/*.js arena/web/*.js; do
+            node --check "$f"
+          done
+
       - name: Build the launcher exe (one exe for host and client)
         env:
           VERSION: "${{ (github.ref_type == 'tag' && github.ref_name) || 'dev' }}"
@@ -48,10 +60,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="**Download LAN-LAUNCHER-${GITHUB_REF_NAME^^}.zip** and unzip it: it holds the **LAUNCHER** folder (LANParty-${GITHUB_REF_NAME}.exe and Overcharge-${GITHUB_REF_NAME}.exe) and the **GAMES** folder with one folder per game (BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK). Put each game's files in its GAMES folder; the lobby shows which games it found (it checks every 15 seconds, or press **Scan and verify**). **One launcher for everyone:** run LANParty-${GITHUB_REF_NAME}.exe and pick **Host a party** or **Join a party** (it remembers your last pick, and you can change it each time you open it; Join fills in the last host address you used). **Host PC:** the lobby shows the local (LAN) and public (internet) addresses clients connect to, each with a Copy button. **Everyone else:** pick Join, or open **http://<host-ip>:28080** and download the launcher. Up to 4 players per PC (keyboard and mouse plus controllers: each extra player presses Start on their Xbox or PlayStation controller in the lobby and types a name); Overcharge plays in split screen. The lobby keeps a scoreboard of match winners and shows how long each player has been connected. The games are a list, and the host's **Start** button stays pinned at the top center of the window. Lobby panels can be resized and minimized; **Default view** at the top puts them all back. Overcharge: five arenas (Starfall, Foundry, Dustworks, Topside, Concourse) with a 20-second arena vote before every match, a gritty retro look, seven weapons (Pulse Blaster, Scattergun, Havoc Launcher, Arc Caster, Lance, Ion Repeater and the Longshot sniper rifle with a scope), five game modes (Free-for-all, Gun Game, Team Deathmatch, Capture the Flag, Zombies co-op), a knife and grenades (host grenade damage setting), kill streaks (Supply Drop, Drone Nuke, Orbital Strike; the host can turn them off), spawn protection, health bars over players' heads, arenas twice as big, character customization in the Esc menu (color, six bodies, five hats), controller buttons you can change in the Esc menu, a Respawn button in the Esc menu (going past the walls respawns you for free; falling off costs a frag and respawns you right away), a host lock-on that's off by default (hold right-click to lock on and see and shoot through walls), aim assist for controller players that the host approves (with a host strength setting), hold Shift to run, and host settings for the arena, run speed, double jump, gravity, weapons, respawn and health, a host-only End game, and a crown on the leader. The single exes are attached too."
+          NOTES="**Download LAN-LAUNCHER-${GITHUB_REF_NAME^^}.zip** and unzip it: it holds the **LAUNCHER** folder (LANParty-${GITHUB_REF_NAME}.exe and Overcharge-${GITHUB_REF_NAME}.exe) and the **GAMES** folder with one folder per game (BURNOUT_3, COD_2, COD_4, DIABLO_2, GOLF_WITH_FRIENDS, HALO, NFSU2, QUAKE_3, TEAM_FORTRESS_CLASSIC, TWISTED_METAL_BLACK). Put each game's files in its GAMES folder; the lobby shows which games it found (it checks every 15 seconds, or press **Scan and verify**). **One launcher for everyone:** run LANParty-${GITHUB_REF_NAME}.exe and pick **Host a party** or **Join a party**. **Host PC:** the lobby shows the local (LAN) and public (internet) addresses clients connect to, each with a Copy button. **Everyone else:** pick Join, or open **http://<host-ip>:28080** and download the launcher. Game files sync from the host to the other PCs over the LAN. Up to 4 players per PC (keyboard and mouse plus controllers). **Team Fortress Classic:** put Half-Life.zip or a Half-Life install with Team Fortress Classic in GAMES\TEAM_FORTRESS_CLASSIC (Half-Life\ or Half-Life-TFC\Half-Life\ also work). The Steam-free Xash3D FWGS engine is bundled and prepared automatically; hosting launches it straight into the map picked by the host (2fort CTF by default), and everyone else connects to the host. **Host map picker:** for Team Fortress Classic (maps scanned from tfc/maps), Quake III, Call of Duty 2 and Call of Duty 4, the host can pick the map, or type a custom map name, before pressing Start. **Overcharge:** five arenas (Starfall, Foundry, Dustworks, Topside, Concourse) with an arena vote before every match, seven weapons including the Longshot sniper rifle (which pierces players and up to two walls), five game modes (Free-for-all, Gun Game, Team Deathmatch, Capture the Flag, Zombies co-op), a knife and grenades, kill streaks, spawn protection, split screen for up to 4 local players, character customization in the Esc menu, changeable controller buttons, a reliable double jump, and pause protection (paused players are invulnerable and keep falling, and stay protected for 1 second after unpausing). The single exes are attached too."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANParty-*.exe build/Overcharge-*.exe --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
+            # Keep notes that were already written for this release; only fill in empty ones.
+            EXISTING="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
+            if [ -z "$(printf '%s' "$EXISTING" | tr -d '[:space:]')" ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes "$NOTES"
+            fi
             exit 0
           fi
           gh release create "$GITHUB_REF_NAME" build/LAN-LAUNCHER-*.zip build/LANParty-*.exe build/Overcharge-*.exe \

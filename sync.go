@@ -77,6 +77,9 @@ type SyncManager struct {
 	games      []Game
 	httpClient *http.Client
 	onUpdate   func(gameID string, finishedReady bool, sourcePeer string)
+	// gameRunning reports whether the game with this ID is running on this
+	// PC (set by the App). Syncing never replaces files of a running game.
+	gameRunning func(gameID string) bool
 
 	mu         sync.Mutex
 	statuses   map[string]*GameSyncStatus
@@ -330,6 +333,15 @@ func findReadyHost(peers []Peer, gameID string) *Peer {
 	return best
 }
 
+// isRunning reports whether g is running on this PC.
+func (sm *SyncManager) isRunning(g Game) bool {
+	return sm.gameRunning != nil && sm.gameRunning(g.ID)
+}
+
+func runningSyncMessage(g Game) string {
+	return "Close " + g.Name + " before syncing its files."
+}
+
 func (sm *SyncManager) autoSync(peers []Peer) {
 	if sm.isHost() {
 		return
@@ -337,7 +349,14 @@ func (sm *SyncManager) autoSync(peers []Peer) {
 	now := time.Now()
 	for i := range sm.games {
 		g := sm.games[i]
-		if len(g.MissingFiles(false)) == 0 {
+		installed := len(g.MissingFiles(false)) == 0
+		// Team Fortress Classic: an installed copy can still be missing maps
+		// or updates the host has, so keep checking the host's manifest
+		// fingerprint (unchanged files are never downloaded again).
+		if installed && !strings.EqualFold(g.ID, "tfc") {
+			continue
+		}
+		if sm.isRunning(g) {
 			continue
 		}
 		sm.mu.Lock()
@@ -372,6 +391,9 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		if g.Browser() {
 			return 0, nil // built into the launcher: nothing to sync
 		}
+		if sm.isRunning(*g) {
+			return 0, errors.New(runningSyncMessage(*g))
+		}
 		ready := len(g.MissingFiles(false)) == 0
 		sm.mu.Lock()
 		busy := sm.active[g.ID]
@@ -393,9 +415,14 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 	}
 
 	started := 0
+	var skippedRunning []string
 	for i := range sm.games {
 		g := sm.games[i]
 		if g.Browser() {
+			continue
+		}
+		if sm.isRunning(g) {
+			skippedRunning = append(skippedRunning, g.Name)
 			continue
 		}
 		sm.mu.Lock()
@@ -414,6 +441,9 @@ func (sm *SyncManager) TriggerSync(gameID string, peers []Peer) (int, error) {
 		started++
 	}
 	if started == 0 {
+		if len(skippedRunning) > 0 {
+			return 0, errors.New("Close " + strings.Join(skippedRunning, ", ") + " before syncing its files.")
+		}
 		return 0, errors.New("No games are currently ready on the host to sync or verify.")
 	}
 	return started, nil
@@ -498,6 +528,26 @@ func manifestFingerprint(files []GameManifestFile) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// localMatches reports whether every file in files exists locally with the
+// same size and SHA-256.
+func (sm *SyncManager) localMatches(g Game, files []GameManifestFile) bool {
+	for _, f := range files {
+		dst, err := resolveDestFile(g.dir(), f.Path)
+		if err != nil {
+			return false
+		}
+		info, err := os.Lstat(dst)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Size {
+			return false
+		}
+		sum, err := sm.hashFile(dst, info, false)
+		if err != nil || !strings.EqualFold(sum, f.SHA256) {
+			return false
+		}
+	}
+	return true
+}
+
 func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel string, verify bool) error {
 	fail := func(err error) error {
 		sm.mu.Lock()
@@ -524,6 +574,10 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 			sm.onUpdate(g.ID, false, sourceLabel)
 		}
 		return err
+	}
+
+	if sm.isRunning(g) {
+		return fail(errors.New(runningSyncMessage(g)))
 	}
 
 	manifest, err := sm.fetchManifest(baseURL)
@@ -563,11 +617,20 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	}
 
 	fp := manifestFingerprint(syncFiles)
-	if !verify {
+	installed := len(g.MissingFiles(false)) == 0
+	sm.mu.Lock()
+	prevFP := sm.syncedFP[g.ID]
+	sm.mu.Unlock()
+	if prevFP == "" && installed && strings.EqualFold(g.ID, "tfc") && sm.localMatches(g, syncFiles) {
+		// First fingerprint check of a TFC copy that was already installed:
+		// it matches the host, so remember that instead of re-checking files.
+		prevFP = fp
 		sm.mu.Lock()
-		prevFP := sm.syncedFP[g.ID]
+		sm.syncedFP[g.ID] = fp
 		sm.mu.Unlock()
-		if prevFP != "" && prevFP == fp && len(g.MissingFiles(false)) == 0 {
+	}
+	if !verify {
+		if prevFP != "" && prevFP == fp && installed {
 			sm.mu.Lock()
 			sm.active[g.ID] = false
 			sm.failures[g.ID] = 0
@@ -598,6 +661,9 @@ func (sm *SyncManager) syncGameFromURLAlreadyActive(g Game, baseURL, sourceLabel
 	var bytesDone int64
 
 	for _, f := range syncFiles {
+		if sm.isRunning(g) {
+			return fail(errors.New(runningSyncMessage(g)))
+		}
 		dst, err := resolveDestFile(g.dir(), f.Path)
 		if err != nil {
 			return fail(fmt.Errorf("unsafe path %q: %w", f.Path, err))
@@ -825,6 +891,9 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 	}
 	var files []GameManifestFile
 	var total int64
+	// Team Fortress Classic: once Half-Life.zip has been extracted, the
+	// extracted install is what gets synced, not the zip as well.
+	skipTFCZip := locateTFCRoot(rootAbs) != ""
 
 	err = filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -849,10 +918,20 @@ func (sm *SyncManager) scanGameDir(root string) ([]GameManifestFile, int64, erro
 			return nil
 		}
 		if d.IsDir() {
+			// Steam engine DLLs backed up when Xash3D was installed are local only.
+			if strings.EqualFold(name, xashBackupFolder) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
+		}
+		if strings.EqualFold(name, xashEngineManifest) {
+			return nil // local Xash3D install record
+		}
+		if skipTFCZip && strings.EqualFold(name, tfcDefaultZipName) && filepath.Dir(path) == rootAbs {
+			return nil // already extracted: don't send the archive a second time
 		}
 		info, err := d.Info()
 		if err != nil {
