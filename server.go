@@ -674,6 +674,7 @@ type gameView struct {
 	Browser       bool           `json:"browser,omitempty"` // built in, plays in a browser
 	Maps          []string       `json:"maps,omitempty"`    // maps the host can pick (games launched with +map)
 	DefaultMap    string         `json:"defaultMap,omitempty"`
+	Modes         []gameMode     `json:"modes,omitempty"` // modes the host can pick, the default first
 	Found         bool           `json:"found"`         // the game's program is in its folder on this PC
 	Exe           string         `json:"exe,omitempty"` // the program found, relative to its folder
 	FolderName    string         `json:"folderName,omitempty"`
@@ -766,6 +767,7 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 		if isHost && s.native && g.SupportsMaps() {
 			gv.Maps = g.Maps()
 			gv.DefaultMap = g.defaultMap()
+			gv.Modes = g.Modes()
 		}
 		if isHost {
 			gv.SetupHelp = g.SetupHelp
@@ -962,6 +964,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Game string
 		Map  string
+		Mode string
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSONReadError(w, err)
@@ -979,6 +982,11 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 			apiError(w, err.Error())
 			return
 		}
+	}
+	mode, err := g.resolveMode(req.Mode)
+	if err != nil {
+		apiError(w, err.Error())
+		return
 	}
 	if msg := a.missingMessage(g, true); msg != "" {
 		apiError(w, msg)
@@ -1017,7 +1025,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	}()
 	if g.Browser() {
 		a.hostBrowserGame(s.name)
-	} else if err := g.HostMap(s.name, gameMap, a.gameEnded); err != nil {
+	} else if err := a.hostGame(g, s.name, gameMap, mode.ID); err != nil {
 		if g.isTFC() {
 			a.mu.Lock()
 			if a.status == "Preparing Team Fortress Classic..." {
@@ -1030,7 +1038,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	status := "Hosting " + g.Name + ". Everyone in the lobby is joining you."
 	if gameMap != "" && !g.isTFC() {
-		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, gameMap)
+		status = fmt.Sprintf("Hosting %s (%s). Everyone in the lobby is joining you.", g.Name, matchLabel(gameMap, mode))
 	}
 	if g.isTFC() {
 		a.sync.InvalidateGameHashes(g)
@@ -1048,7 +1056,7 @@ func (a *App) handleStart(w http.ResponseWriter, r *http.Request) {
 	hostSession := a.lobby.SetHostingDetails(g.ID, hostPort, gameMap)
 	a.lobby.LaunchDetails(g.ID, hostPort, gameMap, hostSession)
 	if gameMap != "" {
-		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, gameMap))
+		a.addChat(fmt.Sprintf("* You started %s (%s) for everyone", g.Name, matchLabel(gameMap, mode)))
 	} else {
 		a.addChat(fmt.Sprintf("* You started %s for everyone", g.Name))
 	}
@@ -1321,7 +1329,7 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 			a.gameEnded(nil)
 			return
 		}
-		if err := g.JoinPort(a.lobby.Name(), hostIP, hostPort, a.gameEnded); err != nil {
+		if err := a.joinNative(g, hostIP, hostPort); err != nil {
 			a.addChat("* Could not start " + g.Name + ": " + err.Error())
 			a.gameEnded(nil)
 			return
@@ -1329,6 +1337,36 @@ func (a *App) joinGame(g *Game, hostName, hostIP string, hostPort int, gameMap s
 		a.setInGame(g.Name, fmt.Sprintf("Playing %s on %s's server (%s).", label, hostName, hostIP))
 	}()
 	return ""
+}
+
+// cod4Seats is everyone on this PC and the controller each one plays with.
+func (a *App) cod4Seats(name string) ([]cod4Seat, error) {
+	a.mu.Lock()
+	locals := append([]localPlayer(nil), a.locals...)
+	a.mu.Unlock()
+	return cod4Seats(name, locals, connectedPads())
+}
+
+func (a *App) hostGame(g *Game, name, gameMap, mode string) error {
+	if !g.isCOD4() {
+		return g.HostMap(name, gameMap, mode, a.gameEnded)
+	}
+	seats, err := a.cod4Seats(name)
+	if err != nil {
+		return err
+	}
+	return g.hostCOD4(seats, gameMap, mode, a.gameEnded)
+}
+
+func (a *App) joinNative(g *Game, hostIP string, hostPort int) error {
+	if !g.isCOD4() {
+		return g.JoinPort(a.lobby.Name(), hostIP, hostPort, a.gameEnded)
+	}
+	seats, err := a.cod4Seats(a.lobby.Name())
+	if err != nil {
+		return err
+	}
+	return g.startCOD4(seats, g.JoinArgs, hostIP, false, a.gameEnded)
 }
 
 func (a *App) setInGame(game, status string) {

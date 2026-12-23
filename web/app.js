@@ -31,6 +31,16 @@ function customMapText(g) {
 function validMapText(t) {
   return MAP_RE.test(t) && !t.includes("..");
 }
+// Game modes the host can pick (Call of Duty 4), remembered like the map.
+const modeChoice = {};  // game id -> chosen mode id
+function chosenMode(g) {
+  if (!g || !Array.isArray(g.modes) || !g.modes.length) return "";
+  let c = modeChoice[g.id];
+  if (c === undefined) {
+    try { c = localStorage.getItem("lobbyMode:" + g.id) || ""; } catch (_) { /* no storage */ }
+  }
+  return g.modes.some((m) => m.id === c) ? c : g.modes[0].id;
+}
 // chosenMap is the map to start g on, "" for the game's default, or null when
 // the custom map name typed isn't valid.
 function chosenMap(g) {
@@ -508,7 +518,8 @@ function renderGames(games, native, inGame, starting) {
     el("b", {}, g.name),
     el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
     g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null,
-    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null));
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null,
+    g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.modes) && g.modes.length ? renderModePicker(g, busy) : null));
   $("game-list").replaceChildren(...cards);
 
   const btn = $("start-btn");
@@ -562,6 +573,20 @@ function renderMapPicker(g, inGame) {
     custom ? el("span", { class: "map-hint" }, "Letters, numbers, _ and - only") : null);
 }
 
+function renderModePicker(g, inGame) {
+  const stop = (e) => e.stopPropagation();
+  const current = chosenMode(g);
+  return el("div", { class: "modes map-picker", onclick: stop, onkeydown: stop },
+    el("span", { class: "modes-label" }, "Mode"),
+    el("select", {
+      class: "map-select", "aria-label": g.name + " mode", disabled: inGame,
+      onchange: (e) => {
+        modeChoice[g.id] = e.target.value;
+        try { localStorage.setItem("lobbyMode:" + g.id, e.target.value); } catch (_) { /* no storage */ }
+      },
+    }, ...g.modes.map((m) => el("option", { value: m.id, selected: m.id === current }, m.name))));
+}
+
 // Overcharge's game modes: the host picks one before (or during) a match.
 const OVERCHARGE_MODES = [["ffa", "Free-for-all"], ["gungame", "Gun Game"], ["tdm", "Team Deathmatch"], ["ctf", "Capture the Flag"], ["zombies", "Zombies (co-op)"]];
 function renderModes(current) {
@@ -596,6 +621,8 @@ $("start-btn").addEventListener("click", () => {
     return;
   }
   if (m) body.map = m;
+  const mode = chosenMode(g);
+  if (mode) body.mode = mode;
   act("/api/start", body);
 });
 $("scan-btn").addEventListener("click", async () => {
@@ -922,6 +949,7 @@ function pressFocused() {
 
 function padLoop() {
   requestAnimationFrame(padLoop);
+  if (!document.hasFocus()) return; // the controllers are playing a game
   const pads = connectedPads();
   if (!pads.length) return;
   const nowMs = performance.now();

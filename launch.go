@@ -313,13 +313,14 @@ func (g *Game) expandFor(args []string, name, host string) []string {
 // Host starts the game as host (and its dedicated server, if it has one),
 // and calls done when the player quits the game.
 func (g *Game) Host(name string, done func(error)) error {
-	return g.HostMap(name, "", done)
+	return g.HostMap(name, "", "", done)
 }
 
-// HostMap starts the game as host on map m ("" for the game's default map)
+// HostMap starts the game as host on map m in the given mode ("" for the
+// game's defaults)
 // and calls done when the player quits the game. The game's saved HostArgs
 // are not changed.
-func (g *Game) HostMap(name, m string, done func(error)) error {
+func (g *Game) HostMap(name, m, mode string, done func(error)) error {
 	if g.isTFC() {
 		client, err := tfcHostCommand(g, name, m)
 		if err != nil {
@@ -330,6 +331,9 @@ func (g *Game) HostMap(name, m string, done func(error)) error {
 		}
 		go func() { done(client.Wait()) }()
 		return nil
+	}
+	if g.isCOD4() {
+		return g.hostCOD4([]cod4Seat{{name, noPad}}, m, mode, done)
 	}
 	var server *exec.Cmd
 	if g.ServerExe != "" {
@@ -380,6 +384,9 @@ func (g *Game) JoinPort(name, host string, port int, done func(error)) error {
 		}
 		go func() { done(client.Wait()) }()
 		return nil
+	}
+	if g.isCOD4() {
+		return g.startCOD4([]cod4Seat{{name, noPad}}, g.JoinArgs, host, false, done)
 	}
 	exe := g.clientExe()
 	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
