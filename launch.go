@@ -24,6 +24,7 @@ func expand(args []string, name, host string) []string {
 	}, name)
 	out := make([]string, len(args))
 	for i, a := range args {
+		a = expandDisplay(a) // {width}, {height}, {refresh}, {fps}: this PC's display settings
 		a = strings.ReplaceAll(a, "{name}", name)
 		a = strings.ReplaceAll(a, "{urlname}", urlName)
 		out[i] = strings.ReplaceAll(a, "{host}", host)
@@ -165,6 +166,32 @@ func detectGame(g *Game) detection {
 		detectMu.Unlock()
 		return d
 	}
+	if g.isHalo() {
+		key := "halo|" + strings.ToLower(dir)
+		detectMu.Lock()
+		d, ok := detectCache[key]
+		detectMu.Unlock()
+		if ok && time.Since(d.at) < detectTTL {
+			return d
+		}
+		d = scanGameDir(dir, g.exeNames(), g.FindAnyExe, g.RomExts)
+		if !haloInstalled(dir) {
+			// Not extracted yet: a Halo zip counts as the game being there.
+			if z := findHaloZip(dir); z != "" {
+				if rel, err := filepath.Rel(dir, z); err == nil {
+					d.exe = rel
+				}
+			}
+		}
+		d.at = time.Now()
+		detectMu.Lock()
+		detectCache[key] = d
+		if lastScan.IsZero() || d.at.After(lastScan) {
+			lastScan = d.at
+		}
+		detectMu.Unlock()
+		return d
+	}
 	// the named programs at their usual place are cheap to check every time
 	exact := ""
 	for _, exe := range g.exeNames() {
@@ -291,6 +318,10 @@ func (g *Game) MissingFiles(hosting bool) []string {
 		// quake3.zip is extracted into the folder on the first start or join.
 		return nil
 	}
+	if g.isHalo() && !haloInstalled(g.dir()) && findHaloZip(g.dir()) != "" {
+		// Halo.zip is extracted into the folder on the first start or join.
+		return nil
+	}
 	check := func(exe string) {
 		if exe == "" {
 			return
@@ -377,6 +408,7 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 		if err := client.Start(); err != nil {
 			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
+		g.placeGameWindow(client)
 		sess.add(client)
 		go func() {
 			err := client.Wait()
@@ -387,6 +419,11 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 	}
 	if g.isQuake3() {
 		if err := PrepareQuake3(g.dir()); err != nil {
+			return nil, err
+		}
+	}
+	if g.isHalo() {
+		if err := PrepareHalo(g.dir()); err != nil {
 			return nil, err
 		}
 	}
@@ -404,13 +441,14 @@ func (g *Game) HostMapSession(name, m string, done func(error)) (*gameSession, e
 	if m != "" && g.SupportsMaps() {
 		hostArgs = hostArgsForMap(g.HostArgs, m)
 	}
-	client := g.command(exe, g.expandFor(hostArgs, name, "127.0.0.1"))
+	client := g.command(exe, g.applyDisplayArgs(g.expandFor(hostArgs, name, "127.0.0.1")))
 	if err := client.Start(); err != nil {
 		if server != nil {
 			server.Process.Kill()
 		}
 		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
+	g.placeGameWindow(client)
 	sess.add(client)
 	go func() {
 		err := client.Wait()
@@ -445,6 +483,11 @@ func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*
 			return nil, err
 		}
 	}
+	if g.isHalo() {
+		if err := PrepareHalo(g.dir()); err != nil {
+			return nil, err
+		}
+	}
 	if g.isTFC() {
 		client, err := tfcJoinCommand(g, name, host, port)
 		if err != nil {
@@ -453,6 +496,7 @@ func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*
 		if err := client.Start(); err != nil {
 			return nil, fmt.Errorf("starting %s: %w", xashExeName, err)
 		}
+		g.placeGameWindow(client)
 		sess.add(client)
 		go func() {
 			err := client.Wait()
@@ -462,10 +506,11 @@ func (g *Game) JoinPortSession(name, host string, port int, done func(error)) (*
 		return sess, nil
 	}
 	exe := g.clientExe()
-	client := g.command(exe, g.expandFor(g.JoinArgs, name, host))
+	client := g.command(exe, g.applyDisplayArgs(g.expandFor(g.JoinArgs, name, host)))
 	if err := client.Start(); err != nil {
 		return nil, fmt.Errorf("starting %s: %w", exe, err)
 	}
+	g.placeGameWindow(client)
 	sess.add(client)
 	go func() {
 		err := client.Wait()

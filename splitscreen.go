@@ -481,8 +481,7 @@ func (g *Game) LaunchSplit(locals []localPlayer, isHost bool, hostIP string, por
 		}
 	}
 
-	screenW, screenH := primaryScreenSize()
-	rects := SplitLayout(screenW, screenH, len(locals))
+	rects := splitRectsByMonitor(splitMonitorIDs(locals, currentDisplay(), listMonitors()), listMonitors())
 
 	buildCmd := func(slot int) (*exec.Cmd, error) {
 		if g.isTFC() {

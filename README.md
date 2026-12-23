@@ -42,6 +42,7 @@ Game engines and commercial game data are **not** bundled in this repository. Po
 - **Host PC:**
   - Your own game engines and data files for each game you want to host and share (not bundled in this repo):
     - **Quake III Arena:** `quake3.zip` (unpacked into the folder automatically the first time the game starts or is joined; the zip itself is kept), or `ioquake3.x86_64.exe` (or `quake3.exe`) and `baseq3\pak0.pk3`.
+    - **Halo: Combat Evolved:** `Halo.zip` (unpacked into `GAMES\HALO` automatically the first time the game starts or is joined; the zip itself is kept), or your Halo PC / Halo Custom Edition install with `halo.exe` or `haloce.exe`. Each PC can pick its **Monitor**, **Display mode** (Borderless, Windowed or Fullscreen), **Resolution** and **Refresh rate** in the lobby (saved on that PC); with several monitors, split-screen players can each get their own monitor; the launcher starts Halo with `-vidmode <width>,<height>,<refresh>`, and any game's arguments can use `{width}`, `{height}`, `{refresh}` or `{fps}`.
     - **Team Fortress Classic:** `Half-Life.zip` or a Half-Life install with `hl.exe` and `tfc/` (Steam-free Xash3D FWGS is bundled and prepared automatically).
     - **Call of Duty 2 / Call of Duty 4:** `CoD2MP_s.exe` / `iw3mp.exe` and game files.
   - Allow the launcher (`LANParty-<version>.exe`) and each game through Windows Firewall (**Private networks**).
