@@ -95,6 +95,7 @@ type Player struct {
 	boostUntil      float64 // Overdrive: double damage until then
 	hist            [histLen]histEntry
 	histN           int
+	fx              status // what the newer weapons do to p, see arsenal.go
 }
 
 // While paused a player sends no movement input, so horizontally they only
@@ -141,6 +142,7 @@ func (s *Server) setPaused(p *Player, on bool) {
 	p.paused = on
 	if on {
 		p.Fire = false
+		p.fx.chargeAt = 0
 		p.pauseAnchor = p.Pos
 		speed := math.Min(math.Hypot(p.Vel.X, p.Vel.Z), pauseMaxSpeed)
 		p.pauseRadius = pauseDrift + speed*pauseCoastTime
@@ -195,6 +197,8 @@ type proj struct {
 	born    float64
 	boingAt float64 // grenades: when the next bounce may be heard
 	ghost   bool    // fired by the host's lock-on: passes through walls
+	blast   float64 // an arrow's splash radius, set when it's shot
+	blastD  float64 // and its splash damage
 }
 
 // strike is one blast of an Orbital Strike, landing at time at.
@@ -244,6 +248,8 @@ type Server struct {
 	projs      []*proj
 	nextProj   int
 	strikes    []strike
+	paint      []*splat // Paint Gun splats, oldest first
+	nextSplat  int
 	matchStart float64
 	matchOver  bool
 	voting     bool // the vote screen is up: before a match and in the break after one
@@ -317,6 +323,9 @@ func (s *Server) setRules(r Rules) {
 				}
 			}
 		}
+	}
+	if !s.cfg.Rules.weaponOn(WPaint) && s.mode() != "gungame" {
+		s.clearPaint()
 	}
 	s.broadcast(map[string]any{"t": "rules", "rules": s.cfg.Rules})
 }
@@ -840,6 +849,7 @@ func (s *Server) welcome(p *Player) map[string]any {
 		"t": "welcome", "id": p.ID, "name": p.Name, "level": s.level, "weapons": Weapons,
 		"phys": Physics(), "time": s.now(), "fragLimit": s.fragLimit(),
 		"host": p.c != nil && p.c.host, "bots": s.cfg.MinPlayers, "rules": s.cfg.Rules,
+		"ladder": gunLadder, "paint": s.paintJSON(),
 	}
 }
 
@@ -901,6 +911,7 @@ func (s *Server) resetMatch() {
 	s.winner = ""
 	s.projs = nil
 	s.strikes = nil
+	s.clearPaint()
 	s.items = s.items[:0]
 	for _, sp := range s.level.Items {
 		s.items = append(s.items, &item{ItemSpot: sp, avail: s.cfg.Rules.itemOn(sp.Kind)})
@@ -974,6 +985,7 @@ func (s *Server) respawn(p *Player) {
 	}
 	p.Alive = true
 	p.Fire = false
+	p.fx, p.Slow, p.padding = status{}, 0, false
 	p.nextFire = s.now() + 0.3
 	p.shieldUntil = 0
 	if r.SpawnShield > 0 {
@@ -1076,10 +1088,16 @@ func (s *Server) step(dt float64) {
 			s.leftArena(p)
 			continue
 		}
+		if p.W == WLaser && p.Has[WLaser] && p.Ammo[WLaser] > 0 {
+			s.stepCharge(p, now)
+			continue
+		}
+		p.fx.chargeAt = 0 // switching weapons drops the charge
 		if p.Fire && !p.paused && now >= p.nextFire && !s.matchOver {
 			s.fire(p, now)
 		}
 	}
+	s.stepStatus(now)
 	s.stepProjectiles(dt, now)
 	s.stepStrikes(now)
 	s.stepMode(now, dt)
@@ -1197,10 +1215,14 @@ func (s *Server) sendSnapshots(now float64) {
 		S  bool       `json:"s,omitempty"`  // spawn protection
 		PZ bool       `json:"pz,omitempty"` // pause protection (paused, or just unpaused)
 		H  int        `json:"h"`            // health, for the bar over their head
+		C  int        `json:"c,omitempty"`  // Ice Gun hits slowing them
+		V  bool       `json:"v,omitempty"`  // poisoned by paint
+		G  float64    `json:"g,omitempty"`  // Laser Rifle charge, 0-1
 	}
 	players := make([]ps, 0, len(s.players))
 	for _, p := range s.players {
-		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil, p.pauseProtected(now), int(math.Ceil(math.Max(0, p.HP)))})
+		players = append(players, ps{p.ID, vecJSON(p.Pos), r2(p.Yaw), r2(p.Pitch), p.W, p.Alive, now < p.arcUntil, now < p.boostUntil, now < p.shieldUntil, p.pauseProtected(now), int(math.Ceil(math.Max(0, p.HP))),
+			len(p.fx.chills), now < p.fx.poisonTill, r2(p.charge(now))})
 	}
 	type pj struct {
 		I int        `json:"i"`
@@ -1232,7 +1254,9 @@ func (s *Server) sendSnapshots(now float64) {
 			}
 		}
 		me, _ := json.Marshal(map[string]any{"hp": math.Ceil(p.HP), "ar": math.Ceil(p.Armor), "am": p.Ammo,
-			"has": has, "w": p.W, "alive": p.Alive, "st": p.streak, "od": math.Ceil(math.Max(0, p.boostUntil-now)), "nk": p.nukes, "tm": p.team})
+			"has": has, "w": p.W, "alive": p.Alive, "st": p.streak, "od": math.Ceil(math.Max(0, p.boostUntil-now)), "nk": p.nukes, "tm": p.team,
+			"sl": r2(p.speedScale()), "ch": len(p.fx.chills), "po": now < p.fx.poisonTill, "cg": r2(p.charge(now)),
+			"rl": r2(math.Max(0, p.fx.reloadAt-now))})
 		msg := make([]byte, 0, len(shared)+len(me)+16)
 		msg = append(msg, `{"t":"s","me":`...)
 		msg = append(msg, me...)
@@ -1244,7 +1268,7 @@ func (s *Server) sendSnapshots(now float64) {
 
 // bestWeapon picks the strongest weapon p has ammo for.
 func bestWeapon(p *Player) int {
-	for _, w := range []int{WHavoc, WLance, WLongshot, WIon, WArc, WScatter, WBlaster} {
+	for _, w := range []int{WHavoc, WLance, WLongshot, WSMG, WIon, WLaser, WArc, WBow, WIce, WPaint, WScatter, WBazooka, WBlaster} {
 		if p.Has[w] && p.Ammo[w] > 0 {
 			return w
 		}
@@ -1262,8 +1286,17 @@ func (s *Server) fire(p *Player, now float64) {
 		if p.c != nil {
 			s.sendTo(p.c, map[string]any{"t": "wsel", "w": w})
 		}
+		if w == WLaser {
+			return // it has to charge first
+		}
 	}
 	w := &Weapons[p.W]
+	if w.Reload > 0 {
+		if now < p.fx.reloadAt {
+			return
+		}
+		p.fx.reloadAt = now + w.Reload
+	}
 	p.nextFire = now + w.Refire
 	p.shieldUntil = 0 // firing ends spawn protection
 	if !s.cfg.Rules.InfiniteAmmo && p.W != WKnife {
@@ -1277,13 +1310,17 @@ func (s *Server) fire(p *Player, now float64) {
 	}
 
 	switch p.W {
-	case WHavoc, WIon:
+	case WHavoc, WIon, WBow, WBazooka, WPaint, WIce:
 		s.nextProj++
 		start := eye.Add(dir.Mul(0.6)).Add(Vec{0, -0.2, 0})
 		if !s.level.Visible(eye, start) {
 			start = eye
 		}
-		s.projs = append(s.projs, &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now, ghost: p.lock})
+		q := &proj{id: s.nextProj, w: p.W, owner: p, pos: start, vel: dir.Mul(w.Speed), born: now, ghost: p.lock}
+		if p.W == WBow {
+			q.blast, q.blastD = arrowBlast(p.streak)
+		}
+		s.projs = append(s.projs, q)
 		s.broadcast(map[string]any{"t": "fx", "k": "shot", "w": p.W, "o": p.ID, "a": vecJSON(eye)})
 	case WGrenade:
 		s.nextProj++
@@ -1532,8 +1569,13 @@ func (s *Server) stepProjectiles(dt, now float64) {
 			}
 			continue
 		}
+		q.vel.Y -= Gravity * s.level.gravity() * Weapons[q.w].Drop * dt
 		step := q.vel.Mul(dt)
 		dist := step.Len()
+		if dist < 1e-9 { // the very top of a straight-up shot
+			keep = append(keep, q)
+			continue
+		}
 		dir := step.Mul(1 / dist)
 		t := s.level.Ray(q.pos, dir, dist)
 		if q.ghost {
@@ -1552,7 +1594,7 @@ func (s *Server) stepProjectiles(dt, now float64) {
 		}
 		if t < dist || now-q.born > 6 {
 			at := q.pos.Add(dir.Mul(math.Max(0, t-0.05)))
-			s.explode(q.owner, q.w, at, direct)
+			s.impact(q, at, dir, direct)
 			continue
 		}
 		q.pos = q.pos.Add(step)
@@ -1621,8 +1663,13 @@ func (s *Server) stepGrenade(q *proj, dt, now float64) bool {
 }
 
 func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
+	s.blast(owner, wi, at, direct, Weapons[wi].Splash, Weapons[wi].SplashD)
+}
+
+// blast is explode with its own splash radius and damage.
+func (s *Server) blast(owner *Player, wi int, at Vec, direct *Player, radius, splashD float64) {
 	w := &Weapons[wi]
-	s.broadcast(map[string]any{"t": "fx", "k": "boom", "w": wi, "a": vecJSON(at)})
+	s.broadcast(map[string]any{"t": "fx", "k": "boom", "w": wi, "a": vecJSON(at), "r": r2(radius)})
 	for _, p := range s.players {
 		if !p.Alive {
 			continue
@@ -1637,8 +1684,8 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 		var dmg float64
 		if p == direct {
 			dmg = w.Damage
-		} else if d < w.Splash && s.level.Visible(at, center) {
-			dmg = w.SplashD * (1 - d/w.Splash)
+		} else if d < radius && s.level.Visible(at, center) {
+			dmg = splashD * (1 - d/radius)
 		}
 		if dmg <= 0 {
 			continue
@@ -1647,7 +1694,7 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 		if push.Len() < 0.01 {
 			push = Vec{0, 1, 0}
 		}
-		knock := push.Norm().Mul(dmg * 0.16)
+		knock := push.Norm().Mul(math.Min(dmg*0.16, maxKnock))
 		if wi == WGrenade {
 			dmg *= s.cfg.Rules.GrenadeDamage
 		}
@@ -1658,19 +1705,28 @@ func (s *Server) explode(owner *Player, wi int, at Vec, direct *Player) {
 	}
 }
 
-// damage hurts p. Armor soaks two thirds of it.
-func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec) {
+// canHurt reports whether attacker (nil or p for p's own doing) can hurt p
+// right now.
+func (s *Server) canHurt(p, attacker *Player) bool {
 	if !p.Alive || s.matchOver {
-		return
+		return false
 	}
 	if attacker != nil && attacker != p && !s.foes(attacker, p) {
-		return // no friendly fire
+		return false // no friendly fire
 	}
 	if p.pauseProtected(s.now()) {
-		return // paused, or within 1 s of unpausing
+		return false // paused, or within 1 s of unpausing
 	}
 	if attacker != nil && attacker != p && s.now() < p.shieldUntil {
-		return // spawn protection
+		return false // spawn protection
+	}
+	return true
+}
+
+// damage hurts p. Armor soaks two thirds of it.
+func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec) {
+	if !s.canHurt(p, attacker) {
+		return
 	}
 	if weapon >= 0 {
 		dmg *= s.cfg.Rules.Damage
@@ -1730,6 +1786,9 @@ func (s *Server) kill(p, attacker *Player, weapon int) {
 	s.dropFlag(p)
 	s.scoreDirty = true
 	s.broadcast(map[string]any{"t": "kill", "k": killer, "v": p.ID, "w": weapon})
+	if killer >= 0 {
+		s.clearPaint() // any kill wipes all the paint
+	}
 }
 
 func (s *Server) stepItems(now float64) {

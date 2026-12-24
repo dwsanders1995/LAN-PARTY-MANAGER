@@ -104,6 +104,15 @@ func Dustworks() *Level {
 	}
 	it("ammo_blaster", 0, 0, -12)
 	it("ammo_blaster", 0, 0, 14)
+	it("smg", -7.25, 0, -19.25)
+	it("bow", -19.25, 0, 9.75)
+	it("bazooka", 8.75, 0, 19.75)
+	it("paint", 19.75, 0, 7.75)
+	it("ice", 19.75, 0, -11.25)
+	it("laser", -9.25, 0, 19.75)
+	it("ammo_smg", -8.25, 0, -10.25)
+	it("ammo_bow", 3.75, 0, -19.25)
+	it("ammo_ice", 4.75, 0, 9.75)
 
 	L.Lights = []Vec{{0, 11, 0}, {-14, 6, -14}, {14, 6, 14}, {14, 6, -14}, {-14, 6, 14}}
 	return L

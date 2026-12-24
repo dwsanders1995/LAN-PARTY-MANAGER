@@ -31,7 +31,8 @@ func (s *Server) displayHue(p *Player) float64 {
 
 // gunLadder is the weapon order in Gun Game: a kill moves the killer up one
 // rung, and a kill with the last one (the knife) wins.
-var gunLadder = []int{WBlaster, WScatter, WIon, WHavoc, WArc, WLance, WLongshot, WGrenade, WKnife}
+var gunLadder = []int{WBlaster, WSMG, WScatter, WIon, WBazooka, WHavoc, WArc, WPaint, WIce,
+	WLance, WLongshot, WLaser, WBow, WGrenade, WKnife}
 
 // Mode settings.
 const (

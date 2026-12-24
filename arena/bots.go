@@ -79,7 +79,8 @@ func itemValue(p *Player, kind string) float64 {
 	}
 	if w := weaponForItem(kind); w >= 0 {
 		if !p.Has[w] {
-			return [NumWeapons]float64{0, 30, 55, 40, 50, 45, 45}[w]
+			return [NumWeapons]float64{WScatter: 30, WHavoc: 55, WArc: 40, WLance: 50, WIon: 45, WLongshot: 45,
+				WSMG: 50, WBow: 40, WBazooka: 55, WPaint: 35, WIce: 35, WLaser: 45}[w]
 		}
 		if p.Ammo[w] < Weapons[w].Max/2 {
 			return 6
@@ -157,7 +158,8 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		best, bestD := 0, math.MaxFloat64
 		// only pick fights at a range the bot's weapons can win
 		sight := 50.0
-		if (p.Has[WLance] && p.Ammo[WLance] > 0) || (p.Has[WLongshot] && p.Ammo[WLongshot] > 0) {
+		if (p.Has[WLance] && p.Ammo[WLance] > 0) || (p.Has[WLongshot] && p.Ammo[WLongshot] > 0) ||
+			(p.Has[WLaser] && p.Ammo[WLaser] > 0) {
 			sight = 90
 		}
 		for _, q := range s.players {
@@ -288,9 +290,10 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 			// lead the target; aim low with rockets for splash
 			lead := dist / sp
 			y := 1.0
-			if w == WHavoc {
+			if w == WHavoc || w == WBazooka {
 				y = 0.3
 			}
+			y += 0.5 * Gravity * s.level.gravity() * Weapons[w].Drop * lead * lead
 			if w == WGrenade {
 				y = -2 + dist*0.12 // lob it
 			}
@@ -299,7 +302,7 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		d := aimAt.Sub(p.eye())
 		wantYaw := yawTo(d) + b.aimErrYaw
 		wantPit := math.Atan2(d.Y, math.Hypot(d.X, d.Z)) + b.aimErrPit
-		turn := (3 + 9*b.skill) * dt
+		turn := (3 + 9*b.skill) * dt * p.speedScale()
 		p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(wantYaw, p.Yaw)))
 		p.Pitch += math.Max(-turn, math.Min(turn, wantPit-p.Pitch))
 		b.aimErrYaw *= 1 - dt*(0.8+b.skill*2)
@@ -307,18 +310,25 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 		errAng := math.Abs(angleDiff(yawTo(d), p.Yaw)) + math.Abs(math.Atan2(d.Y, math.Hypot(d.X, d.Z))-p.Pitch)
 		reaction := 0.55 - 0.35*b.skill
 		tol := 0.06 + 0.6/math.Max(dist, 1)
-		if w == WHavoc || w == WScatter {
+		if w == WHavoc || w == WScatter || w == WBazooka || w == WPaint {
 			tol *= 2
 		}
 		maxD := Weapons[w].Range
 		if w == WBlaster {
 			maxD = 45 // too much spread to land hits further out
 		}
+		if w == WSMG {
+			maxD = 30
+		}
 		if now-b.seenSince > reaction && errAng < tol && dist < maxD {
 			p.Fire = !s.matchOver
 		}
+		if w == WLaser && p.fx.chargeAt > 0 && !s.matchOver {
+			// hold the charge until it's worth firing and lined up
+			p.Fire = !p.Fire || p.charge(now) < 0.3+0.4*b.skill
+		}
 	} else {
-		turn := 6 * dt
+		turn := 6 * dt * p.speedScale()
 		p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(moveYaw, p.Yaw)))
 		p.Pitch *= 1 - dt*3
 	}
@@ -345,6 +355,9 @@ func (s *Server) botThink(p *Player, dt, now float64) {
 
 // botWeapon picks a weapon for the distance to the target.
 func (s *Server) botWeapon(p *Player, t *Player) int {
+	if p.W == WLaser && p.fx.chargeAt > 0 {
+		return WLaser // don't throw away a charge
+	}
 	d := p.Pos.Dist(t.Pos)
 	score := func(w int) float64 {
 		if !p.Has[w] || p.Ammo[w] <= 0 {
@@ -378,6 +391,39 @@ func (s *Server) botWeapon(p *Player, t *Player) int {
 				return 75
 			}
 			return 30 - d
+		case WSMG:
+			if d < 22 {
+				return 66
+			}
+			return 30 - d/4
+		case WBow:
+			if d < 4 {
+				return 15
+			}
+			return 52 + math.Min(12, float64(p.streak)*3)
+		case WBazooka:
+			if d < 11 || s.now() < p.fx.reloadAt {
+				return -1 // too close to survive, or still reloading
+			}
+			return 74 - math.Abs(d-18)
+		case WPaint:
+			if d > 25 {
+				return 5
+			}
+			return 45
+		case WIce:
+			if d > 40 {
+				return 10
+			}
+			if len(t.fx.chills) < 3 {
+				return 64 // slow them down first
+			}
+			return 25
+		case WLaser:
+			if d < 15 {
+				return 20
+			}
+			return 42 + math.Min(d, 40)
 		case WKnife:
 			if d < 2.2 {
 				return 95
@@ -462,7 +508,7 @@ func (s *Server) zombieThink(p *Player, dt, now float64) {
 		}
 		if wish.Len() > 0 {
 			want := yawTo(wish)
-			turn := 8 * dt
+			turn := 8 * dt * p.speedScale()
 			p.Yaw += math.Max(-turn, math.Min(turn, angleDiff(want, p.Yaw)))
 		}
 		s.zombieBite(p, now)
@@ -489,8 +535,9 @@ func (s *Server) zombieThink(p *Player, dt, now float64) {
 	}
 	s.level.Walk(&p.Body, wish, jump, dt)
 	// a bit slower than a person running
-	if flat := math.Hypot(p.Vel.X, p.Vel.Z); flat > RunSpeed*0.8 && p.OnGround {
-		k := RunSpeed * 0.8 / flat
+	top := RunSpeed * 0.8 * p.speedScale()
+	if flat := math.Hypot(p.Vel.X, p.Vel.Z); flat > top && p.OnGround {
+		k := top / flat
 		p.Vel.X *= k
 		p.Vel.Z *= k
 	}

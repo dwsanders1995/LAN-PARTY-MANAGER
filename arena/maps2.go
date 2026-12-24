@@ -80,6 +80,15 @@ func Topside() *Level {
 	it("health", -6, 0, -3)
 	it("health", 16, 3, 9)
 	it("ammo_blaster", -12, 0, 0)
+	it("smg", -2.25, 0, 11.75)
+	it("bow", 11.75, 7.5, 1.75)
+	it("bazooka", 4.75, 3, 7.75)
+	it("paint", -2.25, 0, -9.25)
+	it("ice", -19.25, 0, 11.75)
+	it("laser", 8.75, 3, 4.75)
+	it("ammo_smg", -8.25, 0, 7.75)
+	it("ammo_bow", 4.75, 3, -4.25)
+	it("ammo_ice", -19.25, 0, 5.75)
 
 	L.Lights = []Vec{{-11, 6, 0}, {11, 10, 0}, {-11, 5, 10}, {8, 6, 8}}
 	return L
@@ -182,6 +191,15 @@ func Concourse() *Level {
 	it("ammo_scatter", 0, 0, 6)
 	it("ammo_blaster", -2, 0, -6)
 	it("ammo_blaster", 2, 0, 6)
+	it("smg", -8.25, 0, 13.75)
+	it("bow", -7.25, 0, -4.25)
+	it("bazooka", 21.75, 0, -3.25)
+	it("paint", 7.75, 0, -13.25)
+	it("ice", -21.25, 0, 2.75)
+	it("laser", -3.25, 4.5, 13.75)
+	it("ammo_smg", 6.75, 0, -6.25)
+	it("ammo_bow", -7.25, 0, 6.75)
+	it("ammo_ice", 15.75, 0, 3.75)
 
 	L.Lights = []Vec{{-12, 11, 0}, {12, 11, 0}, {0, 11, -10}, {0, 11, 10}, {16, 11.5, -11}}
 	return L

@@ -21,6 +21,7 @@ function saveSettings() { localStorage.setItem("overcharge", JSON.stringify(sett
 // ---------- game state ----------
 let level = null;
 let W = [];         // weapon table from the server
+let gunLadder = []; // Gun Game's weapon order from the server
 let P = null;       // physics constants from the server
 let fragLimit = 20;
 let timeOffset = null; // server time minus local time, seconds
@@ -33,6 +34,12 @@ let leaderId = 0;   // player leading the match (wears the crown), 0 for none
 let rules = null;   // the host's match settings
 let isHost = false;
 let ended = false;  // the host ended the game
+
+// weapon slots added in v2.10.7 (the server's table has them in this order)
+const SMG = 9, BOW = 10, BAZOOKA = 11, PAINT = 12, ICE = 13, LASER = 14;
+// the keys that pick each weapon, in slot order, and how the HUD shows them
+const WEAPON_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+  "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "KeyG"];
 
 const keys = new Set();
 let locked = false;
@@ -612,6 +619,25 @@ function glowMat(color, intensity = 1.2) {
   return new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: intensity, roughness: 0.4 });
 }
 
+// makeArrow is an arrow pointing along -Z, used on the bow and in flight.
+function makeArrow(color, z = 0) {
+  const g = new THREE.Group();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 6), new THREE.MeshStandardMaterial({ color: 0xc89a5a, roughness: 0.7 }));
+  shaft.rotation.x = Math.PI / 2;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.12, 6), glowMat("#ff8a3a", 1.8));
+  tip.rotation.x = -Math.PI / 2;
+  tip.position.z = -0.4;
+  g.add(shaft, tip);
+  for (const a of [0, Math.PI / 2]) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.008, 0.14), glowMat(color, 0.8));
+    f.position.z = 0.3;
+    f.rotation.z = a;
+    g.add(f);
+  }
+  g.position.z = z;
+  return g;
+}
+
 // makeGun builds a small weapon model; the same shapes are used for the
 // first-person view, pickups and other players' hands.
 function makeGun(idx) {
@@ -657,6 +683,58 @@ function makeGun(idx) {
       add(new THREE.BoxGeometry(0.06, 0.14, 0.18), body, 0, -0.04, 0.32);
       break;
     }
+    case SMG: // stubby body, long magazine
+      add(new THREE.BoxGeometry(0.11, 0.13, 0.4), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 8), body, 0, 0.02, -0.32, Math.PI / 2);
+      add(new THREE.BoxGeometry(0.055, 0.28, 0.08), body, 0, -0.19, -0.1, 0.15);
+      add(new THREE.BoxGeometry(0.115, 0.03, 0.3), glow, 0, 0.03, -0.02);
+      add(new THREE.BoxGeometry(0.07, 0.14, 0.07), body, 0, -0.12, 0.14);
+      add(new THREE.BoxGeometry(0.03, 0.03, 0.28), body, 0, 0.04, 0.32);
+      break;
+    case BOW: { // an upright bow with an arrow on the string
+      const wood = new THREE.MeshStandardMaterial({ color: 0x8a5528, roughness: 0.7 });
+      const limb = add(new THREE.TorusGeometry(0.42, 0.018, 6, 20, Math.PI * 0.8), wood, 0, 0, 0.12);
+      limb.rotation.set(0, Math.PI / 2, 0);
+      limb.geometry.rotateZ(Math.PI * 0.1);
+      add(new THREE.CylinderGeometry(0.005, 0.005, 0.8, 4), new THREE.MeshBasicMaterial({ color: 0xe8e4d8 }), 0, 0, -0.01);
+      g.add(makeArrow(color, -0.25));
+      g.scale.setScalar(0.65);
+      break;
+    }
+    case BAZOOKA: // a huge tube with a flared mouth and red bands
+      add(new THREE.CylinderGeometry(0.17, 0.17, 1.05, 16), body, 0, 0.04, -0.15, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.17, 0.24, 0.2, 16), body, 0, 0.04, -0.76, Math.PI / 2);
+      for (const z of [-0.6, -0.2, 0.3]) add(new THREE.TorusGeometry(0.18, 0.025, 6, 20), glow, 0, 0.04, z);
+      add(new THREE.BoxGeometry(0.09, 0.18, 0.1), body, 0, -0.2, 0);
+      add(new THREE.BoxGeometry(0.06, 0.1, 0.16), body, -0.19, 0.12, -0.2);
+      g.scale.setScalar(0.75);
+      break;
+    case PAINT: { // a hopper full of paint on top
+      add(new THREE.BoxGeometry(0.12, 0.13, 0.42), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.04, 0.04, 0.4, 10), body, 0, 0.02, -0.38, Math.PI / 2);
+      add(new THREE.SphereGeometry(0.12, 12, 10), glow, 0, 0.17, -0.02);
+      add(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10), glowMat(PAINT_COLORS[1], 1.4), 0, 0.02, -0.56, Math.PI / 2);
+      add(new THREE.BoxGeometry(0.08, 0.16, 0.08), body, 0, -0.13, 0.1);
+      break;
+    }
+    case ICE: { // a frosty tank with crystals round the muzzle
+      const frost = new THREE.MeshStandardMaterial({ color: 0xcfefff, emissive: 0x4fb8e8, emissiveIntensity: 0.5, roughness: 0.2 });
+      add(new THREE.BoxGeometry(0.15, 0.15, 0.45), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 12), glow, 0, 0.13, 0.02, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.05, 0.07, 0.3, 10), frost, 0, 0.01, -0.36, Math.PI / 2);
+      for (let i = 0; i < 5; i++) {
+        const c = add(new THREE.ConeGeometry(0.025, 0.16, 4), frost, Math.cos(i * 1.26) * 0.08, 0.01 + Math.sin(i * 1.26) * 0.08, -0.48, -Math.PI / 2);
+        c.rotation.z = Math.cos(i * 1.26) * -0.3;
+      }
+      break;
+    }
+    case LASER: // a slim rail with coils that light up toward the muzzle
+      add(new THREE.BoxGeometry(0.1, 0.13, 0.7), body, 0, 0, 0);
+      add(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 10), glow, 0, 0.03, -0.55, Math.PI / 2);
+      for (let i = 0; i < 4; i++) add(new THREE.TorusGeometry(0.065, 0.018, 6, 14), body, 0, 0.03, -0.38 - i * 0.15);
+      add(new THREE.BoxGeometry(0.03, 0.05, 0.4), glow, 0, 0.09, 0.05);
+      add(new THREE.BoxGeometry(0.08, 0.14, 0.2), body, 0, -0.05, 0.38);
+      break;
     case 5: // ion repeater: squat body with glowing rings round the barrel
       add(new THREE.BoxGeometry(0.18, 0.16, 0.5), body, 0, 0, 0);
       add(new THREE.CylinderGeometry(0.05, 0.06, 0.4, 10), body, 0, 0.02, -0.38, Math.PI / 2);
@@ -895,8 +973,7 @@ function beam(a, b, color, width, life, jagged = 0) {
   geo.rotateX(Math.PI / 2);
   const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   m.position.copy(A);
-  m.lookAt(B);
-  m.scale.z = -1;
+  m.lookAt(B); // a mesh's +Z faces what it looks at, the way the cylinder runs
   addEffect(m, life, (t) => { m.material.opacity = (1 - t) * (1 - t); if (width > 0.03) m.scale.x = m.scale.y = 1 + t * 2; });
   return m;
 }
@@ -917,22 +994,23 @@ function sparks(pos, color, count, speed, life = 0.5) {
   }
 }
 
-function explosion(pos) {
+// explosion draws a blast; size 1 is a Havoc rocket (3.6 units of splash).
+function explosion(pos, size = 1) {
   const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14),
     new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   ball.position.set(...pos);
-  addEffect(ball, 0.45, (t) => { ball.scale.setScalar(0.5 + t * 3.2); ball.material.opacity = 1 - t; ball.material.color.setHSL(0.08 - t * 0.06, 1, 0.6 - t * 0.3); });
+  addEffect(ball, 0.45 * Math.max(1, Math.sqrt(size)), (t) => { ball.scale.setScalar((0.5 + t * 3.2) * size); ball.material.opacity = 1 - t; ball.material.color.setHSL(0.08 - t * 0.06, 1, 0.6 - t * 0.3); });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 6, 32),
     new THREE.MeshBasicMaterial({ color: 0xffd080, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   ring.position.set(...pos);
   ring.rotation.x = Math.PI / 2;
-  addEffect(ring, 0.35, (t) => { ring.scale.setScalar(0.5 + t * 5); ring.material.opacity = 1 - t; });
-  sparks(pos, 0xffb050, 18, 12, 0.7);
-  flash(pos, 0xff9a40, 60, 0.4, 16);
+  addEffect(ring, 0.35, (t) => { ring.scale.setScalar((0.5 + t * 5) * size); ring.material.opacity = 1 - t; });
+  sparks(pos, 0xffb050, Math.round(18 * Math.min(2, Math.max(0.5, size))), 12 * Math.sqrt(size), 0.7);
+  flash(pos, 0xff9a40, 60 * size, 0.4, 16 * Math.max(1, size));
   const at = new THREE.Vector3(...pos);
   for (const L of locals) {
     const d = L.me.pos.distanceTo(at);
-    L.shake = Math.max(L.shake, Math.max(0, 0.6 - d * 0.05));
+    L.shake = Math.max(L.shake, Math.max(0, 0.6 * Math.min(1.5, Math.max(0.5, size)) - d * 0.05));
   }
 }
 
@@ -949,6 +1027,67 @@ function spawnFx(pos) {
 }
 
 
+// ---------- paint ----------
+// Paint Gun splats on the level. The server says where they are and wipes
+// them all on any kill.
+const PAINT_COLORS = ["#ff4fd8", "#9dff2e", "#2ee6ff", "#ffb02e", "#b06bff"];
+const paintMats = PAINT_COLORS.map((color) => new THREE.MeshBasicMaterial({
+  color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+}));
+const splats = new Map(); // id -> mesh
+function addSplat(s) {
+  if (splats.has(s.id) || !level) return;
+  const A = ["X", "Y", "Z"];
+  const n = s.n.findIndex((v) => Math.abs(v) > 0.5);
+  const [u, v] = [0, 1, 2].filter((i) => i !== n);
+  // keep the paint on the face it hit: clamp it to that box's edges
+  const face = level.boxes.find((b) => A.every((k, i) => i === n
+    ? Math.abs((s.n[n] > 0 ? b.max : b.min)[k] - s.a[n]) < 0.03
+    : s.a[i] >= b.min[k] - 0.02 && s.a[i] <= b.max[k] + 0.02));
+  const rnd = seeded(s.id * 7919 + 13);
+  const pts = [], idx = [];
+  const put = (du, dv) => {
+    const p = s.a.slice();
+    p[u] += du; p[v] += dv;
+    if (face) for (const i of [u, v]) p[i] = Math.max(face.min[A[i]], Math.min(face.max[A[i]], p[i]));
+    p[n] += s.n[n] * (0.012 + (s.id % 16) * 0.001);
+    pts.push(...p);
+    return pts.length / 3 - 1;
+  };
+  const blob = (cu, cv, r, steps, rough) => {
+    const c = put(cu, cv), first = c + 1;
+    for (let i = 0; i < steps; i++) {
+      const a = i / steps * Math.PI * 2, k = r * (1 - rough * rnd());
+      put(cu + Math.cos(a) * k, cv + Math.sin(a) * k);
+      idx.push(c, first + i, first + (i + 1) % steps);
+    }
+  };
+  blob(0, 0, s.r, 22, 0.4);
+  for (let i = 0; i < 5; i++) { // drops thrown off round the edge
+    const a = rnd() * Math.PI * 2, d = s.r * (0.8 + rnd() * 0.15);
+    blob(Math.cos(a) * d, Math.sin(a) * d, s.r * (0.06 + rnd() * 0.09), 8, 0.2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  geo.setIndex(idx);
+  const m = new THREE.Mesh(geo, paintMats[s.id % paintMats.length]);
+  scene.add(m);
+  splats.set(s.id, m);
+}
+function dropSplat(id) {
+  const m = splats.get(id);
+  if (!m) return;
+  scene.remove(m);
+  m.geometry.dispose();
+  splats.delete(id);
+}
+function wipePaint() { for (const id of [...splats.keys()]) dropSplat(id); }
+function onPaint(m) {
+  if (m.add) addSplat(m.add);
+  if (m.del) dropSplat(m.del);
+  if (m.wipe) { if (splats.size) sfx.play("wipe"); wipePaint(); }
+}
+
 // ---------- projectiles ----------
 const projMeshes = new Map();
 function projMesh(id, w) {
@@ -959,6 +1098,41 @@ function projMesh(id, w) {
     m.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ color: 0x4f6a3a, roughness: 0.7 })));
     m.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: 0xff4020 })));
     m.userData.grenade = true;
+    m.userData.lastTrail = 0;
+    scene.add(m);
+    projMeshes.set(id, m);
+    return m;
+  }
+  if (w === BOW) {
+    m.add(makeArrow(W[w].color));
+    m.userData.aim = true;
+    m.userData.trail = { color: 0xffd8a0, every: 0.03, life: 0.2, size: 0.7 };
+  } else if (w === BAZOOKA) {
+    const steel = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.5, metalness: 0.4 });
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.7, 12), steel);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.32, 12), glowMat(W[w].color, 1.6));
+    tube.rotation.x = nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -0.5;
+    const fire = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff7a2f, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
+    fire.position.z = 0.45;
+    m.add(tube, nose, fire);
+    m.userData.aim = true;
+    m.userData.trail = { color: 0xff8040, every: 0.015, life: 0.6, size: 2.2 };
+  } else if (w === PAINT) {
+    const c = PAINT_COLORS[id % PAINT_COLORS.length];
+    m.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: c })));
+    m.userData.trail = { color: c, every: 0.05, life: 0.2, size: 0.8 };
+  } else if (w === ICE) {
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.13), new THREE.MeshBasicMaterial({ color: 0xe8fbff }));
+    shard.scale.z = 2.4;
+    const cold = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0x5fc8ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.add(shard, cold);
+    m.userData.aim = true;
+    m.userData.trail = { color: 0x9fe8ff, every: 0.03, life: 0.3, size: 1 };
+  }
+  if (m.userData.trail) {
     m.userData.lastTrail = 0;
     scene.add(m);
     projMeshes.set(id, m);
@@ -1052,11 +1226,13 @@ function walk(b, wx, wz, jump, dt, run, pressed = false) {
   const ev = {};
   const wasGround = b.onGround;
   const fallSpeed = b.vel.y;
-  const speed = P.run * (run ? runScale() : 1);
+  const slow = b.slow || 1; // the Ice Gun
+  const speed = P.run * (run ? runScale() : 1) * slow;
   const fresh = pressed || (jump && !b.jumpHeld);
   b.jumpHeld = jump;
   if (b.onGround) {
     b.airJumps = 0;
+    b.padding = false;
     // held jumps (hold to hop); a tap that ended before this step jumps too
     if (jump || pressed) {
       b.vel.y = P.jump; b.onGround = false; ev.jump = true;
@@ -1077,6 +1253,11 @@ function walk(b, wx, wz, jump, dt, run, pressed = false) {
     }
     accelerate(b.vel, wx, wz, P.airCap, P.airAccel * speed / P.airCap, dt);
   }
+  // hopping doesn't dodge the slowness (launch pad flights are left alone)
+  if (slow < 1 && !b.onGround && !b.padding) {
+    const flat = Math.hypot(b.vel.x, b.vel.z);
+    if (flat > speed) { const k = Math.max(speed / flat, 1 - 4 * dt); b.vel.x *= k; b.vel.z *= k; }
+  }
   move(b, dt);
   if (b.onGround && !wasGround && fallSpeed < -6) ev.land = true;
   if (b.onGround) {
@@ -1085,6 +1266,7 @@ function walk(b, wx, wz, jump, dt, run, pressed = false) {
         const k = Math.sqrt(gravityScale()); // pads still land on target
         b.vel.set(p.vel.X * k, p.vel.Y * k, p.vel.Z * k);
         b.onGround = false;
+        b.padding = true;
         b.pos.y += 0.05;
         ev.pad = true;
       }
@@ -1178,6 +1360,7 @@ function onMessage(L, m) {
       L.name = m.name;
       W = m.weapons;
       P = m.phys;
+      gunLadder = m.ladder || [];
       fragLimit = m.fragLimit;
       isHost = locals.some((x) => x.host);
       $("host-box").hidden = !isHost;
@@ -1188,6 +1371,7 @@ function onMessage(L, m) {
       renderAssist();
       $("limit").textContent = fragLimit;
       if (!level || level.name !== m.level.name || level.size !== m.level.size) { level = m.level; buildLevel(); }
+      if (shared) { wipePaint(); for (const q of m.paint || []) addSplat(q); }
       renderVotes();
       if (shared || timeOffset === null) timeOffset = m.time - now();
       if (shared) snaps.length = 0;
@@ -1212,6 +1396,7 @@ function onMessage(L, m) {
     case "spawn":
       L.me.pos.set(...m.p); L.me.vel.set(0, 0, 0); L.me.onGround = true;
       L.me.yaw = m.yaw; L.me.pitch = 0; L.me.sn = m.sn; L.me.alive = true; L.me.w = 0;
+      L.me.slow = 1; L.me.padding = false; L.me.reload = 0; L.me.charge = 0;
       L.me.stepped = 0; L.viewOff = 0;
       h(L, "death").hidden = true;
       sfx.play("spawn");
@@ -1242,6 +1427,7 @@ function onMessage(L, m) {
     case "pick": onPickup(L, m.kind); break;
     case "kill": onKill(L, m, shared); break;
     case "fx": if (shared) onFx(m); break;
+    case "paint": if (shared) onPaint(m); break;
     case "score": if (shared) onScores(m); break;
     case "chat": if (shared) addChat(m.n, m.text); break;
     case "note": centerMsg(L, m.text, 3); break;
@@ -1257,7 +1443,7 @@ function onMessage(L, m) {
     case "rules": if (shared) { setRulesUI(m.rules); renderVotes(); } break;
     case "votes": if (shared) { votes = m.v; renderVotes(); } break;
     case "level":
-      if (shared) { level = m.level; buildLevel(); snaps.length = 0; itemState = ""; myVote = ""; renderVotes(); }
+      if (shared) { level = m.level; wipePaint(); buildLevel(); snaps.length = 0; itemState = ""; myVote = ""; renderVotes(); }
       break;
     case "match":
       if (!shared) break;
@@ -1289,6 +1475,9 @@ function onSnapshot(L, m, shared) {
   const s = m.me, me = L.me;
   me.hp = s.hp; me.ar = s.ar; me.am = s.am; me.has = s.has;
   const od = s.od || 0, st = s.st || 0;
+  if ((s.ch || 0) > (me.chills || 0)) sfx.play("freeze");
+  me.slow = s.sl || 1; me.chills = s.ch || 0; me.poisoned = !!s.po;
+  me.charge = s.cg || 0; me.reload = s.rl || 0; me.streak = s.st || 0;
   L.nukes = s.nk || 0;
   L.team = s.tm || 0;
   h(L, "streak").textContent = L.nukes > 0 ? `DRONE NUKE READY: press ${L.dev === "pad" ? "D-pad up" : "N"}` : od > 0 ? `OVERDRIVE ${od}s` : st >= 2 && !(rules && rules.streaksOff) ? `Streak ${st}` : "";
@@ -1301,6 +1490,15 @@ function onSnapshot(L, m, shared) {
 function onFx(m) {
   if (m.k === "boom") {
     if (m.w === 5) { sparks(m.a, "#8fa8ff", 8, 4, 0.3); flash(m.a, "#6b8cff", 8, 0.12, 5); sfx.play("pop", m.a, 0.8); return; }
+    if (m.w === PAINT) { sparks(m.a, PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)], 7, 4, 0.35); sfx.play("paintsplat", m.a, 0.8); return; }
+    if (m.w === ICE) { sparks(m.a, "#c8f4ff", 10, 5, 0.4); flash(m.a, "#7fd8ff", 10, 0.15, 6); sfx.play("shatter", m.a, 0.8); return; }
+    if (m.w === BOW) { explosion(m.a, m.r / 3.6); sfx.play(m.r > 3 ? "boom" : "pop", m.a, Math.min(1.8, 0.6 + m.r * 0.15)); return; }
+    if (m.w === BAZOOKA) { // a big fireball with smaller blasts round it
+      explosion(m.a, m.r / 3.6);
+      for (let i = 0; i < 4; i++) explosion([m.a[0] + Math.cos(i * 1.6) * m.r * 0.5, m.a[1] + 0.6 + (i % 2), m.a[2] + Math.sin(i * 1.6) * m.r * 0.5], 0.9);
+      sfx.play("bigboom", m.a, 2);
+      return;
+    }
     if (m.w === 100) { // orbital strike: a beam from the sky, then a big blast
       beam([m.a[0], m.a[1] + 60, m.a[2]], m.a, "#ffd8a0", 0.5, 0.5);
       for (let i = 0; i < 3; i++) explosion([m.a[0] + (i - 1) * 1.2, m.a[1] + 0.5, m.a[2] + (i % 2) * 1.2]);
@@ -1336,10 +1534,14 @@ function onFx(m) {
     const a = avatars.get(m.o);
     if (a && a.gun) { const v = new THREE.Vector3(0, 0, -0.5); a.gun.localToWorld(v); from = [v.x, v.y, v.z]; }
   }
-  if (!L) sfx.play(W[m.w].key, m.a);
+  if (m.w === LASER) { laserShot(L, from, m.b[0], m.c || 0); return; }
+  if (!L) playShot(m.o, W[m.w].key, m.a);
   const color = W[m.w].color;
   if (m.w === 0) {
     for (const b of m.b) { beam(from, b, color, 0.012, 0.08); sparks(b, color, 3, 3, 0.25); }
+  } else if (m.w === SMG) { // 30 a second, so keep each one cheap
+    beam(from, m.b[0], color, 0, 0.06);
+    sparks(m.b[0], color, 1, 3, 0.2);
   } else if (m.w === 1) {
     for (const b of m.b) { beam(from, b, color, 0, 0.12); }
     sparks(m.b[0], color, 4, 3, 0.25);
@@ -1361,6 +1563,38 @@ function onFx(m) {
     flash(b, color, 25, 0.3, 8);
   }
   if (!L) flash(from, color, 12, 0.08, 6);
+}
+
+// playShot plays a gun's sound; the Sub-machine Gun fires faster than its
+// sound can be told apart, so each shooter's is held to 15 a second.
+const smgSoundAt = new Map();
+function playShot(id, key, pos = null) {
+  if (key === "smg") {
+    if (now() < (smgSoundAt.get(id) || 0)) return;
+    smgSoundAt.set(id, now() + 0.06);
+  }
+  sfx.play(key, pos);
+}
+
+// laserShot draws a Laser Rifle beam: a thread for a tap, a thick column
+// for a full charge. c is the charge, 0-1.
+function laserShot(L, from, to, c) {
+  const color = W[LASER].color;
+  const k = L ? 0.3 : 1; // the shooter looks right down their own beam
+  beam(from, to, color, (0.02 + 0.13 * c) * k, 0.3 + 0.7 * c);
+  beam(from, to, "#ffffff", (0.008 + 0.05 * c) * k, 0.2 + 0.3 * c);
+  if (c > 0.5) beam(from, to, color, 0, 0.8, 0.5 * c);
+  sparks(to, color, Math.round(4 + 20 * c), 4 + 8 * c, 0.5);
+  flash(to, color, 10 + 60 * c, 0.3, 6 + 10 * c);
+  if (!L) flash(from, color, 12 + 20 * c, 0.1, 6);
+  sfx.play("laser", L ? null : from, 0.7 + 0.8 * c, c);
+  if (!L) return;
+  L.recoil = Math.min(1, 0.2 + c);
+  L.shake = Math.max(L.shake, 0.4 * c);
+  L.muzzle.material.color.set(color);
+  L.muzzle.visible = true;
+  L.muzzleUntil = now() + 0.05;
+  if (L.dev !== "kbm") rumble(L, 0.2 + 0.8 * c, 80 + 200 * c);
 }
 
 const streakNames = { supply: "Supply Drop", overdrive: "Overdrive", strike: "Orbital Strike", nuke: "Drone Nuke" };
@@ -1572,7 +1806,7 @@ function modeSub(m) {
 function modeLine(m, mine) {
   switch (m.mode) {
     case "gungame": {
-      const ladder = [0, 1, 5, 2, 3, 4, 6, 8, 7];
+      const ladder = gunLadder;
       const w = W[ladder[Math.min(mine.f, ladder.length - 1)]];
       return `Weapon ${Math.min(mine.f + 1, ladder.length)}/${ladder.length}: ${w ? w.name : ""}`;
     }
@@ -1678,12 +1912,13 @@ function showEnded(msg) {
 $("ended-close").addEventListener("click", () => window.close());
 
 // ---------- HUD ----------
+const WEAPON_SHORT = { smg: "SMG", bow: "Bow", paint: "Paint", ice: "Ice", laser: "Laser" };
 function buildWeaponBar(L) {
   const items = W.map((w, i) => {
     const li = document.createElement("li");
     li.style.color = w.color;
-    const k = document.createElement("i"); k.textContent = i + 1;
-    const n = document.createElement("span"); n.textContent = w.name.split(" ").pop();
+    const k = document.createElement("i"); k.textContent = WEAPON_KEYS[i] ? WEAPON_KEYS[i].slice(-1) : "";
+    const n = document.createElement("span"); n.textContent = WEAPON_SHORT[w.key] || w.name.split(" ").pop();
     li.append(k, n);
     return li;
   });
@@ -1696,7 +1931,7 @@ function updateHud(L) {
   h(L, "ar").textContent = me.ar;
   const w = W[me.w];
   if (w) {
-    h(L, "wname").textContent = w.name;
+    h(L, "wname").textContent = me.w === BOW && me.streak > 0 ? `${w.name} \u00b7 blast +${me.streak}` : w.name;
     h(L, "ammo").textContent = rules && rules.infiniteAmmo ? "\u221E" : me.am[me.w];
     h(L, "ammo").style.color = w.color;
   }
@@ -1705,6 +1940,24 @@ function updateHud(L) {
     li.classList.toggle("cur", i === me.w);
   });
   h(L, "vignette").style.opacity = Math.min(1, L.hurtFlash + (me.alive && me.hp <= 25 ? 0.25 + 0.1 * Math.sin(now() * 6) : 0));
+  // a bar under the crosshair: Laser Rifle charge, or the Bazooka reloading
+  const charging = me.alive && me.w === LASER && me.charge > 0;
+  const loading = me.alive && me.w === BAZOOKA && me.reload > 0;
+  const meter = h(L, "meter");
+  meter.hidden = !charging && !loading;
+  if (!meter.hidden) {
+    const k = charging ? me.charge : 1 - me.reload / w.reload;
+    meter.firstElementChild.style.width = Math.round(Math.max(0, Math.min(1, k)) * 100) + "%";
+    meter.style.color = w.color;
+    meter.classList.toggle("full", charging && k >= 1);
+    meter.lastElementChild.textContent = loading ? "Reloading" : k >= 1 ? "Full power: let go!" : "Charging";
+  }
+  const st = [];
+  if (me.alive && me.chills > 0) st.push(`FROZEN x${me.chills} \u00b7 ${Math.round(me.slow * 100)}% speed`);
+  if (me.alive && me.poisoned) st.push("POISONED");
+  h(L, "status").textContent = st.join("   ");
+  h(L, "status").classList.toggle("poison", !!me.poisoned);
+  h(L, "frost").style.opacity = me.alive && me.chills ? Math.min(0.85, 0.25 + me.chills * 0.08) : 0;
   h(L, "idle").hidden = !(L.kbmIdle && L.connected && !menuOpen && !ended);
   L.hud.hidden = !L.connected && !ended && !anyConnected();
 }
@@ -1777,7 +2030,7 @@ document.addEventListener("mouseup", (e) => {
 });
 document.addEventListener("mousemove", (e) => {
   if (!locked || !kbmLocal) return;
-  const k = settings.sens * 0.0011 * zoomScale(kbmLocal);
+  const k = settings.sens * 0.0011 * zoomScale(kbmLocal) * (kbmLocal.me.slow || 1);
   const me = kbmLocal.me;
   me.yaw -= e.movementX * k;
   me.pitch -= e.movementY * k * (settings.invert ? -1 : 1);
@@ -1816,7 +2069,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (!locked || !kbmLocal) return;
   if (e.code === "KeyT" || e.code === "Enter") { e.preventDefault(); openChat(); return; }
-  if (/^Digit[1-9]$/.test(e.code)) selectWeapon(kbmLocal, +e.code.slice(5) - 1);
+  if (WEAPON_KEYS.includes(e.code)) selectWeapon(kbmLocal, WEAPON_KEYS.indexOf(e.code));
   if (e.code === "KeyN" && kbmLocal.nukes > 0) send(kbmLocal, { t: "nuke" });
   if (e.code === "Space") e.preventDefault();
   // remember the press itself: a tap that is down and up again before the
@@ -1932,7 +2185,7 @@ function readPad(L, pads, dt) {
   const lx = deadzone(p.axes[0] || 0), ly = deadzone(p.axes[1] || 0);
   const rx = deadzone(p.axes[2] || 0, 0.12), ry = deadzone(p.axes[3] || 0, 0.12);
   // look: a curve gives fine aim near the center and fast turns at the edge
-  const rate = 3.4 * settings.padSens * zoomScale(L) * applyAssist(L, lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0, dt);
+  const rate = 3.4 * settings.padSens * zoomScale(L) * (me.slow || 1) * applyAssist(L, lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0, dt);
   me.yaw -= Math.sign(rx) * rx * rx * rate * dt;
   me.pitch -= Math.sign(ry) * ry * ry * rate * 0.7 * dt * (settings.padInvert ? -1 : 1);
   me.pitch = Math.max(-1.55, Math.min(1.55, me.pitch));
@@ -2359,7 +2612,7 @@ function setBotsSelect(n) {
 $("bots").addEventListener("change", () => sendHost({ t: "bots", n: +$("bots").value }));
 
 // host match settings: weapons, respawn and health for everyone
-const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot", "grenade"];
+const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot", "grenade", "smg", "bow", "bazooka", "paint", "ice", "laser"];
 function setRulesUI(r) {
   rules = r;
   $("r-map").value = r.map || "starfall";
@@ -2549,9 +2802,14 @@ function interpPlayers(rt) {
     av.alive = alive;
     av.group.visible = alive;
     av.crown.visible = alive && pb.i === leaderId;
-    av.aura.visible = alive && (!!pb.o || !!pb.s || !!pb.pz);
+    av.aura.visible = alive && (!!pb.o || !!pb.s || !!pb.pz || !!pb.c || !!pb.v);
     setHealthBar(av, alive && !L ? pb.h : -1);
-    if (av.aura.visible) av.aura.material.color.setHex(pb.o ? 0xff3a2a : 0x5fd8ff); // red Overdrive, blue spawn/pause protection
+    if (av.aura.visible) {
+      // red Overdrive, blue spawn/pause protection, green poison, white-blue ice
+      const guard = pb.s || pb.pz;
+      av.aura.material.color.setHex(pb.o ? 0xff3a2a : guard ? 0x5fd8ff : pb.v ? 0x6bff2e : 0xb8ecff);
+      av.aura.material.opacity = pb.o || guard || pb.v ? 0.22 : Math.min(0.5, 0.15 + 0.05 * pb.c);
+    }
     if (!alive) { if (av.beam) av.beam.visible = false; continue; }
     if (L) {
       // players on this PC are drawn where they really are, without delay
@@ -2577,6 +2835,7 @@ function interpPlayers(rt) {
       av.gunIdx = w;
     }
     av.firing = !L && pb.f && pb.w === 3;
+    av.charge = !L && pb.w === LASER ? pb.g || 0 : 0;
   }
   for (const id of [...avatars.keys()]) if (!present.has(id)) removeAvatar(id);
 }
@@ -2592,6 +2851,11 @@ function animateAvatars(dt, t) {
     av.legs[0].rotation.x = Math.sin(av.walk) * swing;
     av.legs[1].rotation.x = -Math.sin(av.walk) * swing;
     if (av.crown.visible) av.crown.rotation.y = t * 1.2;
+    if (av.charge > 0 && av.gun) { // a growing glow warns that a big shot is coming
+      const o = av.gun.localToWorld(new THREE.Vector3(0, 0.03, -0.95));
+      chargeGlow([o.x, o.y, o.z], av.charge);
+      if (t > (av.chargeSound || 0)) { sfx.play("charge", [p.x, p.y, p.z], 0.8, av.charge); av.chargeSound = t + 0.2; }
+    }
     if (av.firing) {
       const o = new THREE.Vector3(0, 0, -0.45);
       av.gun.localToWorld(o);
@@ -2604,12 +2868,30 @@ function animateAvatars(dt, t) {
   }
 }
 
+// chargeGlow draws one frame of the ball of light at a charging muzzle.
+function chargeGlow(pos, c) {
+  const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: c >= 1 ? 0xffffff : W[LASER].color, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+  m.position.set(...pos);
+  m.scale.setScalar(0.5 + c * 2.5 + Math.random() * 0.4);
+  addEffect(m, 0.05);
+}
+
 function localFire(L, t) {
   const w = W[L.me.w], me = L.me;
   const firing = L.firing || L.padFire;
+  if (me.w === LASER) { // the server charges it and fires on release
+    if (firing && me.charge > 0 && me.alive) {
+      const o = muzzleWorld(L);
+      L.recoil = Math.max(L.recoil, me.charge * 0.25 * Math.random());
+      chargeGlow([o.x, o.y, o.z], me.charge * 0.5);
+      if (t > (L.chargeSoundAt || 0)) { sfx.play("charge", null, 0.7, me.charge); L.chargeSoundAt = t + 0.2; }
+    }
+    return;
+  }
+  if (me.w === BAZOOKA && me.reload > 0) return;
   if (!w || !firing || !me.alive || t < me.nextFire || me.am[me.w] <= 0 || scores.over) return;
   me.nextFire = t + w.refire;
-  L.recoil = Math.min(1, L.recoil + (me.w === 4 || me.w === 6 ? 1 : me.w === 1 || me.w === 2 ? 0.7 : me.w === 3 ? 0.08 : 0.25));
+  L.recoil = Math.min(1, L.recoil + (me.w === 4 || me.w === 6 || me.w === BAZOOKA ? 1 : me.w === SMG ? 0.1 : me.w === 1 || me.w === 2 ? 0.7 : me.w === 3 ? 0.08 : 0.25));
   L.muzzle.material.color.set(w.color);
   L.muzzle.visible = true;
   L.muzzleUntil = t + 0.05;
@@ -2621,8 +2903,8 @@ function localFire(L, t) {
     beam([o.x, o.y, o.z], [end.x, end.y, end.z], w.color, 0, 0.06, 0.45);
     if (t > arcSoundAt) { sfx.play("arc"); arcSoundAt = t + 0.1; }
   } else {
-    sfx.play(w.key);
-    if (L.dev !== "kbm") rumble(L, me.w === 4 || me.w === 2 ? 0.7 : 0.25, me.w === 4 ? 160 : 60);
+    playShot(L.id, w.key);
+    if (L.dev !== "kbm") rumble(L, me.w === BAZOOKA ? 1 : me.w === 4 || me.w === 2 ? 0.7 : 0.25, me.w === 4 ? 160 : 60);
   }
 }
 
@@ -2724,7 +3006,16 @@ function frame() {
         live.add(pr.i);
         const m = projMesh(pr.i, pr.w);
         m.position.set(pr.p[0] + pr.v[0] * ahead, pr.p[1] + pr.v[1] * ahead, pr.p[2] + pr.v[2] * ahead);
-        if (m.userData.ion) {
+        if (m.userData.aim) m.lookAt(m.position.x - pr.v[0], m.position.y - pr.v[1], m.position.z - pr.v[2]);
+        const tr = m.userData.trail;
+        if (tr) {
+          if (t - m.userData.lastTrail > tr.every) {
+            m.userData.lastTrail = t;
+            const puff = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: tr.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+            puff.position.copy(m.position);
+            addEffect(puff, tr.life, (tt) => { puff.scale.setScalar(tr.size * (1 + tt)); puff.material.opacity = (1 - tt) * 0.6; });
+          }
+        } else if (m.userData.ion) {
           if (t - m.userData.lastTrail > 0.03) {
             m.userData.lastTrail = t;
             const puff = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0x6b8cff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -2807,7 +3098,7 @@ fetch("level.json").then((r) => r.json()).then((d) => {
   buildLevel();
 }).catch(() => {});
 // handles for automated tests
-window.__overcharge = { locals, me: locals[0].me, camera: locals[0].camera, avatars, fire: (on) => { locals[0].firing = on; } };
+window.__overcharge = { locals, me: locals[0].me, camera: locals[0].camera, avatars, splats, fire: (on) => { locals[0].firing = on; } };
 renderPadStatus();
 frame();
 openMenu(true);

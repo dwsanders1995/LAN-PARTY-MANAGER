@@ -6,6 +6,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #huds { position: absolute; inset: 0; }
+#huds > .phud { container-type: size; }
 .phud { --k: 1; position: absolute; overflow: hidden; pointer-events: none; }
 .phud.small { --k: .62; }
 body.split .phud { box-shadow: inset 0 0 0 1px rgba(0,0,0,.9), inset 0 0 0 2px rgba(120,220,255,.18); }
@@ -16,6 +17,15 @@ body.split .phud { box-shadow: inset 0 0 0 1px rgba(0,0,0,.9), inset 0 0 0 2px r
   border: 2px solid transparent; border-left-color: #fff; border-right-color: #fff; transition: opacity .15s; }
 .hitmarker.on { opacity: 1; transition: none; }
 .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(255,20,30,.75) 100%); opacity: 0; }
+.frost { position: absolute; inset: 0; opacity: 0; transition: opacity .2s; background: radial-gradient(ellipse at center, transparent 50%, rgba(170,230,255,.75) 100%); }
+.status { position: absolute; top: calc(50% + 70px * var(--k)); width: 100%; text-align: center; font-weight: 800; letter-spacing: .06em; white-space: pre;
+  font-size: calc(15px * var(--k) + 2px); color: #b8ecff; text-shadow: 0 1px 4px #000; }
+.status.poison { color: #a6ff5c; }
+.meter { position: absolute; left: 50%; top: calc(50% + 34px * var(--k)); width: calc(150px * var(--k)); height: 7px; transform: translateX(-50%);
+  background: rgba(5,10,20,.65); border: 1px solid rgba(255,255,255,.35); border-radius: 4px; }
+.meter i { display: block; height: 100%; width: 0; background: currentColor; border-radius: 3px; }
+.meter span { display: block; margin-top: 3px; text-align: center; font-size: calc(11px * var(--k) + 1px); font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000; }
+.meter.full { box-shadow: 0 0 12px currentColor; }
 .pname { position: absolute; left: 12px; top: 10px; font-weight: 800; font-size: calc(18px * var(--k) + 4px); color: #9ff3ff; text-shadow: 0 2px 4px #000; }
 .pname:empty { display: none; }
 .standing { position: absolute; top: 58px; width: 100%; text-align: center; font-size: calc(15px * var(--k) + 2px); color: #cfe; text-shadow: 0 1px 3px #000; }
@@ -62,13 +72,18 @@ body.split #feed li { font-size: 12px; }
 .lb .dot { flex: none; width: .6em; height: .6em; border-radius: 50%; }
 .lb .who { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lb .pts { font-variant-numeric: tabular-nums; font-weight: 700; }
-.weapons { position: absolute; bottom: calc(20px * var(--k)); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.weapons li { width: calc(62px * var(--k)); padding: 3px 4px; border-radius: 4px; background: rgba(5,10,20,.5); border: 1px solid rgba(255,255,255,.1);
+.weapons { position: absolute; bottom: calc(20px * var(--k)); left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(8, calc(var(--slot) * var(--k))); gap: calc(5px * var(--k)); margin: 0; padding: 0; list-style: none; --slot: 62px; }
+/* two rows of slots; they shrink before they reach the numbers either side */
+@container (max-width: 1120px) { .phud:not(.small) .weapons { --slot: 46px; } .phud:not(.small) .weapons li span { display: none; } }
+@container (max-width: 920px) { .phud:not(.small) .weapons { --slot: 24px; gap: 3px; left: 56%; } }
+@container (max-width: 640px) { .phud.small .weapons { --slot: 44px; } }
+.weapons li { padding: calc(2px * var(--k)) 2px; border-radius: 4px; background: rgba(5,10,20,.5); border: 1px solid rgba(255,255,255,.1);
   font-size: calc(11px * var(--k)); text-align: center; opacity: .35; }
 .phud.small .weapons li span { display: none; }
 .weapons li.has { opacity: .85; }
 .weapons li.cur { opacity: 1; border-color: currentColor; box-shadow: 0 0 8px currentColor; }
-.weapons li i { display: block; font-style: normal; font-size: calc(15px * var(--k)); font-weight: 700; }
+.weapons li span { display: block; overflow: hidden; white-space: nowrap; line-height: 1.2; }
+.weapons li i { display: block; line-height: 1.2; font-style: normal; font-size: calc(15px * var(--k)); font-weight: 700; }
 
 #chatlog { position: absolute; left: 20px; bottom: 90px; margin: 0; padding: 0; list-style: none; max-width: 40%; font-size: 14px; z-index: 2; }
 body.split #chatlog { bottom: auto; top: calc(50% + 22px); left: 50%; transform: translateX(-50%); text-align: center; max-width: 46%; font-size: 12px; }
