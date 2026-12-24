@@ -51,8 +51,8 @@ top center of the window. Panels can be resized and minimized; press
 
 OVERCHARGE
 ----------
-Five arenas: Starfall, Foundry, Dustworks, Topside and Concourse. Every
-match starts with a 20-second arena vote (also in the break after a match);
+Seven arenas: Starfall, Foundry, Dustworks, Topside, Concourse,
+Backrooms and Test Chamber. Every match starts with a 20-second arena vote (also in the break after a match);
 the host can start right away or pick the arena in the Esc menu.
 Map size (host picks under Overcharge in the lobby, or in the Esc menu):
 Small is one arena, Medium joins 4 copies, Large joins 8.

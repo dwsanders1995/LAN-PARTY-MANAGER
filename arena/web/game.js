@@ -248,6 +248,52 @@ const tex = {
   desert: texSet({ floor: "#a8865a", wall: "#8a5a3a", metal: "#7a5a44", hull: "#6a4a34", light: "rgba(255,230,190,.2)", dark: "rgba(40,20,5,.5)", accent: "rgba(200,90,30,.55)", hazard: "#d8a030" }, 300),
   rooftop: texSet({ floor: "#5a5a5c", wall: "#6a6660", metal: "#56585e", hull: "#3a3c44", light: "rgba(255,255,255,.14)", dark: "rgba(0,0,0,.55)", accent: "rgba(255,170,60,.45)", hazard: "#e0b030" }, 400),
   terminal: texSet({ floor: "#b8b4aa", wall: "#9aa4ae", metal: "#6a7480", hull: "#4a525c", light: "rgba(255,255,255,.3)", dark: "rgba(0,0,0,.25)", accent: "rgba(60,140,220,.6)", hazard: "#e8c040" }, 500),
+  // Backrooms: damp beige carpet, mono-yellow wallpaper with its faint
+  // pattern, and sickly olive-brown trim
+  backrooms: {
+    ...texSet({ floor: "#9a8654", wall: "#b8a45c", metal: "#7d7448", hull: "#5e5230", light: "rgba(255,240,190,.14)", dark: "rgba(60,45,10,.4)", accent: "rgba(120,95,30,.5)", hazard: "#a89050" }, 700),
+    floor: canvasTex(128, (g, s) => {
+      grime(g, s, "#9a8654", 701, 1.1);
+      const rnd = seeded(702);
+      for (let i = 0; i < 900; i++) { // carpet pile
+        g.fillStyle = rnd() < 0.5 ? "rgba(60,45,15,.25)" : "rgba(230,210,150,.18)";
+        g.fillRect(Math.floor(rnd() * s), Math.floor(rnd() * s), 1, 1);
+      }
+      for (const [x, y, r] of [[30, 40, 22], [95, 100, 18]]) { // damp stains
+        const gr = g.createRadialGradient(x, y, 2, x, y, r);
+        gr.addColorStop(0, "rgba(70,55,20,.45)"); gr.addColorStop(1, "rgba(70,55,20,0)");
+        g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    }),
+    wall: canvasTex(128, (g, s) => {
+      grime(g, s, "#c2ad62", 703, 0.7);
+      for (let y = 0; y < s; y += 16) for (let x = (y / 16) % 2 ? 8 : 0; x < s; x += 16) { // wallpaper motif
+        g.fillStyle = "rgba(120,95,35,.35)";
+        g.fillRect(x + 6, y + 3, 4, 10); g.fillRect(x + 3, y + 6, 10, 4);
+        g.fillStyle = "rgba(255,240,180,.25)"; g.fillRect(x + 7, y + 7, 2, 2);
+      }
+      g.fillStyle = "rgba(90,70,25,.35)"; g.fillRect(0, s - 6, s, 6); // scuffed bottom
+    }),
+  },
+  // Test Chamber: clean white panels with grey seams, dark grey deck plates
+  aperture: {
+    ...texSet({ floor: "#d8dade", wall: "#e4e6e8", metal: "#4a4e55", hull: "#3a3e45", light: "rgba(255,255,255,.5)", dark: "rgba(0,0,0,.18)", accent: "rgba(40,150,255,.6)", hazard: "#f08a20" }, 800),
+    floor: canvasTex(128, (g, s) => {
+      grime(g, s, "#d6d8dc", 801, 0.35);
+      for (let y = 0; y < s; y += 32) for (let x = 0; x < s; x += 32) panel(g, x, y, 32, 32, "rgba(255,255,255,.7)", "rgba(90,95,105,.45)");
+    }),
+    wall: canvasTex(128, (g, s) => {
+      grime(g, s, "#e6e8ea", 802, 0.25);
+      for (let y = 0; y < s; y += 64) for (let x = 0; x < s; x += 64) {
+        panel(g, x, y, 64, 64, "rgba(255,255,255,.9)", "rgba(110,115,125,.5)");
+        g.fillStyle = "rgba(120,125,135,.35)"; g.fillRect(x + 28, y + 28, 8, 8);
+      }
+    }),
+    metal: canvasTex(128, (g, s) => {
+      grime(g, s, "#4a4e55", 803, 0.6);
+      for (let y = 0; y < s; y += 16) for (let x = 0; x < s; x += 16) panel(g, x, y, 16, 16, "rgba(255,255,255,.16)", "rgba(0,0,0,.45)");
+    }),
+  },
 };
 // extra surfaces some arenas use, drawn the same way for every theme
 const extraTex = {
@@ -271,6 +317,19 @@ const extraTex = {
     g.fillStyle = "#fffbe8"; g.fillRect(16, 28, 32, 8);
   }),
   seat: canvasTex(32, (g, s) => { grime(g, s, "#2a4a8a", 605, 0.8); g.fillStyle = "rgba(0,0,0,.3)"; for (let x = 0; x < s; x += 8) g.fillRect(x, 0, 1, s); }),
+  // Backrooms drop ceiling: yellowed tiles with a bright fluorescent panel
+  dropCeiling: canvasTex(64, (g, s) => {
+    grime(g, s, "#cfc28a", 606, 0.6);
+    g.fillStyle = "rgba(80,65,20,.45)"; g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
+    g.fillStyle = "#fffde0"; g.fillRect(8, 22, 48, 20);
+    g.fillStyle = "#ffffff"; g.fillRect(10, 25, 44, 14);
+  }),
+  // Test Chamber ceiling: white panels with a light strip
+  labCeiling: canvasTex(64, (g, s) => {
+    grime(g, s, "#e2e4e7", 607, 0.2);
+    g.fillStyle = "rgba(120,125,135,.4)"; g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
+    g.fillStyle = "#ffffff"; g.fillRect(6, 28, 52, 8);
+  }),
 };
 const mats = {
   floor: new THREE.MeshStandardMaterial({ map: tex.foundry.floor, roughness: 0.9, metalness: 0.15 }),
@@ -286,7 +345,24 @@ const mats = {
   ceiling: new THREE.MeshStandardMaterial({ map: extraTex.ceiling, roughness: 0.9, emissive: 0xffffff, emissiveMap: extraTex.ceiling, emissiveIntensity: 0.25 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.35 }),
   seat: new THREE.MeshStandardMaterial({ map: extraTex.seat, roughness: 0.6 }),
+  blue: new THREE.MeshStandardMaterial({ color: 0x021a33, emissive: 0x1e90ff, emissiveIntensity: 1.6 }),
+  orange: new THREE.MeshStandardMaterial({ color: 0x331603, emissive: 0xff8a1e, emissiveIntensity: 1.6 }),
 };
+// ceilings and crates drawn differently on some themes
+const themeCeiling = { backrooms: extraTex.dropCeiling, aperture: extraTex.labCeiling };
+const defaultCeiling = extraTex.ceiling;
+const themeCrate = {
+  backrooms: canvasTex(64, (g, s) => { // beige office desks and cabinets
+    grime(g, s, "#a08a5a", 608, 0.8);
+    g.fillStyle = "rgba(60,45,15,.4)"; g.fillRect(0, 10, s, 2); g.fillRect(0, 40, s, 2);
+  }),
+  aperture: canvasTex(64, (g, s) => { // white weighted storage cubes with a pink heart
+    grime(g, s, "#dcdde0", 609, 0.3);
+    panel(g, 4, 4, s - 8, s - 8, "rgba(255,255,255,.9)", "rgba(90,95,105,.5)");
+    g.fillStyle = "#e0607a"; g.fillRect(28, 26, 8, 8); g.fillRect(26, 28, 12, 4);
+  }),
+};
+const defaultCrate = extraTex.crate;
 const texScale = { floor: 4, wall: 4, metal: 3, step: 1, hull: 5, crate: 2.5, pipe: 2, facade: 8, ceiling: 4, seat: 1 };
 
 // ---------- look ----------
@@ -319,11 +395,13 @@ function skyTexture(theme) {
   c.width = 2048; c.height = 1024;
   const g = c.getContext("2d");
   const rnd = seeded(theme === "space" ? 7 : 3);
-  if (theme === "desert" || theme === "rooftop" || theme === "terminal") {
+  if (theme === "desert" || theme === "rooftop" || theme === "terminal" || theme === "backrooms" || theme === "aperture") {
     const stops = {
       desert: [["#5a8ac8", 0], ["#a8c0d8", 0.38], ["#f0c890", 0.5], ["#c89060", 0.52], ["#806048", 1]],
       rooftop: [["#140c24", 0], ["#4a2448", 0.3], ["#e86a40", 0.48], ["#ffb070", 0.5], ["#1a1420", 0.52], ["#0a0810", 1]],
       terminal: [["#dce4ec", 0], ["#c8d0d8", 1]],
+      backrooms: [["#3a3418", 0], ["#5a5028", 1]],
+      aperture: [["#eef1f4", 0], ["#d0d6dc", 1]],
     }[theme];
     const grad = g.createLinearGradient(0, 0, 0, 1024);
     for (const [c, at] of stops) grad.addColorStop(at, c);
@@ -439,6 +517,8 @@ const themes = {
   rooftop: { bg: 0x2a1c30, fog: [0x3a2438, 60, 220], hemi: [0xffb080, 0x202030, 1.2], amb: [0x4a3848, 0.9], sun: [0xff9a60, 2.4, [-40, 25, 30]], lamp: 0xffd090, edge: 0xffaa40 },
   terminal: { bg: 0xc8d0d8, fog: [0xc8d0d8, 50, 120], hemi: [0xf0f4ff, 0x807870, 2.0], amb: [0xb0b4bc, 1.2], sun: [0xffffff, 0.6, [10, 40, 10]], lamp: 0xfff4e0, edge: 0x3a8adc },
   space: { bg: 0x010106, fog: [0x020210, 70, 240], hemi: [0x9ab0ff, 0x1a1020, 1.1], amb: [0x30304a, 0.9], sun: [0xfff0d8, 3.0, [40, 50, 35]], lamp: 0x9fc0ff, edge: 0x4fd8ff },
+  backrooms: { bg: 0x4a4220, fog: [0x6a5e30, 22, 80], hemi: [0xfff0b0, 0x5a4a20, 1.1], amb: [0x8a7a45, 0.9], sun: [0xfff4c0, 0.35, [10, 40, 10]], lamp: 0xfff6c8, edge: 0xd8c060 },
+  aperture: { bg: 0xdfe4e8, fog: [0xdfe4e8, 60, 160], hemi: [0xffffff, 0x9098a0, 1.8], amb: [0xc0c4cc, 1.1], sun: [0xffffff, 0.7, [10, 40, 10]], lamp: 0xffffff, edge: 0x8ab8e8 },
 };
 let theme = themes.foundry;
 
@@ -452,6 +532,11 @@ function applyTheme(name) {
   const set = tex[name] || tex.foundry;
   for (const k of ["floor", "wall", "metal", "step", "hull"]) { mats[k].map = set[k]; mats[k].needsUpdate = true; }
   mats.trim.emissive.set(theme.edge);
+  mats.ceiling.map = mats.ceiling.emissiveMap = themeCeiling[name] || defaultCeiling;
+  mats.ceiling.emissiveIntensity = name === "backrooms" ? 0.9 : name === "aperture" ? 1.0 : 0.25;
+  mats.ceiling.needsUpdate = true;
+  mats.crate.map = themeCrate[name] || defaultCrate;
+  mats.crate.needsUpdate = true;
   buildSky(name);
 }
 
@@ -565,7 +650,10 @@ function buildLevel() {
       levelGroup.add(pl);
       lamps.push(pl);
     }
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: theme.lamp }));
+    // hanging bulbs, or flat fluorescent panels on the Backrooms ceiling
+    const bulb = level.theme === "backrooms"
+      ? new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.2), new THREE.MeshBasicMaterial({ color: theme.lamp }))
+      : new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: theme.lamp }));
     bulb.position.set(l.X, l.Y, l.Z);
     levelGroup.add(bulb);
   });
