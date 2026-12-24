@@ -686,17 +686,19 @@ function makeGun(idx) {
     case SMG: // stubby body, long magazine
       add(new THREE.BoxGeometry(0.11, 0.13, 0.4), body, 0, 0, 0);
       add(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 8), body, 0, 0.02, -0.32, Math.PI / 2);
-      add(new THREE.BoxGeometry(0.06, 0.32, 0.09), glow, 0, -0.2, -0.08, 0.15);
+      add(new THREE.BoxGeometry(0.055, 0.28, 0.08), body, 0, -0.19, -0.1, 0.15);
+      add(new THREE.BoxGeometry(0.115, 0.03, 0.3), glow, 0, 0.03, -0.02);
       add(new THREE.BoxGeometry(0.07, 0.14, 0.07), body, 0, -0.12, 0.14);
       add(new THREE.BoxGeometry(0.03, 0.03, 0.28), body, 0, 0.04, 0.32);
       break;
     case BOW: { // an upright bow with an arrow on the string
       const wood = new THREE.MeshStandardMaterial({ color: 0x8a5528, roughness: 0.7 });
-      const limb = add(new THREE.TorusGeometry(0.42, 0.022, 6, 20, Math.PI * 0.8), wood, 0, 0, 0.12);
+      const limb = add(new THREE.TorusGeometry(0.42, 0.018, 6, 20, Math.PI * 0.8), wood, 0, 0, 0.12);
       limb.rotation.set(0, Math.PI / 2, 0);
       limb.geometry.rotateZ(Math.PI * 0.1);
       add(new THREE.CylinderGeometry(0.005, 0.005, 0.8, 4), new THREE.MeshBasicMaterial({ color: 0xe8e4d8 }), 0, 0, -0.01);
       g.add(makeArrow(color, -0.25));
+      g.scale.setScalar(0.65);
       break;
     }
     case BAZOOKA: // a huge tube with a flared mouth and red bands
@@ -705,6 +707,7 @@ function makeGun(idx) {
       for (const z of [-0.6, -0.2, 0.3]) add(new THREE.TorusGeometry(0.18, 0.025, 6, 20), glow, 0, 0.04, z);
       add(new THREE.BoxGeometry(0.09, 0.18, 0.1), body, 0, -0.2, 0);
       add(new THREE.BoxGeometry(0.06, 0.1, 0.16), body, -0.19, 0.12, -0.2);
+      g.scale.setScalar(0.75);
       break;
     case PAINT: { // a hopper full of paint on top
       add(new THREE.BoxGeometry(0.12, 0.13, 0.42), body, 0, 0, 0);
@@ -970,8 +973,7 @@ function beam(a, b, color, width, life, jagged = 0) {
   geo.rotateX(Math.PI / 2);
   const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   m.position.copy(A);
-  m.lookAt(B);
-  m.scale.z = -1;
+  m.lookAt(B); // a mesh's +Z faces what it looks at, the way the cylinder runs
   addEffect(m, life, (t) => { m.material.opacity = (1 - t) * (1 - t); if (width > 0.03) m.scale.x = m.scale.y = 1 + t * 2; });
   return m;
 }
@@ -1578,8 +1580,9 @@ function playShot(id, key, pos = null) {
 // for a full charge. c is the charge, 0-1.
 function laserShot(L, from, to, c) {
   const color = W[LASER].color;
-  beam(from, to, color, 0.02 + 0.16 * c, 0.3 + 0.7 * c);
-  beam(from, to, "#ffffff", 0.008 + 0.06 * c, 0.2 + 0.3 * c);
+  const k = L ? 0.3 : 1; // the shooter looks right down their own beam
+  beam(from, to, color, (0.02 + 0.13 * c) * k, 0.3 + 0.7 * c);
+  beam(from, to, "#ffffff", (0.008 + 0.05 * c) * k, 0.2 + 0.3 * c);
   if (c > 0.5) beam(from, to, color, 0, 0.8, 0.5 * c);
   sparks(to, color, Math.round(4 + 20 * c), 4 + 8 * c, 0.5);
   flash(to, color, 10 + 60 * c, 0.3, 6 + 10 * c);

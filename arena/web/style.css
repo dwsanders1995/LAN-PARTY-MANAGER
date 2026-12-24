@@ -75,6 +75,7 @@ body.split #feed li { font-size: 12px; }
 .weapons { position: absolute; bottom: calc(20px * var(--k)); left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(8, calc(var(--slot) * var(--k))); gap: calc(5px * var(--k)); margin: 0; padding: 0; list-style: none; --slot: 62px; }
 /* two rows of slots; they shrink before they reach the numbers either side */
 @container (max-width: 1120px) { .phud:not(.small) .weapons { --slot: 46px; } .phud:not(.small) .weapons li span { display: none; } }
+@container (max-width: 920px) { .phud:not(.small) .weapons { --slot: 24px; gap: 3px; left: 56%; } }
 @container (max-width: 640px) { .phud.small .weapons { --slot: 44px; } }
 .weapons li { padding: calc(2px * var(--k)) 2px; border-radius: 4px; background: rgba(5,10,20,.5); border: 1px solid rgba(255,255,255,.1);
   font-size: calc(11px * var(--k)); text-align: center; opacity: .35; }

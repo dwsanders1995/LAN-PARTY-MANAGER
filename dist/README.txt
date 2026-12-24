@@ -59,6 +59,9 @@ Small is one arena, Medium joins 4 copies, Large joins 8.
 A leaderboard sits in the lower right corner in every mode.
 Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
 5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
+Z Sub-machine Gun, X Bow and Arrow (blast grows with each kill), C Super
+Bazooka (slow reload), V Paint Gun (paint poisons enemies; any kill wipes it),
+B Ice Gun (slows, and hits stack), G Laser Rifle (hold to charge, let go to fire).
 Kill streaks (host can turn off): 3 Supply Drop, 5 Drone Nuke,
 7 Orbital Strike. Controller buttons can be changed in the Esc menu.
 Game modes (host picks under Overcharge in the lobby, or in the Esc menu): Free-for-all, Gun Game, Team Deathmatch,
