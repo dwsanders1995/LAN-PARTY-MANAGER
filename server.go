@@ -207,6 +207,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/leave", a.handleLeave)
 	mux.HandleFunc("POST /api/kick", a.handleKick)
 	mux.HandleFunc("POST /api/overchargemode", a.handleOverchargeMode)
+	mux.HandleFunc("POST /api/overchargesize", a.handleOverchargeSize)
 	mux.HandleFunc("POST /api/clearchat", a.handleClearChat)
 	mux.HandleFunc("POST /api/locate", a.handleLocate)
 	mux.HandleFunc("POST /api/gamefolder", a.handleGameFolder)
@@ -535,8 +536,37 @@ func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
 		apiError(w, "Unknown game mode.")
 		return
 	}
+	a.changeOverchargeRules(func(r *arena.Rules) { r.Mode = req.Mode })
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// handleOverchargeSize lets the host pick Overcharge's map size from the
+// lobby's game list.
+func (a *App) handleOverchargeSize(w http.ResponseWriter, r *http.Request) {
+	if a.nativeSession(w, r) == nil {
+		return
+	}
+	var req struct{ Size string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSONReadError(w, err)
+		return
+	}
+	if !a.isHost() {
+		apiError(w, "Only the host can change the map size.")
+		return
+	}
+	if !slices.Contains(arena.MapSizes, req.Size) {
+		apiError(w, "Unknown map size.")
+		return
+	}
+	a.changeOverchargeRules(func(r *arena.Rules) { r.MapSize = req.Size })
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// changeOverchargeRules changes Overcharge's match settings and saves them.
+func (a *App) changeOverchargeRules(change func(r *arena.Rules)) {
 	rules := a.arena.Rules()
-	rules.Mode = req.Mode
+	change(&rules)
 	a.arena.SetRules(rules)
 	rules = a.arena.Rules()
 	a.mu.Lock()
@@ -546,7 +576,6 @@ func (a *App) handleOverchargeMode(w http.ResponseWriter, r *http.Request) {
 	if a.saveCfg != nil {
 		a.saveCfg(cfg)
 	}
-	writeJSON(w, map[string]any{"ok": true})
 }
 
 // handleDisplay saves this PC's global display settings (monitor, mode,
@@ -972,7 +1001,9 @@ func (a *App) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if canHost {
-		state["overchargeMode"] = a.arena.Rules().Mode
+		rules := a.arena.Rules()
+		state["overchargeMode"] = rules.Mode
+		state["overchargeSize"] = rules.MapSize
 	}
 	if s.native {
 		a.mu.Lock()

@@ -187,13 +187,14 @@ type item struct {
 }
 
 type proj struct {
-	id    int
-	w     int
-	owner *Player
-	pos   Vec
-	vel   Vec
-	born  float64
-	ghost bool // fired by the host's lock-on: passes through walls
+	id      int
+	w       int
+	owner   *Player
+	pos     Vec
+	vel     Vec
+	born    float64
+	boingAt float64 // grenades: when the next bounce may be heard
+	ghost   bool    // fired by the host's lock-on: passes through walls
 }
 
 // strike is one blast of an Orbital Strike, landing at time at.
@@ -278,14 +279,15 @@ func (s *Server) SetRules(r Rules) {
 func (s *Server) setRules(r Rules) {
 	oldMode := s.cfg.Rules.Mode
 	s.cfg.Rules = r.clean()
-	if s.cfg.Rules.Mode != oldMode && s.level.Key == s.cfg.Rules.Map && s.running {
+	newLevel := s.level.Key != s.cfg.Rules.Map || s.level.Size != s.cfg.Rules.MapSize
+	if s.cfg.Rules.Mode != oldMode && !newLevel && s.running {
 		defer func() {
 			s.resetMatch()
 			s.broadcast(map[string]any{"t": "match", "k": "start"})
 			s.broadcastChat("", "Game mode: "+modeName(s.cfg.Rules.Mode))
 		}()
 	}
-	if s.level.Key != s.cfg.Rules.Map {
+	if newLevel {
 		s.clearVotes()
 		s.loadLevel()
 		s.broadcast(map[string]any{"t": "level", "level": s.level})
@@ -353,7 +355,7 @@ func isLoopbackAddr(addr string) bool {
 
 // loadLevel builds the arena the rules pick, with its bot routes.
 func (s *Server) loadLevel() {
-	s.level = NewLevel(s.cfg.Rules.Map)
+	s.level = NewSizedLevel(s.cfg.Rules.Map, s.cfg.Rules.MapSize)
 	s.level.GravityScale = s.cfg.Rules.Gravity
 	s.nav = buildNav(s.level)
 }
@@ -664,11 +666,12 @@ func (s *Server) handleMsg(p *Player, m *inMsg) {
 		if math.IsNaN(np.X+np.Y+np.Z) || np.Y > 60 {
 			return
 		}
-		if math.Abs(np.X) > 60*MapScale || math.Abs(np.Z) > 60*MapScale || np.Y < -30 || np.Y < s.fallLimit() {
+		reachX, reachZ := s.level.reach()
+		if math.Abs(np.X) > reachX || math.Abs(np.Z) > reachZ || np.Y < -30 || np.Y < s.fallLimit() {
 			if np.Y < -30 || np.Y < s.fallLimit() {
 				s.fellOff(p)
 			} else {
-				s.respawn(p) // flew far out past the walls: back to a spawn, no death
+				s.leftArena(p) // flew far out past the walls
 			}
 			return
 		}
@@ -913,7 +916,8 @@ func (s *Server) resetMatch() {
 	s.scoreDirty = true
 }
 
-// respawn puts p at the spawn point farthest from everyone else, with a
+// respawn puts p at the spawn point farthest from everyone else (or, on the
+// bigger map sizes, a comfortable distance from the nearest enemy), with a
 // little randomness so spawns aren't predictable.
 func (s *Server) respawn(p *Player) {
 	type cand struct {
@@ -934,7 +938,7 @@ func (s *Server) respawn(p *Player) {
 				d = math.Min(d, q.Pos.Dist(sp.Pos))
 			}
 		}
-		cs = append(cs, cand{sp, d})
+		cs = append(cs, cand{sp, s.level.spawnScore(d)})
 	}
 	sort.Slice(cs, func(i, j int) bool { return cs[i].score > cs[j].score })
 	pick := cs[s.rng.Intn(min(3, len(cs)))].sp
@@ -1069,9 +1073,7 @@ func (s *Server) step(dt float64) {
 			continue
 		}
 		if s.level.OutOfBounds(p.Pos) {
-			// Leaving past the walls just puts the player back at a spawn
-			// point: no death, no frag lost.
-			s.respawn(p)
+			s.leftArena(p)
 			continue
 		}
 		if p.Fire && !p.paused && now >= p.nextFire && !s.matchOver {
@@ -1562,6 +1564,14 @@ func (s *Server) stepProjectiles(dt, now float64) {
 // stepGrenade bounces a grenade along and blows it up when its fuse runs
 // out or it hits an enemy. It returns false once it has blown up.
 func (s *Server) stepGrenade(q *proj, dt, now float64) bool {
+	before := q.vel
+	defer func() {
+		// a real knock, not the last little hops before it lies still
+		if q.vel.Sub(before).Len() > 3 && now >= q.boingAt {
+			q.boingAt = now + 0.12
+			s.broadcast(map[string]any{"t": "fx", "k": "bounce", "a": vecJSON(q.pos)})
+		}
+	}()
 	q.vel.Y -= Gravity * s.level.gravity() * dt
 	for _, p := range s.players {
 		if p == q.owner || !p.Alive || !s.foes(q.owner, p) {
@@ -1697,6 +1707,16 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	if p.HP > 0 {
 		return
 	}
+	s.kill(p, attacker, weapon)
+	s.scoreKill(p, attacker, weapon)
+	if attacker != nil && attacker != p && attacker.Alive && !attacker.zombie && !s.matchOver {
+		attacker.streak++
+		s.streakReward(attacker)
+	}
+}
+
+// kill marks p dead and tells everyone. It doesn't touch the score.
+func (s *Server) kill(p, attacker *Player, weapon int) {
 	p.Alive = false
 	p.Fire = false
 	p.diedAt = s.now()
@@ -1710,11 +1730,6 @@ func (s *Server) damage(p, attacker *Player, dmg float64, weapon int, knock Vec)
 	s.dropFlag(p)
 	s.scoreDirty = true
 	s.broadcast(map[string]any{"t": "kill", "k": killer, "v": p.ID, "w": weapon})
-	s.scoreKill(p, attacker, weapon)
-	if attacker != nil && attacker != p && attacker.Alive && !attacker.zombie && !s.matchOver {
-		attacker.streak++
-		s.streakReward(attacker)
-	}
 }
 
 func (s *Server) stepItems(now float64) {
@@ -1917,9 +1932,17 @@ func modeName(m string) string {
 }
 
 // fellOff handles a player who fell off the map: they lose a frag (not in
-// Gun Game, where frags are weapon levels) and respawn right away, without
-// a death or a death screen.
+// Gun Game, where frags are weapon levels and the host can make a fall cost
+// one of those) and go back to a spawn point.
 func (s *Server) fellOff(p *Player) {
+	if !s.matchOver && s.mode() == "gungame" && s.cfg.Rules.FallDropsGun && p.Frags > 0 {
+		p.Frags--
+		s.scoreDirty = true
+		if p.c != nil {
+			s.sendTo(p.c, map[string]any{"t": "note", "text": "You fell off the map and dropped a weapon."})
+		}
+		s.broadcastChat("", p.Name+" fell off the map (down a weapon)")
+	}
 	if !s.matchOver && !p.zombie && s.mode() != "gungame" && !s.cfg.Rules.FallNoPenalty {
 		p.Frags--
 		s.scoreDirty = true
@@ -1928,5 +1951,37 @@ func (s *Server) fellOff(p *Player) {
 		}
 		s.broadcastChat("", p.Name+" fell off the map (-1 frag)")
 	}
+	s.leftArena(p)
+}
+
+// leftArena puts a player who fell off the map or got past its walls back
+// at a spawn point right away, without a death. If the host set fall
+// damage, they keep the health they had minus that much, and die if it
+// leaves them none. That counts with the Esc menu open too, or opening it on
+// the way down would dodge the damage.
+func (s *Server) leftArena(p *Player) {
+	hurt := float64(s.cfg.Rules.FallDamage)
+	if hurt <= 0 || s.matchOver || p.zombie {
+		s.respawn(p)
+		return
+	}
+	left := p.HP - hurt
+	if left <= 0 {
+		for _, f := range s.flags {
+			if f.carrier == p {
+				s.returnFlag(f, "") // not dropped where nobody can reach it
+			}
+		}
+		p.HP = 0
+		s.kill(p, nil, -1)
+		if s.zombieMode() {
+			s.checkZombiesWon()
+		}
+		return
+	}
 	s.respawn(p)
+	p.HP = left
+	if p.c != nil {
+		s.sendTo(p.c, map[string]any{"t": "hurt", "d": hurt, "from": vecJSON(p.Pos)})
+	}
 }

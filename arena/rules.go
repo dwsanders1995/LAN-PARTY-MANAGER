@@ -7,6 +7,9 @@ import "math"
 type Rules struct {
 	// Map is the arena's key, one of LevelKeys.
 	Map string `json:"map"`
+	// MapSize is one of MapSizes: how many joined copies of the arena there
+	// are. Empty means small, so older saved settings keep today's arenas.
+	MapSize string `json:"mapSize"`
 	// StartWeapons is "blaster" (everyone starts with the Pulse Blaster) or
 	// "all" (everyone starts with every weapon that is turned on).
 	StartWeapons string `json:"startWeapons"`
@@ -46,6 +49,12 @@ type Rules struct {
 	// false by default, so falling off costs a frag unless the host turns
 	// the penalty off.
 	FallNoPenalty bool `json:"fallNoPenalty"`
+	// FallDropsGun makes falling off the map in Gun Game cost a weapon level.
+	FallDropsGun bool `json:"fallDropsGun"`
+	// FallDamage is how much health leaving the arena costs: the player comes
+	// back at a spawn point with the health they had minus this, or dies if
+	// that leaves none. 0 puts them back with full health.
+	FallDamage int `json:"fallDamage"`
 	// GrenadeDamage scales grenade damage (0 means normal).
 	GrenadeDamage float64 `json:"grenadeDamage"`
 	// AssistStrength is how strongly aim assist helps the controller players
@@ -53,12 +62,16 @@ type Rules struct {
 	AssistStrength float64 `json:"assistStrength"`
 }
 
+// MaxFallDamage is the most health leaving the arena can cost. It's as much
+// as anyone can have, so it always kills.
+const MaxFallDamage = 200
+
 // DefaultSpawnShield is the normal spawn protection, in seconds.
 const DefaultSpawnShield = 2
 
 // DefaultRules are the classic Overcharge rules.
 func DefaultRules() Rules {
-	return Rules{Map: LevelKeys[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1, SpawnShield: DefaultSpawnShield,
+	return Rules{Map: LevelKeys[0], MapSize: MapSizes[0], StartWeapons: "blaster", Off: []string{}, Damage: 1, RespawnDelay: 1, SpawnShield: DefaultSpawnShield,
 		StartHealth: 100, HealthPickups: true, ArmorPickups: true, RunSpeed: 1.4, Gravity: 1,
 		Mode: "ffa", GrenadeDamage: 1}
 }
@@ -68,6 +81,10 @@ func (r Rules) clean() Rules {
 	if !contains(LevelKeys, r.Map) {
 		r.Map = LevelKeys[0]
 	}
+	if !contains(MapSizes, r.MapSize) {
+		r.MapSize = MapSizes[0]
+	}
+	r.FallDamage = max(0, min(r.FallDamage, MaxFallDamage))
 	if !contains(Modes, r.Mode) {
 		r.Mode = "ffa"
 	}

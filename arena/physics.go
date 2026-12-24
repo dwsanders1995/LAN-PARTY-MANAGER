@@ -34,14 +34,13 @@ func (L *Level) overlaps(p Vec, fn func(b *Box)) {
 	minX, maxX := p.X-PlayerHalf, p.X+PlayerHalf
 	minZ, maxZ := p.Z-PlayerHalf, p.Z+PlayerHalf
 	minY, maxY := p.Y, p.Y+PlayerHeight
-	for i := range L.Boxes {
-		b := &L.Boxes[i]
+	L.near(minX, minZ, maxX, maxZ, func(b *Box) {
 		if minX < b.Max.X-collideEps && maxX > b.Min.X+collideEps &&
 			minY < b.Max.Y-collideEps && maxY > b.Min.Y+collideEps &&
 			minZ < b.Max.Z-collideEps && maxZ > b.Min.Z+collideEps {
 			fn(b)
 		}
-	}
+	})
 }
 
 func (L *Level) blocked(p Vec) bool {
@@ -237,13 +236,12 @@ func (L *Level) Visible(a, b Vec) bool {
 // no higher than y+StepHeight, or -1e9 if there is none.
 func (L *Level) supportBelow(x, z, y float64) float64 {
 	best := -1e9
-	for i := range L.Boxes {
-		b := &L.Boxes[i]
+	L.near(x, z, x, z, func(b *Box) {
 		if x >= b.Min.X && x <= b.Max.X && z >= b.Min.Z && z <= b.Max.Z &&
 			b.Max.Y <= y+StepHeight+1e-6 && b.Max.Y > best {
 			best = b.Max.Y
 		}
-	}
+	})
 	return best
 }
 

@@ -424,7 +424,7 @@ function render() {
   }
   $("chat-clear").hidden = !s.me.canKick;
   renderChat(s.chat);
-  if (!mapTyping() && changed("games", s.games, native, s.inGame, s.starting, selectedGame, s.me.canHost, s.role, s.overchargeMode)) {
+  if (!mapTyping() && changed("games", s.games, native, s.inGame, s.starting, selectedGame, s.me.canHost, s.role, s.overchargeMode, s.overchargeSize)) {
     renderGames(s.games, native, s.inGame, s.starting);
   }
 
@@ -575,7 +575,7 @@ function selectGame(id) {
   if (changed("board", state.board, state.canScore, state.players.map((p) => p.name), state.games.map((g) => g.id), selectedGame)) {
     renderBoard(state);
   }
-  if (!mapTyping() && changed("games", state.games, native, state.inGame, state.starting, selectedGame, state.me.canHost, state.role, state.overchargeMode)) {
+  if (!mapTyping() && changed("games", state.games, native, state.inGame, state.starting, selectedGame, state.me.canHost, state.role, state.overchargeMode, state.overchargeSize)) {
     renderGames(state.games, native, state.inGame, state.starting);
   }
 }
@@ -720,6 +720,7 @@ function renderGames(games, native, inGame, starting) {
     el("b", {}, g.name),
     el("div", { class: "game-info" }, ...renderGameStatus(g, native)),
     g.id === "overcharge" && state && state.overchargeMode ? renderModes(state.overchargeMode) : null,
+    g.id === "overcharge" && state && state.overchargeSize ? renderSizes(state.overchargeSize) : null,
     g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.maps) && g.maps.length ? renderMapPicker(g, busy) : null,
     g.id === selectedGame && native && state && state.me.canHost && Array.isArray(g.gametypes) && g.gametypes.length ? renderGametypePicker(g, busy) : null));
   $("game-list").replaceChildren(...cards);
@@ -807,14 +808,26 @@ function renderGametypePicker(g, inGame) {
 // Overcharge's game modes: the host picks one before (or during) a match.
 const OVERCHARGE_MODES = [["ffa", "Free-for-all"], ["gungame", "Gun Game"], ["tdm", "Team Deathmatch"], ["ctf", "Capture the Flag"], ["zombies", "Zombies (co-op)"]];
 function renderModes(current) {
-  return el("div", { class: "modes", role: "radiogroup", "aria-label": "Overcharge game mode" },
-    el("span", { class: "modes-label" }, "Mode"),
-    ...OVERCHARGE_MODES.map(([key, name]) => el("button", {
+  return choiceRow("Mode", "Overcharge game mode", OVERCHARGE_MODES, current, (key) => act("/api/overchargemode", { mode: key }));
+}
+
+// Overcharge's map sizes: the bigger ones join several copies of the arena.
+const OVERCHARGE_SIZES = [["small", "Small", "One arena"], ["medium", "Medium", "4 copies of the arena joined together"], ["large", "Large", "8 copies of the arena joined together"]];
+function renderSizes(current) {
+  return choiceRow("Map size", "Overcharge map size", OVERCHARGE_SIZES, current, (key) => act("/api/overchargesize", { size: key }));
+}
+
+// choiceRow is a row of buttons to pick one of: [key, name, tooltip].
+function choiceRow(label, aria, choices, current, pick) {
+  return el("div", { class: "modes", role: "radiogroup", "aria-label": aria },
+    el("span", { class: "modes-label" }, label),
+    ...choices.map(([key, name, title]) => el("button", {
       type: "button",
       class: "mode" + (key === current ? " on" : ""),
       role: "radio",
+      title: title || "",
       "aria-checked": String(key === current),
-      onclick: (e) => { e.stopPropagation(); if (key !== current) act("/api/overchargemode", { mode: key }); },
+      onclick: (e) => { e.stopPropagation(); if (key !== current) pick(key); },
     }, name)));
 }
 

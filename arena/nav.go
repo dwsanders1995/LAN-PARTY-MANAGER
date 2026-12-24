@@ -3,6 +3,7 @@ package arena
 import (
 	"container/heap"
 	"math"
+	"slices"
 )
 
 // navNode is a spot a bot can stand on. Links are one-way: dropping off a
@@ -15,6 +16,13 @@ type navNode struct {
 
 type navGraph struct {
 	Nodes []navNode
+
+	// path's notes on each node, kept between calls. A node's cost and from
+	// only count when its seen equals the current search.
+	cost   []float64
+	from   []int32
+	seen   []int
+	search int
 }
 
 // buildNav lays a grid of nodes on every surface a player fits on, links
@@ -24,16 +32,15 @@ func buildNav(L *Level) *navGraph {
 	const step = 2.0
 	// The grid sits half a meter off whole numbers so its lines never fall
 	// on a box edge or a stair step.
-	const reach = 60.0 * MapScale
-	for x := -reach + 1.5; x <= reach; x += step {
-		for z := -reach + 1.5; z <= reach; z += step {
+	reachX, reachZ := L.reach()
+	for x := -reachX + 1.5; x <= reachX; x += step {
+		for z := -reachZ + 1.5; z <= reachZ; z += step {
 			var tops []float64
-			for i := range L.Boxes {
-				b := &L.Boxes[i]
+			L.near(x, z, x, z, func(b *Box) {
 				if x > b.Min.X && x < b.Max.X && z > b.Min.Z && z < b.Max.Z {
 					tops = append(tops, b.Max.Y)
 				}
-			}
+			})
 			for _, y := range tops {
 				p := Vec{x, y + 0.01, z}
 				if !L.blocked(p) && L.supportBelow(x, z, y) == y {
@@ -45,18 +52,25 @@ func buildNav(L *Level) *navGraph {
 	for _, p := range L.Pads {
 		g.Nodes = append(g.Nodes, navNode{Pos: p.Pos, Pad: true})
 	}
+	// nodes by where they are, so each only looks at the ones near it
+	const cell = 4.0
+	cellOf := func(p Vec) [2]int { return [2]int{int(math.Floor(p.X / cell)), int(math.Floor(p.Z / cell))} }
+	cells := map[[2]int][]int{}
+	for i := range g.Nodes {
+		c := cellOf(g.Nodes[i].Pos)
+		cells[c] = append(cells[c], i)
+	}
+	firstPad := len(g.Nodes) - len(L.Pads)
+	var close []int
 	for i := range g.Nodes {
 		a := &g.Nodes[i]
 		if a.Pad {
 			// a pad only leads to where it throws you
 			best, bd := -1, math.MaxFloat64
-			for j := range g.Nodes {
-				for _, p := range L.Pads {
-					if p.Pos == a.Pos {
-						if d := g.Nodes[j].Pos.Dist(p.Target); d < bd && !g.Nodes[j].Pad {
-							best, bd = j, d
-						}
-					}
+			target := L.Pads[i-firstPad].Target
+			for j := range g.Nodes[:firstPad] {
+				if d := g.Nodes[j].Pos.Dist(target); d < bd {
+					best, bd = j, d
 				}
 			}
 			if best >= 0 {
@@ -64,7 +78,15 @@ func buildNav(L *Level) *navGraph {
 			}
 			continue
 		}
-		for j := range g.Nodes {
+		close = close[:0]
+		c := cellOf(a.Pos)
+		for dx := -1; dx <= 1; dx++ {
+			for dz := -1; dz <= 1; dz++ {
+				close = append(close, cells[[2]int{c[0] + dx, c[1] + dz}]...)
+			}
+		}
+		slices.Sort(close)
+		for _, j := range close {
 			if i == j {
 				continue
 			}
@@ -137,14 +159,19 @@ func (g *navGraph) path(a, b int) []int {
 	if a < 0 || b < 0 {
 		return nil
 	}
-	cost := map[int]float64{a: 0}
-	from := map[int]int{}
+	if len(g.cost) != len(g.Nodes) {
+		g.cost = make([]float64, len(g.Nodes))
+		g.from = make([]int32, len(g.Nodes))
+		g.seen = make([]int, len(g.Nodes))
+	}
+	g.search++
+	g.cost[a], g.seen[a] = 0, g.search
 	q := &pq{{a, 0}}
 	for q.Len() > 0 {
 		cur := heap.Pop(q).(pqItem).node
 		if cur == b {
 			var out []int
-			for n := b; n != a; n = from[n] {
+			for n := b; n != a; n = int(g.from[n]) {
 				out = append(out, n)
 			}
 			for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -153,10 +180,11 @@ func (g *navGraph) path(a, b int) []int {
 			return out
 		}
 		for _, nb := range g.Nodes[cur].Links {
-			c := cost[cur] + g.Nodes[cur].Pos.Dist(g.Nodes[nb].Pos)
-			if old, ok := cost[nb]; !ok || c < old {
-				cost[nb] = c
-				from[nb] = cur
+			c := g.cost[cur] + g.Nodes[cur].Pos.Dist(g.Nodes[nb].Pos)
+			if g.seen[nb] != g.search || c < g.cost[nb] {
+				g.seen[nb] = g.search
+				g.cost[nb] = c
+				g.from[nb] = int32(cur)
 				heap.Push(q, pqItem{nb, c + g.Nodes[nb].Pos.Dist(g.Nodes[b].Pos)})
 			}
 		}
