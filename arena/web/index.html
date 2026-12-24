@@ -35,6 +35,7 @@
       <div class="stat"><span class="icon hp-icon"></span><b class="hp">100</b></div>
       <div class="stat"><span class="icon ar-icon"></span><b class="ar">0</b></div>
     </div>
+    <div class="lb" hidden></div>
     <div class="ammo-box"><span class="wname"></span><b class="ammo">0</b></div>
     <ol class="weapons"></ol>
     <div class="death" hidden>
@@ -107,6 +108,13 @@
             <option value="concourse">Concourse (airport terminal, three floors)</option>
           </select>
         </label>
+        <label title="Changing the size restarts the match">Map size
+          <select id="r-size">
+            <option value="small">Small (one arena)</option>
+            <option value="medium">Medium (4 copies joined together)</option>
+            <option value="large">Large (8 copies joined together)</option>
+          </select>
+        </label>
         <label>Start with
           <select id="r-start">
             <option value="blaster">Pulse Blaster only</option>
@@ -150,6 +158,10 @@
           </select>
         </label>
         <label class="check" title="Off: falling off the map just respawns you"><input type="checkbox" id="r-fall"> Falling off the map costs a frag</label>
+        <label class="check" title="Players on the first weapon stay there"><input type="checkbox" id="r-fallgun"> Gun Game: falling off the map drops you a weapon</label>
+        <label title="Players who fall off or get past the walls come back with the health they had minus this. At 0 health they die.">Out-of-bounds damage
+          <input type="number" id="r-falldmg" min="0" max="200" step="5" value="0"> <span class="unit">health (0 = off)</span>
+        </label>
         <label>Grenade damage
           <select id="r-grenade">
             <option value="0.5">50%</option><option value="1">100% (normal)</option><option value="1.5">150%</option>

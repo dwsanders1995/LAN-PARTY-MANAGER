@@ -52,19 +52,26 @@ type Level struct {
 	Key    string     `json:"key"`
 	Name   string     `json:"name"`
 	Theme  string     `json:"theme"` // the client's look: "foundry" or "space"
+	Size   string     `json:"size"`  // one of MapSizes
 	Boxes  []Box      `json:"boxes"`
 	Pads   []Pad      `json:"pads"`
 	Spawns []Spawn    `json:"spawns"`
 	Items  []ItemSpot `json:"items"`
 	Lights []Vec      `json:"lights"`
+	// TileX and TileZ are how far the centers of the outermost copies are
+	// from the middle on the bigger sizes, 0 for a single arena.
+	TileX float64 `json:"tileX"`
+	TileZ float64 `json:"tileZ"`
 	// GravityScale is the host's gravity setting (0 means normal). The
 	// client gets it with the rules, so it isn't part of the level JSON.
 	GravityScale float64 `json:"-"`
-	// Bounds is the half width of the square the outer walls enclose and
+	// Bounds is the half width of the square one copy's outer walls enclose and
 	// WallTop is how high those walls go. A player past the walls or on top
 	// of them is out of bounds and dies. Bounds 0 means no check.
 	Bounds  float64 `json:"-"`
 	WallTop float64 `json:"-"`
+
+	index *boxIndex // see near
 }
 
 // OutOfBounds reports whether a player standing at p has left the arena:
@@ -75,7 +82,7 @@ func (L *Level) OutOfBounds(p Vec) bool {
 		return false
 	}
 	edge := L.Bounds - PlayerHalf // farthest a player's center gets inside the walls
-	far := math.Max(math.Abs(p.X), math.Abs(p.Z))
+	far := math.Max(math.Abs(p.X)-L.TileX, math.Abs(p.Z)-L.TileZ)
 	if far > edge+0.05 {
 		return true
 	}

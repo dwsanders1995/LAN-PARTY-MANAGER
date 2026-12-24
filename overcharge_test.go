@@ -131,3 +131,20 @@ func TestOverchargeModeFromLobby(t *testing.T) {
 		t.Fatal("unknown mode accepted")
 	}
 }
+
+func TestOverchargeSizeFromLobby(t *testing.T) {
+	app := newTestApp(t, nil)
+	var saved Config
+	app.saveCfg = func(c Config) error { saved = c; return nil }
+	h := app.Handler()
+	tok := joinNative(t, h, "Dalton")
+	if rec := postJSON(t, h, "/api/overchargesize", tok, `{"Size":"medium"}`, "127.0.0.1:5000"); rec.Code != 200 {
+		t.Fatalf("size = %d %s", rec.Code, rec.Body.String())
+	}
+	if app.arena.Rules().MapSize != "medium" || saved.OverchargeRules == nil || saved.OverchargeRules.MapSize != "medium" {
+		t.Fatal("size not applied and saved")
+	}
+	if rec := postJSON(t, h, "/api/overchargesize", tok, `{"Size":"huge"}`, "127.0.0.1:5000"); rec.Code == 200 {
+		t.Fatal("unknown size accepted")
+	}
+}

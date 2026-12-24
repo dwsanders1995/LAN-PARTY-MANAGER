@@ -54,6 +54,9 @@ OVERCHARGE
 Five arenas: Starfall, Foundry, Dustworks, Topside and Concourse. Every
 match starts with a 20-second arena vote (also in the break after a match);
 the host can start right away or pick the arena in the Esc menu.
+Map size (host picks under Overcharge in the lobby, or in the Esc menu):
+Small is one arena, Medium joins 4 copies, Large joins 8.
+A leaderboard sits in the lower right corner in every mode.
 Weapons: 1 Pulse Blaster, 2 Scattergun, 3 Havoc Launcher, 4 Arc Caster,
 5 Lance, 6 Ion Repeater, 7 Longshot (hold right mouse or LT to scope).
 Kill streaks (host can turn off): 3 Supply Drop, 5 Drone Nuke,
@@ -67,6 +70,8 @@ Spawn protection: 2 seconds by default, the host can change it.
 Character (Esc menu): pick a color, one of six bodies and one of five hats.
 Respawn in the Esc menu if you're stuck. Going past the walls respawns you
 for free; falling off the map costs a frag and respawns you right away.
+The host can set out-of-bounds damage, and make falls drop a weapon in
+Gun Game (Host settings in the Esc menu).
 Host lock-on (off by default, Host settings in the Esc menu): the host
 holds right-click to lock on, see and shoot through walls.
 Aim assist: controller players ask for it in the Esc menu and the host

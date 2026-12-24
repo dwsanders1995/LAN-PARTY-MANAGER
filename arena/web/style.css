@@ -6,6 +6,7 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #huds { position: absolute; inset: 0; }
+#huds > .phud { container-type: size; }
 .phud { --k: 1; position: absolute; overflow: hidden; pointer-events: none; }
 .phud.small { --k: .62; }
 body.split .phud { box-shadow: inset 0 0 0 1px rgba(0,0,0,.9), inset 0 0 0 2px rgba(120,220,255,.18); }
@@ -56,13 +57,32 @@ body.split #feed li { font-size: 12px; }
 .ammo-box { position: absolute; right: calc(24px * var(--k)); bottom: calc(18px * var(--k)); text-align: right; text-shadow: 0 2px 6px #000; }
 .ammo-box b { font-size: calc(40px * var(--k)); font-weight: 800; font-variant-numeric: tabular-nums; display: block; line-height: 1; }
 .wname { font-size: calc(13px * var(--k) + 1px); text-transform: uppercase; letter-spacing: .1em; color: #aac; }
-.weapons { position: absolute; bottom: calc(20px * var(--k)); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.weapons li { width: calc(62px * var(--k)); padding: 3px 4px; border-radius: 4px; background: rgba(5,10,20,.5); border: 1px solid rgba(255,255,255,.1);
+/* leaderboard: lower right, on top of the ammo counter */
+.lb { position: absolute; right: calc(24px * var(--k)); bottom: calc(92px * var(--k)); width: calc(150px * var(--k) + 60px); padding: 5px 8px;
+  background: rgba(5,10,20,.55); border: 1px solid rgba(120,220,255,.25); border-radius: 6px; font-size: calc(10px * var(--k) + 4px); line-height: 1.45; }
+.lb .lb-head { display: flex; justify-content: space-between; gap: 8px; color: #9ff3ff; font-weight: 700; font-size: .85em; letter-spacing: .06em; text-transform: uppercase; }
+.lb .lb-teams b { font-variant-numeric: tabular-nums; }
+.lb .t1 { color: #ff6a5a; }
+.lb .t2 { color: #6a9aff; }
+.lb ol { margin: 0; padding: 0; list-style: none; }
+.lb li { display: flex; align-items: center; gap: 6px; padding: 0 4px; margin: 0 -4px; border-radius: 3px; }
+.lb li.me { background: rgba(79,216,255,.2); color: #fff; font-weight: 700; }
+.lb li.gap { border-top: 1px dashed rgba(255,255,255,.25); border-radius: 0 0 3px 3px; }
+.lb .rank { min-width: 1.3em; color: #9ab; text-align: right; font-variant-numeric: tabular-nums; }
+.lb .dot { flex: none; width: .6em; height: .6em; border-radius: 50%; }
+.lb .who { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb .pts { font-variant-numeric: tabular-nums; font-weight: 700; }
+.weapons { position: absolute; bottom: calc(20px * var(--k)); left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(8, calc(var(--slot) * var(--k))); gap: calc(5px * var(--k)); margin: 0; padding: 0; list-style: none; --slot: 62px; }
+/* two rows of slots; they shrink before they reach the numbers either side */
+@container (max-width: 1120px) { .phud:not(.small) .weapons { --slot: 46px; } .phud:not(.small) .weapons li span { display: none; } }
+@container (max-width: 640px) { .phud.small .weapons { --slot: 44px; } }
+.weapons li { padding: calc(2px * var(--k)) 2px; border-radius: 4px; background: rgba(5,10,20,.5); border: 1px solid rgba(255,255,255,.1);
   font-size: calc(11px * var(--k)); text-align: center; opacity: .35; }
 .phud.small .weapons li span { display: none; }
 .weapons li.has { opacity: .85; }
 .weapons li.cur { opacity: 1; border-color: currentColor; box-shadow: 0 0 8px currentColor; }
-.weapons li i { display: block; font-style: normal; font-size: calc(15px * var(--k)); font-weight: 700; }
+.weapons li span { display: block; overflow: hidden; white-space: nowrap; line-height: 1.2; }
+.weapons li i { display: block; line-height: 1.2; font-style: normal; font-size: calc(15px * var(--k)); font-weight: 700; }
 
 #chatlog { position: absolute; left: 20px; bottom: 90px; margin: 0; padding: 0; list-style: none; max-width: 40%; font-size: 14px; z-index: 2; }
 body.split #chatlog { bottom: auto; top: calc(50% + 22px); left: 50%; transform: translateX(-50%); text-align: center; max-width: 46%; font-size: 12px; }
@@ -122,6 +142,8 @@ kbd { background: #16263d; border: 1px solid #2b4766; border-radius: 3px; paddin
 .host-title span { font-weight: 400; font-size: 12px; color: #9ab; margin-left: 6px; }
 .rules-box { border-top: 1px solid rgba(255,255,255,.08); padding-top: 4px; }
 .rules-box select { flex: 1; background: #0b1424; color: #fff; border: 1px solid #2b4766; border-radius: 5px; padding: 5px 8px; font: inherit; }
+.rules-box input[type=number] { width: 80px; background: #0b1424; color: #fff; border: 1px solid #2b4766; border-radius: 5px; padding: 5px 8px; font: inherit; }
+.rules-box .unit { color: #9ab; font-size: 13px; }
 .rules-box .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; margin: 6px 0; }
 .rules-box .checks span { grid-column: 1 / -1; color: #9ab; font-size: 13px; }
 .rules-box .checks label { margin: 4px 0; }
