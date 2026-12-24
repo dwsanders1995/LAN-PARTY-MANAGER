@@ -176,6 +176,15 @@ func Starfall() *Level {
 	it("ammo_scatter", -33, 0, -6)
 	it("ammo_blaster", 16, 0, 0)
 	it("ammo_blaster", -16, 0, 0)
+	it("smg", -8.25, 0, -1.25)
+	it("bow", -1.25, 4, -22.25)
+	it("bazooka", 0.75, 4, 22.75)
+	it("paint", 22.75, 0, -1.25)
+	it("ice", -23.25, 0, 0.75)
+	it("laser", 5.75, 4, 33.75)
+	it("ammo_smg", 11.75, 0, -4.25)
+	it("ammo_bow", -22.25, 0, -7.25)
+	it("ammo_ice", -7.25, 4, -33.25)
 
 	L.Lights = []Vec{{0, 8, 0}, {28, 5, 0}, {-28, 5, 0}, {0, 9, -28}, {0, 9, 28}}
 	return L

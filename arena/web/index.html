@@ -23,7 +23,10 @@
     <div class="crosshair"></div>
     <div class="hitmarker"></div>
     <div class="streak"></div>
+    <div class="status"></div>
+    <div class="meter" hidden><i></i><span></span></div>
     <div class="vignette"></div>
+    <div class="frost"></div>
     <div class="pname"></div>
     <div class="standing"></div>
     <div class="center-msg"></div>
@@ -119,6 +122,12 @@
           <label class="check"><input type="checkbox" id="r-w-ion"> Ion Repeater</label>
           <label class="check"><input type="checkbox" id="r-w-longshot"> Longshot (sniper)</label>
           <label class="check"><input type="checkbox" id="r-w-grenade"> Grenades</label>
+          <label class="check"><input type="checkbox" id="r-w-smg"> Sub-machine Gun</label>
+          <label class="check"><input type="checkbox" id="r-w-bow"> Bow and Arrow</label>
+          <label class="check"><input type="checkbox" id="r-w-bazooka"> Super Bazooka</label>
+          <label class="check"><input type="checkbox" id="r-w-paint"> Paint Gun</label>
+          <label class="check"><input type="checkbox" id="r-w-ice"> Ice Gun</label>
+          <label class="check"><input type="checkbox" id="r-w-laser"> Laser Rifle</label>
         </div>
         <label>Weapon damage
           <select id="r-damage">
@@ -227,7 +236,7 @@
     </details>
     <div class="keys">
       <span><kbd>WASD</kbd> move</span><span><kbd>Space</kbd> jump (hold to hop)</span><span><kbd>Shift</kbd> run</span>
-      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>9</kbd> / wheel weapons (8 knife, 9 grenades)</span><span><kbd>N</kbd> Drone Nuke</span><span><kbd>Right mouse</kbd> Longshot scope</span>
+      <span><kbd>Mouse</kbd> aim and fire</span><span><kbd>1</kbd>-<kbd>9</kbd> / wheel weapons (8 knife, 9 grenades)</span><span><kbd>Z</kbd> SMG <kbd>X</kbd> bow <kbd>C</kbd> bazooka <kbd>V</kbd> paint <kbd>B</kbd> ice <kbd>G</kbd> laser (hold to charge)</span><span><kbd>N</kbd> Drone Nuke</span><span><kbd>Right mouse</kbd> Longshot scope</span>
       <span><kbd>Tab</kbd> scores</span><span><kbd>T</kbd> chat</span><span><kbd>Esc</kbd> menu</span>
     </div>
     <div class="keys" id="pad-keys"></div>

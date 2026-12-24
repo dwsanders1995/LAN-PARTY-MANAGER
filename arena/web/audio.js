@@ -136,6 +136,44 @@ const recipes = {
     noise("bandpass", 5000, 400, 3, 0.5, 0.35, d);
     tone("square", 300, 60, 0.3, 0.12, d);
   },
+  smg(d) {
+    noise("bandpass", 2600, 900, 1.2, 0.05, 0.5, d);
+    tone("square", 240, 90, 0.05, 0.16, d);
+  },
+  bow(d) {
+    tone("triangle", 190, 70, 0.16, 0.4, d);
+    noise("bandpass", 1200, 4200, 3, 0.2, 0.25, d, 0.02);
+  },
+  bazooka(d) {
+    noise("lowpass", 2500, 150, 0.8, 0.7, 1.1, d);
+    tone("sawtooth", 120, 35, 0.6, 0.5, d);
+    noise("bandpass", 500, 3000, 2, 0.6, 0.4, d, 0.08);
+  },
+  bigboom(d) {
+    noise("lowpass", 1400, 40, 0.7, 1.8, 1.4, d);
+    tone("sine", 70, 20, 1.5, 1.2, d);
+    noise("lowpass", 700, 60, 0.8, 1.2, 0.8, d, 0.15);
+  },
+  paint(d) { tone("sine", 420, 130, 0.09, 0.35, d); noise("lowpass", 1500, 400, 1, 0.06, 0.25, d); },
+  splat(d) { noise("lowpass", 1800, 150, 3, 0.18, 0.6, d); tone("sine", 260, 70, 0.12, 0.25, d); },
+  wipe(d) { noise("bandpass", 400, 3500, 2, 0.45, 0.3, d); },
+  ice(d) {
+    tone("sine", 2400, 1100, 0.14, 0.18, d);
+    tone("triangle", 3300, 1900, 0.1, 0.1, d, 0.03);
+    noise("highpass", 5000, 7000, 1, 0.12, 0.15, d);
+  },
+  shatter(d) {
+    for (const [f, at] of [[3100, 0], [2300, 0.03], [3900, 0.06]]) tone("sine", f, f * 0.8, 0.12, 0.14, d, at);
+    noise("highpass", 4000, 6000, 1, 0.12, 0.25, d);
+  },
+  freeze(d) { tone("sine", 1500, 500, 0.4, 0.22, d); noise("highpass", 3500, 6000, 2, 0.35, 0.15, d); },
+  // the Laser Rifle's sounds follow its charge, 0-1
+  charge(d, c = 0) { tone("sawtooth", 140 + 760 * c, 160 + 800 * c, 0.2, 0.05 + 0.08 * c, d); tone("sine", 280 + 1500 * c, 300 + 1600 * c, 0.2, 0.08, d); },
+  laser(d, c = 0) {
+    tone("sawtooth", 1900, 160 - 100 * c, 0.2 + 0.7 * c, 0.25 + 0.15 * c, d);
+    noise("bandpass", 4000, 300, 2, 0.15 + 0.6 * c, 0.3 + 0.5 * c, d);
+    if (c > 0.5) tone("sine", 110, 30, 0.9, 0.9 * c, d);
+  },
   knife(d) { noise("highpass", 3000, 6000, 1, 0.1, 0.25, d); },
   grenade(d) { tone("sine", 600, 300, 0.12, 0.15, d); noise("lowpass", 800, 300, 1, 0.08, 0.1, d); },
   jump(d) { tone("sine", 220, 420, 0.1, 0.12, d); },
@@ -179,7 +217,7 @@ const recipes = {
   },
 };
 
-export function play(name, pos = null, gain = 1) {
+export function play(name, pos = null, gain = 1, arg = undefined) {
   if (!ctx || !recipes[name]) return;
-  recipes[name](out(pos, gain));
+  recipes[name](out(pos, gain), arg);
 }

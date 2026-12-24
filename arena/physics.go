@@ -54,6 +54,21 @@ func (L *Level) blocked(p Vec) bool {
 type Body struct {
 	Pos, Vel Vec
 	OnGround bool
+	// Slow scales how fast the body moves (the Ice Gun). 0 means normal.
+	Slow    float64
+	padding bool // thrown by a launch pad and not down yet
+}
+
+// chillDrag is how quickly a chilled body in the air loses speed above its
+// slowed running speed, so hopping doesn't dodge the slowness.
+const chillDrag = 4.0
+
+// speedScale is Slow as a multiplier.
+func (b *Body) speedScale() float64 {
+	if b.Slow <= 0 {
+		return 1
+	}
+	return b.Slow
 }
 
 // moveAxis moves along x (axis 0) or z (axis 2), stepping up low ledges.
@@ -163,17 +178,26 @@ func ApplyFriction(v *Vec, dt float64) {
 // Walk runs one movement step for a body steered by wishDir (flat, unit or
 // zero), jumping when jump is held on the ground.
 func (L *Level) Walk(b *Body, wishDir Vec, jump bool, dt float64) {
+	run := RunSpeed * b.speedScale()
 	if b.OnGround {
+		b.padding = false
 		if jump {
 			b.Vel.Y = JumpSpeed
 			b.OnGround = false
-			Accelerate(&b.Vel, wishDir, math.Min(RunSpeed, AirSpeedCap), AirAccel, dt)
+			Accelerate(&b.Vel, wishDir, math.Min(run, AirSpeedCap), AirAccel, dt)
 		} else {
 			ApplyFriction(&b.Vel, dt)
-			Accelerate(&b.Vel, wishDir, RunSpeed, GroundAccel, dt)
+			Accelerate(&b.Vel, wishDir, run, GroundAccel, dt)
 		}
 	} else {
-		Accelerate(&b.Vel, wishDir, AirSpeedCap, AirAccel*RunSpeed/AirSpeedCap, dt)
+		Accelerate(&b.Vel, wishDir, AirSpeedCap, AirAccel*run/AirSpeedCap, dt)
+	}
+	if run < RunSpeed && !b.OnGround && !b.padding {
+		if flat := math.Hypot(b.Vel.X, b.Vel.Z); flat > run {
+			k := math.Max(run/flat, 1-chillDrag*dt)
+			b.Vel.X *= k
+			b.Vel.Z *= k
+		}
 	}
 	L.Move(b, dt)
 	if b.OnGround {
@@ -181,6 +205,7 @@ func (L *Level) Walk(b *Body, wishDir Vec, jump bool, dt float64) {
 			if math.Abs(b.Pos.Y-p.Pos.Y) < 0.3 && b.Pos.FlatDist(p.Pos) < p.Radius {
 				b.Vel = p.Vel.Mul(math.Sqrt(L.gravity()))
 				b.OnGround = false
+				b.padding = true
 				b.Pos.Y += 0.05
 			}
 		}
