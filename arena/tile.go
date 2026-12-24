@@ -26,6 +26,11 @@ func NewSizedLevel(key, size string) *Level {
 	}
 	L.Size = size
 	L.scale(MapScale)
+	// lists go to the client as JSON: send [] rather than null for a map
+	// without launch pads (the Backrooms), which the client loops over
+	if L.Pads == nil {
+		L.Pads = []Pad{}
+	}
 	L.buildIndex()
 	return L
 }
@@ -51,6 +56,8 @@ func planTiles(key string) tilePlan {
 		return tilePlan{pitchX: 40, pitchZ: 40, walled: true}
 	case "concourse":
 		return tilePlan{pitchX: 44, pitchZ: 28, walled: true}
+	case "backrooms", "testchamber":
+		return tilePlan{pitchX: 48, pitchZ: 48, walled: true}
 	case "topside":
 		p := tilePlan{pitchX: 46, pitchZ: 32,
 			bridgeZ: []Box{
