@@ -14,8 +14,12 @@ func arenaList() []map[string]string {
 	return out
 }
 
-// NewLevel builds the arena with the given key, or the default one.
-func NewLevel(key string) *Level {
+// NewLevel builds the arena with the given key, or the default one, at its
+// small size.
+func NewLevel(key string) *Level { return NewSizedLevel(key, "small") }
+
+// drawLevel lays out one copy of an arena, before it is tiled and scaled.
+func drawLevel(key string) *Level {
 	var L *Level
 	switch key {
 	case "foundry":
@@ -29,7 +33,6 @@ func NewLevel(key string) *Level {
 	default:
 		L = Starfall()
 	}
-	L.scale(MapScale)
 	return L
 }
 
@@ -59,6 +62,8 @@ func (L *Level) scale(k float64) {
 		L.Lights[i] = sx(L.Lights[i])
 	}
 	L.Bounds *= k
+	L.TileX *= k
+	L.TileZ *= k
 }
 
 // faceCenter is the yaw that looks from (x, z) toward the middle.
@@ -184,8 +189,8 @@ func Starfall() *Level {
 // fallLimit is the height below which a living player has fallen off the
 // map and respawns. On Starfall the lowest floors are at 0 and the hulls
 // under the platforms end at -4.5, so anyone below -8 is under the map.
-// Players' own clients stop falling at -15, above the usual -20 limit, so
-// without this they stayed stuck under Starfall. Other arenas keep -20.
+// Other arenas keep -20. Players' own clients stop falling at -25, which has
+// to stay below every limit here or they'd hang under the map.
 func (s *Server) fallLimit() float64 {
 	if s.level != nil && s.level.Key == "starfall" {
 		return -8

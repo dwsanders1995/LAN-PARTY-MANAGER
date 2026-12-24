@@ -1,5 +1,5 @@
-// Every sound in Overcharge is synthesized here with WebAudio, so the game
-// ships no recorded audio.
+// Every sound in Overcharge is synthesized here with WebAudio, except the
+// announcer's "Final WEAPON" line (final-weapon.mp3, computer-made speech).
 
 let ctx = null;
 let master = null;
@@ -20,6 +20,23 @@ export function initAudio() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  loadClip("finalWeapon", "final-weapon.mp3");
+}
+
+const clips = {};
+function loadClip(name, url) {
+  fetch(url).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((buf) => { clips[name] = buf; }).catch(() => {});
+}
+
+// playClip plays a recorded line at full volume wherever the player is. It
+// returns false if the clip isn't ready.
+export function playClip(name, gain = 1) {
+  if (!ctx || !clips[name]) return false;
+  const src = ctx.createBufferSource();
+  src.buffer = clips[name];
+  src.connect(out(null, gain));
+  src.start();
+  return true;
 }
 
 export function setVolume(v) {
@@ -87,6 +104,25 @@ function noise(filterType, f0, f1, q, dur, peak, dest, delay = 0) {
   src.stop(t + dur + 0.05);
 }
 
+// wobble is a tone whose pitch shakes by depth Hz, rate times a second.
+function wobble(type, f0, f1, dur, peak, depth, rate, dest, delay = 0) {
+  const t = ctx.currentTime + delay;
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const lfo = ctx.createOscillator(), amount = ctx.createGain();
+  lfo.frequency.value = rate;
+  amount.gain.setValueAtTime(depth, t);
+  amount.gain.linearRampToValueAtTime(0, t + dur);
+  lfo.connect(amount).connect(o.frequency);
+  const g = ctx.createGain();
+  env(g, t, 0.008, peak, dur);
+  o.connect(g).connect(dest);
+  o.start(t); lfo.start(t);
+  o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+}
+
 const recipes = {
   blaster(d) {
     tone("square", 1400, 300, 0.09, 0.18, d);
@@ -137,7 +173,19 @@ const recipes = {
     tone("square", 300, 60, 0.3, 0.12, d);
   },
   knife(d) { noise("highpass", 3000, 6000, 1, 0.1, 0.25, d); },
-  grenade(d) { tone("sine", 600, 300, 0.12, 0.15, d); noise("lowpass", 800, 300, 1, 0.08, 0.1, d); },
+  grenade(d) { tone("sine", 300, 900, 0.16, 0.25, d); tone("sine", 1400, 1900, 0.05, 0.12, d, 0.14); }, // a slide-whistle "bloop"
+  boing(d) { // a jaw-harp spring
+    const f = 150 + Math.random() * 60;
+    wobble("triangle", f, f * 2.1, 0.4, 0.5, f * 0.5, 22, d);
+    wobble("sawtooth", f * 2, f * 4.2, 0.28, 0.1, f, 22, d);
+  },
+  splat(d) { // a clown horn, then a wet splat
+    noise("lowpass", 900, 90, 0.8, 0.35, 0.7, d);
+    wobble("sawtooth", 330, 290, 0.16, 0.35, 12, 30, d);
+    wobble("sawtooth", 235, 165, 0.34, 0.4, 14, 26, d, 0.17);
+    noise("bandpass", 1500, 250, 3, 0.22, 0.8, d, 0.46);
+    tone("sine", 260, 60, 0.18, 0.4, d, 0.46);
+  },
   jump(d) { tone("sine", 220, 420, 0.1, 0.12, d); },
   land(d) { noise("lowpass", 500, 100, 1, 0.08, 0.15, d); },
   pad(d) {

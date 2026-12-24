@@ -294,10 +294,11 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 200 });
 sun.shadow.bias = -0.0005;
-scene.add(sun);
+scene.add(sun, sun.target);
 
 const skyGroup = new THREE.Group();
 scene.add(skyGroup);
+const farSky = new THREE.Group(); // the parts of the sky too far off to ever get closer to
 const spinners = []; // drifting rocks around the space arena
 
 // a seeded random, so every PC draws the same sky and rocks
@@ -354,10 +355,20 @@ function skyTexture(theme) {
   return t;
 }
 
+// aroundArena is a spot at angle a, d from the middle of the arena, or of
+// the nearest copy on the edge when the map is several joined together.
+function aroundArena(a, d) {
+  const c = Math.cos(a), s = Math.sin(a), m = Math.max(Math.abs(c), Math.abs(s));
+  return { x: c * d + (c / m) * (level.tileX || 0), z: s * d + (s / m) * (level.tileZ || 0) };
+}
+
 function buildSky(theme) {
   skyGroup.clear();
   spinners.length = 0;
-  skyGroup.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24),
+  farSky.clear();
+  farSky.position.set(0, 0, 0);
+  skyGroup.add(farSky);
+  farSky.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24),
     new THREE.MeshBasicMaterial({ map: skyTexture(theme), side: THREE.BackSide, fog: false, depthWrite: false })));
   if (theme === "rooftop" || theme === "desert") {
     // a skyline of towers round the arena (rooftop), or distant mesas (desert)
@@ -365,10 +376,11 @@ function buildSky(theme) {
     const mat = theme === "rooftop" ? mats.facade : new THREE.MeshStandardMaterial({ color: 0xa06a44, roughness: 1, flatShading: true });
     for (let i = 0; i < (theme === "rooftop" ? 60 : 24); i++) {
       const a = rnd() * Math.PI * 2, d = 130 + rnd() * 110;
+      const out = aroundArena(a, d);
       const w = 6 + rnd() * 14, h = theme === "rooftop" ? 20 + rnd() * 80 : 6 + rnd() * 18;
       const geo = theme === "rooftop" ? boxGeometry({ min: { X: -w / 2, Y: -60, Z: -w / 2 }, max: { X: w / 2, Y: h - 40, Z: w / 2 } }, 8) : new THREE.CylinderGeometry(w * 0.6, w, h, 6);
       const m = new THREE.Mesh(geo, mat);
-      m.position.set(Math.cos(a) * d, theme === "rooftop" ? 0 : h / 2 - 2, Math.sin(a) * d);
+      m.position.set(out.x, theme === "rooftop" ? 0 : h / 2 - 2, out.z);
       skyGroup.add(m);
     }
     return;
@@ -382,15 +394,15 @@ function buildSky(theme) {
       for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(40,20,10,${rnd() * 0.3})`; g.fillRect(rnd() * s, rnd() * s, 6, 2); }
     }), roughness: 1, fog: false }));
   planet.position.set(-150, -40, -210);
-  skyGroup.add(planet);
+  farSky.add(planet);
   const ring = new THREE.Mesh(new THREE.RingGeometry(75, 110, 64),
     new THREE.MeshBasicMaterial({ color: 0xd8b088, transparent: true, opacity: 0.35, side: THREE.DoubleSide, fog: false, depthWrite: false }));
   ring.position.copy(planet.position);
   ring.rotation.set(1.2, 0.3, 0.2);
-  skyGroup.add(ring);
+  farSky.add(ring);
   const star = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff3d8, fog: false }));
   star.position.set(160, 120, 150);
-  skyGroup.add(star);
+  farSky.add(star);
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(128, (g, s) => {
     const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
     gr.addColorStop(0, "rgba(255,240,210,1)"); gr.addColorStop(0.2, "rgba(255,200,140,.5)"); gr.addColorStop(1, "rgba(255,160,80,0)");
@@ -398,7 +410,7 @@ function buildSky(theme) {
   }), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
   halo.scale.setScalar(90);
   halo.position.copy(star.position);
-  skyGroup.add(halo);
+  farSky.add(halo);
   // drifting rocks below and around the platforms
   const rnd = seeded(5);
   const rockMat = new THREE.MeshStandardMaterial({ map: tex.space.hull, color: 0x8a7a6a, roughness: 1, flatShading: true });
@@ -406,7 +418,8 @@ function buildSky(theme) {
     const r = 0.8 + rnd() * 3.5;
     const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), rockMat);
     const a = rnd() * Math.PI * 2, d = 45 + rnd() * 70;
-    m.position.set(Math.cos(a) * d, -30 + rnd() * 50, Math.sin(a) * d);
+    const out = aroundArena(a, d);
+    m.position.set(out.x, -30 + rnd() * 50, out.z);
     m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
     skyGroup.add(m);
     spinners.push({ m, rx: (rnd() - 0.5) * 0.3, ry: (rnd() - 0.5) * 0.3 });
@@ -457,31 +470,98 @@ const levelGroup = new THREE.Group();
 scene.add(levelGroup);
 const padFx = [];
 const itemMeshes = [];
+const padGroups = [];
+
+// the bigger map sizes are several copies of an arena joined together
+const isTiled = () => !!level && !!(level.tileX || level.tileZ);
+const MAX_LAMPS = 8;
+const lamps = [];
+const DRAW_ITEMS = 130; // on those, pickups and pads farther than this aren't drawn
+
+// mergeGeometries joins geometries that have the same attributes into one.
+function mergeGeometries(geos) {
+  const merged = new THREE.BufferGeometry();
+  for (const name of Object.keys(geos[0].attributes)) {
+    const size = geos[0].attributes[name].itemSize;
+    const all = new Float32Array(geos.reduce((n, g) => n + g.attributes[name].count * size, 0));
+    let at = 0;
+    for (const g of geos) { all.set(g.attributes[name].array, at); at += g.attributes[name].count * size; }
+    merged.setAttribute(name, new THREE.BufferAttribute(all, size));
+  }
+  if (geos[0].index) {
+    const index = [];
+    let base = 0;
+    for (const g of geos) { for (const i of g.index.array) index.push(base + i); base += g.attributes.position.count; }
+    merged.setIndex(index);
+  }
+  return merged;
+}
+
+// followView points the sun's shadows, the lamps and the far sky at one
+// player's view. A single arena fits in them all, so nothing moves there.
+function followView(camera) {
+  if (!isTiled()) return;
+  const p = camera.position;
+  // whole shadow-map pixels, so shadow edges don't crawl as the view moves
+  const px = 160 / 2048 * 16;
+  sun.target.position.set(Math.round(p.x / px) * px, 0, Math.round(p.z / px) * px);
+  sun.position.set(...theme.sun[2]).add(sun.target.position);
+  sun.target.updateMatrixWorld();
+  renderer.shadowMap.needsUpdate = true;
+  farSky.position.set(p.x, 0, p.z);
+  const d2 = (l) => (l.X - p.x) ** 2 + (l.Y - p.y) ** 2 + (l.Z - p.z) ** 2;
+  const near = level.lights.slice().sort((a, b) => d2(a) - d2(b));
+  lamps.forEach((l, i) => l.position.set(near[i].X, near[i].Y, near[i].Z));
+}
+
+// inDrawRange reports whether a pickup or pad is close enough to any player
+// on this PC to be worth drawing.
+function inDrawRange(pos) {
+  return !isTiled() || locals.some((L) => Math.hypot(L.camera.position.x - pos.x, L.camera.position.z - pos.z) < DRAW_ITEMS);
+}
 
 function buildLevel() {
+  sun.target.position.set(0, 0, 0);
+  sun.target.updateMatrixWorld();
   applyTheme(level.theme);
   levelGroup.clear();
   padFx.length = 0;
+  padGroups.length = 0;
   itemMeshes.length = 0;
   const edgeMat = new THREE.LineBasicMaterial({ color: theme.edge, transparent: true, opacity: 0.3 });
+  // boxes near each other with the same look are drawn as one mesh: the big
+  // map sizes have hundreds
+  const groups = new Map();
   for (const b of level.boxes) {
-    const m = new THREE.Mesh(boxGeometry(b, texScale[b.mat] || 4), mats[b.mat] || mats.metal);
-    m.castShadow = b.mat !== "floor" && b.mat !== "ceiling" && b.mat !== "glass";
+    const cx = Math.floor((b.min.X + b.max.X) / 2 / 80), cz = Math.floor((b.min.Z + b.max.Z) / 2 / 80);
+    const key = `${b.mat}|${cx}|${cz}`;
+    if (!groups.has(key)) groups.set(key, { mat: b.mat, geos: [] });
+    groups.get(key).geos.push(boxGeometry(b, texScale[b.mat] || 4));
+  }
+  for (const { mat, geos } of groups.values()) {
+    const m = new THREE.Mesh(mergeGeometries(geos), mats[mat] || mats.metal);
+    m.castShadow = mat !== "floor" && mat !== "ceiling" && mat !== "glass";
     m.receiveShadow = true;
     levelGroup.add(m);
-    if (b.mat === "metal" || b.mat === "step") {
-      const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edgeMat);
-      levelGroup.add(e);
+    if (mat === "metal" || mat === "step") {
+      levelGroup.add(new THREE.LineSegments(mergeGeometries(geos.map((g) => new THREE.EdgesGeometry(g))), edgeMat));
     }
   }
-  for (const l of level.lights) {
-    const pl = new THREE.PointLight(theme.lamp, 45, 40, 1.6);
-    pl.position.set(l.X, l.Y, l.Z);
-    levelGroup.add(pl);
+  // Every light costs time on every pixel, so the bigger sizes share a few
+  // lamps that move to the bulbs nearest each view (see aimLights).
+  lamps.length = 0;
+  const lampCount = isTiled() ? Math.min(MAX_LAMPS, level.lights.length) : level.lights.length;
+  level.lights.forEach((l, i) => {
+    if (i < lampCount) {
+      const pl = new THREE.PointLight(theme.lamp, 45, 40, 1.6);
+      pl.position.set(l.X, l.Y, l.Z);
+      levelGroup.add(pl);
+      lamps.push(pl);
+    }
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: theme.lamp }));
-    bulb.position.copy(pl.position);
+    bulb.position.set(l.X, l.Y, l.Z);
     levelGroup.add(bulb);
-  }
+  });
   for (const p of level.pads) {
     const g = new THREE.Group();
     g.position.set(p.pos.X, p.pos.Y + 0.02, p.pos.Z);
@@ -508,6 +588,7 @@ function buildLevel() {
     if (Math.hypot(p.vel.X, p.vel.Z) > 1) g.add(holder);
     levelGroup.add(g);
     padFx.push(rings);
+    padGroups.push(g);
   }
   level.items.forEach((it, i) => {
     const m = makeItem(it.kind);
@@ -517,7 +598,7 @@ function buildLevel() {
       new THREE.MeshBasicMaterial({ color: itemColor(it.kind), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
     base.position.set(it.pos.X, it.pos.Y + 0.03, it.pos.Z);
     levelGroup.add(base);
-    itemMeshes[i] = { mesh: m, base, phase: i * 0.7 };
+    itemMeshes[i] = { mesh: m, base, phase: i * 0.7, on: true };
   });
 }
 
@@ -1106,7 +1187,7 @@ function onMessage(L, m) {
       if (m.votes) votes = m.votes;
       renderAssist();
       $("limit").textContent = fragLimit;
-      if (!level || level.name !== m.level.name) { level = m.level; buildLevel(); }
+      if (!level || level.name !== m.level.name || level.size !== m.level.size) { level = m.level; buildLevel(); }
       renderVotes();
       if (shared || timeOffset === null) timeOffset = m.time - now();
       if (shared) snaps.length = 0;
@@ -1164,6 +1245,12 @@ function onMessage(L, m) {
     case "score": if (shared) onScores(m); break;
     case "chat": if (shared) addChat(m.n, m.text); break;
     case "note": centerMsg(L, m.text, 3); break;
+    case "final": {
+      const who = names.get(m.p);
+      centerMsg(L, m.p === L.id ? "FINAL WEAPON!" : `${who ? who.n : "Someone"} is on the FINAL WEAPON!`, 2.5);
+      if (shared && !sfx.playClip("finalWeapon", 1.6)) sfx.play("streak");
+      break;
+    }
     case "wave": if (L.connected) centerMsg(L, `Wave ${m.n}`, 2.5); if (shared) sfx.play("streak"); break;
     case "flag": if (shared) sfx.play(m.k === "cap" ? "frag" : "pad"); break;
     case "bots": if (shared) setBotsSelect(m.n); break;
@@ -1191,6 +1278,7 @@ function onSnapshot(L, m, shared) {
       for (let i = 0; i < m.it.length; i++) {
         if (itemMeshes[i]) {
           const on = m.it[i] === "1";
+          itemMeshes[i].on = on;
           itemMeshes[i].mesh.visible = on;
           itemMeshes[i].base.material.opacity = on ? 0.35 : 0.08;
         }
@@ -1232,8 +1320,11 @@ function onFx(m) {
       for (const L of locals) if (L.connected) L.shake = Math.max(L.shake, 0.6);
       return;
     }
-    explosion(m.a); sfx.play("boom", m.a, 1.2); return;
+    explosion(m.a);
+    if (m.w === 8) sfx.play("splat", m.a, 1.4); else sfx.play("boom", m.a, 1.2);
+    return;
   }
+  if (m.k === "bounce") { sfx.play("boing", m.a, 0.9); return; }
   if (m.k === "mark") { strikeMark(m.a, m.d, m.big); sfx.play("mark", m.a, 1); return; }
   if (m.k === "item") { sfx.play("respawnItem", m.a, 0.7); return; }
   if (m.k === "spawn") { spawnFx(m.a); const p = primary().me.pos; if (Math.hypot(m.a[0] - p.x, m.a[2] - p.z) > 1) sfx.play("spawn", m.a, 0.5); return; }
@@ -1425,10 +1516,47 @@ function renderScoreboard() {
       : `You ${mine.f} · ${leader.n} ${leader.f}`;
     el.classList.toggle("leading", leaderId === L.id);
   }
+  renderLeaderboards(m, list);
   scoreClockBase = { left: m.left, at: now(), over: m.over };
   if (m.vote !== lastVoteOpen) { lastVoteOpen = m.vote; if (!m.vote) myVote = ""; }
   renderVotes();
 }
+
+// The leaderboard in the lower right corner of every player's view: the top
+// of the table, plus the player's own row if they're further down.
+const LB_POINTS = { ffa: "Frags", gungame: "Weapon", tdm: "Frags", ctf: "Points", zombies: "Kills" };
+function renderLeaderboards(m, list) {
+  const mode = m.mode || "ffa";
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  for (const L of locals) {
+    const box = h(L, "lb");
+    box.hidden = !L.connected || m.over || !list.length;
+    if (box.hidden) continue;
+    const head = make("div", "lb-head");
+    if (m.teams) {
+      const teams = make("span", "lb-teams");
+      teams.append(make("b", "t1", `Red ${m.teams[0]}`), " · ", make("b", "t2", `Blue ${m.teams[1]}`));
+      head.append(teams);
+    } else head.append(make("span", "", "Leaders"));
+    head.append(make("span", "", LB_POINTS[mode]));
+    const max = split ? 4 : 5;
+    const mine = list.findIndex((r) => r.i === L.id);
+    const shown = list.slice(0, max).map((r, i) => [r, i]);
+    if (mine >= max) shown[max - 1] = [list[mine], mine];
+    const ol = make("ol");
+    for (const [r, i] of shown) {
+      const li = make("li", r.i === L.id ? "me" : "");
+      if (i >= max) li.classList.add("gap");
+      const dot = make("span", "dot");
+      dot.style.background = "#" + playerColor({ h: r.h, tm: r.tm || 0 }).getHexString();
+      li.append(make("span", "rank", i + 1), dot, make("span", "who", r.n),
+        make("span", "pts", mode === "gungame" ? `${Math.min(r.f + 1, m.limit)}/${m.limit}` : r.f));
+      ol.append(li);
+    }
+    box.replaceChildren(head, ol);
+  }
+}
+
 // Game mode text for the scoreboard and the line under the clock.
 const MODE_NAMES = { ffa: "Free-for-all", gungame: "Gun Game", tdm: "Team Deathmatch", ctf: "Capture the Flag", zombies: "Zombies" };
 function modeSub(m) {
@@ -2235,6 +2363,9 @@ const weaponKeys = ["scatter", "havoc", "arc", "lance", "ion", "longshot", "gren
 function setRulesUI(r) {
   rules = r;
   $("r-map").value = r.map || "starfall";
+  $("r-size").value = r.mapSize || "small";
+  $("r-fallgun").checked = !!r.fallDropsGun;
+  $("r-falldmg").value = String(r.fallDamage || 0);
   $("r-start").value = r.startWeapons;
   for (const k of weaponKeys) $("r-w-" + k).checked = !(r.off || []).includes(k);
   setSelectNear("r-damage", r.damage);
@@ -2263,6 +2394,9 @@ function setSelectNear(id, v) {
 function collectRules() {
   return {
     map: $("r-map").value,
+    mapSize: $("r-size").value,
+    fallDropsGun: $("r-fallgun").checked,
+    fallDamage: Math.max(0, Math.min(200, Math.round(+$("r-falldmg").value) || 0)),
     startWeapons: $("r-start").value,
     off: weaponKeys.filter((k) => !$("r-w-" + k).checked),
     damage: +$("r-damage").value,
@@ -2288,7 +2422,7 @@ for (const n of $("rules-box").querySelectorAll("select, input")) {
   n.addEventListener("change", () => sendHost({ t: "rules", rules: collectRules() }));
 }
 $("r-default").addEventListener("click", () => sendHost({
-  t: "rules", rules: { map: $("r-map").value, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, mode: "ffa", fallNoPenalty: false, grenadeDamage: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
+  t: "rules", rules: { map: $("r-map").value, mapSize: $("r-size").value, fallDropsGun: false, fallDamage: 0, startWeapons: "blaster", off: [], damage: 1, infiniteAmmo: false, respawnDelay: 1, spawnShield: 2, mode: "ffa", fallNoPenalty: false, grenadeDamage: 1, startHealth: 100, startArmor: 0, healthPickups: true, armorPickups: true, runSpeed: 1.4, doubleJump: false, gravity: 1, streaksOff: false, assistStrength: 0.5, hostLockOn: false },
 }));
 
 // Character: color, hat and body for the player who opened the menu.
@@ -2390,6 +2524,9 @@ $("play").addEventListener("click", () => {
 $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") $("play").click(); });
 
 // ---------- main loop ----------
+// Falling stops here. It has to be under the server's fall limit (see
+// fallLimit in arena/starfall.go), or the server never sees the fall.
+const FALL_STOP = -25;
 let lastFrame = now();
 let arcSoundAt = 0;
 
@@ -2502,7 +2639,7 @@ function stepPlayer(L, pads, t, dt) {
     me.jumpHeld = false;
     L.jumpPress = false;
     walk(me, 0, 0, false, dt, false);
-    if (me.pos.y < -15) me.pos.y = -15;
+    if (me.pos.y < FALL_STOP) me.pos.y = FALL_STOP;
   } else if (me.alive && !menuOpen) {
     let fwd = 0, side = 0, jump = false, run = false;
     if (L === kbmLocal && locked && !chatting) {
@@ -2524,7 +2661,7 @@ function stepPlayer(L, pads, t, dt) {
     if (ev.jump) sfx.play("jump");
     if (ev.pad) sfx.play("pad");
     if (ev.land) sfx.play("land");
-    if (me.pos.y < -15) me.pos.y = -15;
+    if (me.pos.y < FALL_STOP) me.pos.y = FALL_STOP;
     L.lockOn = !!(L.host && rules && rules.hostLockOn && L.zoomHeld && !menuOpen);
     if (L.lockOn) lockOn(L);
     localFire(L, t);
@@ -2608,10 +2745,15 @@ function frame() {
 
     // items and pads
     itemMeshes.forEach((im) => {
-      if (!im || !im.mesh.visible) return;
+      if (!im) return;
+      const near = inDrawRange(im.mesh.position);
+      im.mesh.visible = im.on && near;
+      im.base.visible = near;
+      if (!im.mesh.visible) return;
       im.mesh.userData.inner.rotation.y = t * 1.5 + im.phase;
       im.mesh.userData.inner.position.y = (im.mesh.userData.baseY ??= im.mesh.userData.inner.position.y) + Math.sin(t * 2 + im.phase) * 0.12;
     });
+    for (const g of padGroups) g.visible = inDrawRange(g.position);
     padFx.forEach((rings) => rings.forEach((r, i) => {
       const k = (t * 0.8 + i / 3) % 1;
       r.position.y = k * 1.6;
@@ -2651,6 +2793,7 @@ function frame() {
     const r = L.rect;
     renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h);
     renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+    followView(L.camera);
     renderer.render(scene, L.camera);
     if (own) own.group.visible = ownVisible;
   }

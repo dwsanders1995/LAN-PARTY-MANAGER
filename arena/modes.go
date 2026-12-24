@@ -213,6 +213,9 @@ func (s *Server) scoreKill(p, attacker *Player, weapon int) {
 			s.endMatch()
 			return
 		}
+		if attacker.Frags == len(gunLadder)-1 {
+			s.broadcast(map[string]any{"t": "final", "p": attacker.ID})
+		}
 		if attacker.Alive {
 			s.gunGameLoadout(attacker)
 		}
@@ -458,7 +461,7 @@ func (s *Server) spawnZombie() {
 				d = math.Min(d, q.Pos.Dist(sp.Pos))
 			}
 		}
-		cs = append(cs, cand{sp, d})
+		cs = append(cs, cand{sp, s.level.spawnScore(d)})
 	}
 	sort.Slice(cs, func(i, j int) bool { return cs[i].d > cs[j].d })
 	pick := cs[s.rng.Intn(min(4, len(cs)))].sp
