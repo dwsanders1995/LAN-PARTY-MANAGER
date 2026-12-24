@@ -231,7 +231,7 @@ func detectGame(g *Game) detection {
 func skipExe(name string) bool {
 	n := strings.ToLower(name)
 	for _, s := range []string{"unins", "setup", "install", "redist", "vcredist", "dxsetup", "dxwebsetup", "directx",
-		"crash", "update", "patch", "config", "punkbuster", "pbsvc", "uninst", "register", "activation", "launcher_helper", "dotnet", "physx", "oalinst"} {
+		"crash", "update", "patch", "config", "punkbuster", "pbsvc", "uninst", "register", "activation", "launcher_helper", "cod4x18_dedrun", "dotnet", "physx", "oalinst"} {
 		if strings.Contains(n, s) {
 			return true
 		}

@@ -149,13 +149,11 @@ func crlf(lines []string) string {
 	return strings.Join(lines, "\r\n") + "\r\n"
 }
 
-// prepareCOD4Copy makes or refreshes the extra copy of the game for the player
-// in seat number n (2 to 4) and returns its folder. The player's profile is
-// the one in the installed game, so it is the same in every seat.
-func prepareCOD4Copy(root, name string, n int) (string, error) {
+// prepareCOD4Files makes or refreshes the extra copy of the game for seat
+// number n (2 to 4) and returns its folder.
+func prepareCOD4Files(root string, n int) (string, error) {
 	dir := filepath.Join(root, cod4SplitFolder, strconv.Itoa(n))
-	profiles := filepath.Join(dir, "players", "profiles")
-	for _, d := range []string{profiles, filepath.Join(dir, "main"), filepath.Join(dir, "pb")} {
+	for _, d := range []string{filepath.Join(dir, "players", "profiles"), filepath.Join(dir, "main"), filepath.Join(dir, "pb")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return "", err
 		}
@@ -210,6 +208,17 @@ func prepareCOD4Copy(root, name string, n int) (string, error) {
 			return "", err
 		}
 	}
+	return dir, nil
+}
+
+// prepareCOD4Copy is prepareCOD4Files for the player in that seat. Their
+// profile is the one in the installed game, so it is the same in every seat.
+func prepareCOD4Copy(root, name string, n int) (string, error) {
+	dir, err := prepareCOD4Files(root, n)
+	if err != nil {
+		return "", err
+	}
+	profiles := filepath.Join(dir, "players", "profiles")
 	profile := cod4ProfileName(name)
 	entries, _ := os.ReadDir(profiles)
 	for _, e := range entries { // links to whoever sat here before
@@ -291,6 +300,9 @@ func isCOD4SplitDir(path string) bool {
 
 // hostCOD4 hosts a match on map m in the given mode for everyone on this PC.
 func (g *Game) hostCOD4(locals []localPlayer, m, mode string, done func(error)) (*gameSession, error) {
+	if len(locals) == 0 {
+		return nil, errors.New("nobody is playing on this PC")
+	}
 	args := g.HostArgs
 	if m != "" && g.SupportsMaps() {
 		args = hostArgsForMap(args, m)
@@ -298,19 +310,26 @@ func (g *Game) hostCOD4(locals []localPlayer, m, mode string, done func(error)) 
 	if mode != "" {
 		args = setDvar(args, "g_gametype", mode)
 	}
-	return g.startCOD4(locals, args, "127.0.0.1", true, done)
+	if m == "" {
+		m = g.defaultMap()
+	}
+	if mode == "" {
+		mode = cod4Modes[0].ID
+	}
+	return g.startCOD4(locals, args, "127.0.0.1", &cod4xMatch{locals[0].Name, m, mode}, done)
 }
 
 // joinCOD4 connects everyone on this PC to a host.
 func (g *Game) joinCOD4(locals []localPlayer, host string, done func(error)) (*gameSession, error) {
-	return g.startCOD4(locals, g.JoinArgs, host, false, done)
+	return g.startCOD4(locals, g.JoinArgs, host, nil, done)
 }
 
 // startCOD4 starts one copy of the game for each player on this PC, the first
 // with args, and calls done when they have all closed. When this PC hosts, the
 // first copy is the server: the others start once it is running and close with
-// it.
-func (g *Game) startCOD4(locals []localPlayer, args []string, host string, hosting bool, done func(error)) (*gameSession, error) {
+// it. match is what to host, or nil to join. A game set up for CoD4x is started
+// by startCOD4X instead.
+func (g *Game) startCOD4(locals []localPlayer, args []string, host string, match *cod4xMatch, done func(error)) (*gameSession, error) {
 	if len(locals) == 0 {
 		return nil, errors.New("nobody is playing on this PC")
 	}
@@ -324,6 +343,9 @@ func (g *Game) startCOD4(locals []localPlayer, args []string, host string, hosti
 	}
 	screens := cod4Screens(locals, currentDisplay(), listMonitors())
 	root := g.cod4Root()
+	if cod4xReady(root) {
+		return g.startCOD4X(seats, screens, match, host, done)
+	}
 	exe := filepath.Join(root, filepath.Base(normPath(g.clientExe())))
 	cmds := make([]*exec.Cmd, len(seats))
 	windows := make([]*seatWindow, len(seats))
@@ -359,7 +381,7 @@ func (g *Game) startCOD4(locals []localPlayer, args []string, host string, hosti
 	windows[0].pid = cmds[0].Process.Pid
 	sess := newGameSession()
 	sess.add(cmds[0])
-	go runCOD4(sess, cmds, windows, host, hosting, done)
+	go runCOD4(sess, cmds, windows, host, match != nil, done)
 	return sess, nil
 }
 
