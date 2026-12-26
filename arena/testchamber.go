@@ -54,14 +54,15 @@ func TestChamber() *Level {
 			x0, x1 = span(sx*21.4, sx*22)
 			add(box(x0, 0.5, z-0.3, x1, 4, z+0.3, "metal")) // supports
 		}
-		// stairs from the side floor up to the catwalk, at the south end on
-		// the west and the north end on the east
-		sz := -sx
-		for i := 0; i < 8; i++ {
-			h := 1 + 0.5*float64(i)
-			z0, z1 := span(sz*(14+float64(i)), sz*(15+float64(i)))
-			x0, x1 = span(sx*19, sx*W)
-			add(box(x0, 0.5, z0, x1, h, z1, "step"))
+		// stairs from the side floor up to the catwalk, on its inner side,
+		// climbing out toward the wall and meeting the catwalk at the gap in
+		// its glass railing. (The old stairs ran along the wall past the end
+		// of the catwalk, rising away from it and under the corner deck.)
+		const tread = 0.7
+		for i := 0; i < 9; i++ {
+			h := 0.5 + 0.5*float64(i) // 0.5 at the bottom, 4.5 at the catwalk
+			x0, x1 = span(sx*(19-tread*float64(9-i)), sx*(19-tread*float64(8-i)))
+			add(box(x0, -0.5, -2.5, x1, h, 2.5, "step"))
 		}
 
 		strip := "blue"
@@ -75,7 +76,7 @@ func TestChamber() *Level {
 		x0, x1 = span(sx*7, sx*9)
 		add(box(x0, -0.5, min(sx*14, sx*16), x1, 1.5, max(sx*14, sx*16), "crate"))
 		x0, x1 = span(sx*17, sx*18.6)
-		add(box(x0, 0.5, -1.5, x1, 2.1, 0.1, "crate"))
+		add(box(x0, 0.5, 8.5, x1, 2.1, 10.1, "crate")) // clear of the catwalk stairs
 	}
 
 	for _, sz := range []float64{-1, 1} {
@@ -100,13 +101,15 @@ func TestChamber() *Level {
 			x0, x1 := span(sx*17, sx*W)
 			z0, z1 := span(sz*14, sz*18)
 			add(box(x0, 4, z0, x1, 4.5, z1, "metal"))
-			// stairs from the end floor up to the gallery, beside the corner deck
-			for i := 0; i < 10; i++ {
-				h := 0.5 * float64(i) // the last step is level with the gallery
-				x0, x1 = span(sx*(7+float64(i)), sx*(8+float64(i)))
-				z0, z1 = span(sz*18, sz*W)
-				add(box(x0, -0.5, z0, x1, h, z1, "step"))
-			}
+		}
+		// stairs from the ring up to the gallery, in front of it, climbing
+		// toward the gap in its glass front. (The old stairs ran along the
+		// end wall underneath the gallery, whose underside left no headroom
+		// above the upper steps, and a gallery support stood on them.)
+		for i := 0; i < 10; i++ {
+			h := 0.5 * float64(i) // 0 at the bottom, 4.5 level with the gallery
+			z0, z1 = span(sz*(18-float64(10-i)), sz*(18-float64(9-i)))
+			add(box(-3, -0.5, z0, 3, h, z1, "step"))
 		}
 	}
 
@@ -122,20 +125,22 @@ func TestChamber() *Level {
 	sp := func(x, y, z float64) {
 		L.Spawns = append(L.Spawns, Spawn{Vec{x, y, z}, faceCenter(x, z)})
 	}
-	sp(-21, 0.5, -8)
-	sp(21, 0.5, 8)
-	sp(-21, 0.5, 8)
-	sp(21, 0.5, -8)
-	sp(-4, -0.5, -21)
-	sp(4, -0.5, 21)
-	sp(4, -0.5, -21)
-	sp(-4, -0.5, 21)
+	// on the side floors and end floors just clear of the catwalks and
+	// galleries, so players don't spawn under a deck looking at its underside
+	sp(-17.5, 0.5, -8)
+	sp(17.5, 0.5, 8)
+	sp(-17.5, 0.5, 8)
+	sp(17.5, 0.5, -8)
+	sp(-4, -0.5, -16.8)
+	sp(4, -0.5, 16.8)
+	sp(4, -0.5, -16.8)
+	sp(-4, -0.5, 16.8)
 	sp(-10, 4.5, -21)
 	sp(10, 4.5, 21)
 	sp(-21.5, 4.5, 0)
 	sp(21.5, 4.5, 0)
-	sp(-14, 0, 0)
-	sp(14, 0, 0)
+	sp(-14, 0, 7)
+	sp(14, 0, -7)
 	sp(0, 1.5, -4)
 	sp(0, 1.5, 4)
 
@@ -154,8 +159,8 @@ func TestChamber() *Level {
 	it("ammo_ion", -21, 0.5, 12)
 	it("ammo_arc", 21, 0.5, -12)
 	it("ammo_lance", 10, 4.5, -21)
-	it("mega", 0, -0.5, 9)
-	it("armor_heavy", 0, -0.5, -9)
+	it("mega", 4, -0.5, 9)
+	it("armor_heavy", -4, -0.5, -9)
 	it("armor_light", -21, 0.5, -10)
 	it("armor_light", 21, 0.5, 10)
 	for _, p := range [][2]float64{{-9, -9}, {9, -9}, {-9, 9}, {9, 9}} {
@@ -169,8 +174,8 @@ func TestChamber() *Level {
 	it("health", 14, 4.5, 21)
 	it("ammo_scatter", -10.5, -0.5, 0)
 	it("ammo_scatter", 10.5, -0.5, 0)
-	it("ammo_blaster", 0, 0, -14)
-	it("ammo_blaster", 0, 0, 14)
+	it("ammo_blaster", 5, 0, -14)
+	it("ammo_blaster", -5, 0, 14)
 	it("smg", -6, 0, -14)
 	it("bow", 6, 0, 14)
 	it("bazooka", 21.5, 4.5, 10)
