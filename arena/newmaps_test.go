@@ -164,3 +164,82 @@ func TestNewMapsSendListsNotNull(t *testing.T) {
 		}
 	}
 }
+
+// stairRoute is a straight walk up one staircase, in the drawn (unscaled,
+// untiled) coordinates of one copy of the Test Chamber.
+type stairRoute struct {
+	name    string
+	bottom  Vec     // standing spot just before the first step
+	dir     Vec     // up the stairs
+	topY    float64 // height of the deck at the top
+	topPast float64 // how far along dir, from bottom, the top deck starts
+}
+
+var testChamberStairs = []stairRoute{
+	{"west catwalk", Vec{-11, 0, 0}, Vec{-1, 0, 0}, 4.5, 8},
+	{"east catwalk", Vec{11, 0, 0}, Vec{1, 0, 0}, 4.5, 8},
+	{"north gallery", Vec{0, -0.5, -7}, Vec{0, 0, -1}, 4.5, 11},
+	{"south gallery", Vec{0, -0.5, 7}, Vec{0, 0, 1}, 4.5, 11},
+	{"dais west", Vec{-11, -0.5, 0}, Vec{1, 0, 0}, 1.5, 5},
+	{"dais east", Vec{11, -0.5, 0}, Vec{-1, 0, 0}, 1.5, 5},
+}
+
+// copyOffsets lists the centers of every copy of the arena in L.
+func copyOffsets(L *Level) []Vec {
+	nx, nz := tileCounts(L.Size)
+	plan := planTiles(L.Key)
+	var out []Vec
+	for i := 0; i < nx; i++ {
+		for k := 0; k < nz; k++ {
+			out = append(out, Vec{(float64(i) - float64(nx-1)/2) * plan.pitchX * MapScale, 0, (float64(k) - float64(nz-1)/2) * plan.pitchZ * MapScale})
+		}
+	}
+	return out
+}
+
+// walkNoJump walks b along dir for up to secs seconds without jumping and
+// returns the highest point it stood on.
+func walkNoJump(L *Level, b *Body, dir Vec, secs float64, stop func() bool) {
+	for t := 0.0; t < secs; t += 1.0 / 60 {
+		L.Walk(b, dir, false, 1.0/60)
+		if stop != nil && stop() {
+			return
+		}
+	}
+}
+
+// Every staircase in the Test Chamber can be walked up (no jumping) onto
+// the deck it leads to, and back down, at every map size and in every copy.
+func TestTestChamberStairsCanBeWalked(t *testing.T) {
+	for _, size := range MapSizes {
+		L := NewSizedLevel("testchamber", size)
+		for _, off := range copyOffsets(L) {
+			for _, rt := range testChamberStairs {
+				for _, side := range []float64{-1.5, 0, 1.5} { // middle and both sides of the stair
+					lat := Vec{-rt.dir.Z, 0, rt.dir.X}.Mul(side)
+					start := Vec{rt.bottom.X * MapScale, rt.bottom.Y, rt.bottom.Z * MapScale}.Add(off).Add(lat)
+					if L.blocked(start.Add(Vec{0, 0.01, 0})) {
+						t.Errorf("%s/%s copy %v: start %v is blocked", size, rt.name, off, start)
+						continue
+					}
+					b := &Body{Pos: start, OnGround: true}
+					along := func() float64 { return b.Pos.Sub(start).Dot(rt.dir) }
+					walkNoJump(L, b, rt.dir, 8, func() bool {
+						return along() > rt.topPast*MapScale+1 && math.Abs(b.Pos.Y-rt.topY) < 1e-6
+					})
+					if math.Abs(b.Pos.Y-rt.topY) > 1e-6 || along() < rt.topPast*MapScale {
+						t.Errorf("%s copy %v: walking up the %s stairs (side %.1f) stopped at %v, want the deck at y %.1f", size, off, rt.name, side, b.Pos, rt.topY)
+						continue
+					}
+					// and back down to the floor at the bottom
+					walkNoJump(L, b, rt.dir.Mul(-1), 8, func() bool { return along() < -0.5 })
+					// past the foot of the stairs the floor may be one step lower
+					// (the catwalk stairs come down on the ring, next to the sunken floor)
+					if b.Pos.Y > rt.bottom.Y+1e-6 || b.Pos.Y < rt.bottom.Y-0.5-1e-6 || along() > -0.5 {
+						t.Errorf("%s copy %v: walking down the %s stairs (side %.1f) ended at %v, want the floor at the bottom (y %.1f)", size, off, rt.name, side, b.Pos, rt.bottom.Y)
+					}
+				}
+			}
+		}
+	}
+}
